@@ -165,6 +165,13 @@ func (a *app) load(r route) {
 			a.scanLocalDirs()
 		}
 	case pageDramas:
+		if stationCatalogEnabled() {
+			a.ensureStationCatalog()
+			if a.stationCatalog.lastReqGeneration == 0 {
+				a.loadStationCatalog(1)
+			}
+			return
+		}
 		if a.activeDramaID == 0 {
 			if list := vcp.GetDramas(); len(list) > 0 {
 				a.activeDramaID = list[0].ID
@@ -459,7 +466,7 @@ func (a *app) insets(c *ui.Context) (top, bottom float32) {
 // e.g., when the user is inside the Short Drama theater or playing video content,
 // preventing visual clutter and confusion between music and video controls.
 func (a *app) hidePlayerBar() bool {
-	if a.route.page == pageDramas && a.activeDramaTab == 1 {
+	if a.route.page == pageDramas && !stationCatalogEnabled() && a.activeDramaTab == 1 {
 		return true
 	}
 	if a.route.page == pageShortVideos {
@@ -473,7 +480,10 @@ func (a *app) hidePlayerBar() bool {
 
 // handleSpace toggles play/pause for the active media context (drama video in theater mode, or music).
 func (a *app) handleSpace() {
-	if a.route.page == pageDramas && a.activeDramaTab == 1 {
+	if a.route.page == pageDramas && stationCatalogEnabled() {
+		return // Metadata catalog has no playback action.
+	}
+	if a.route.page == pageDramas && !stationCatalogEnabled() && a.activeDramaTab == 1 {
 		a.toggleDramaPlay()
 		return
 	}

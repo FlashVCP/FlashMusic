@@ -43,9 +43,12 @@ func (a *app) boot() {
 	}
 
 	// 启动时异步与站长 API 握手同步分类、预设词与短剧/短视频资源库
+	legacyDramas := !stationCatalogEnabled()
 	go func() {
-		vcp.SyncTaxonomyFromStation("")
-		vcp.GetDramas()
+		if legacyDramas {
+			vcp.SyncTaxonomyFromStation("")
+			vcp.GetDramas()
+		}
 		vcp.GetShortVideos()
 	}()
 

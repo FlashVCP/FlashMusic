@@ -54,6 +54,8 @@ type route struct {
 // app is the state both windows show. Everything in it is read and changed
 // on the main thread: by the views, and by goroutines through post.
 type app struct {
+	stationCatalog *stationCatalogViewModel
+	postUI         func(func()) // optional UI dispatcher; nil uses the desktop window
 	win   *mygo.Window
 	notch *notch
 	tray  *mygo.Tray // the icon in the menu bar or notification area, while it shows
@@ -260,6 +262,13 @@ type app struct {
 // post runs fn on the main thread and redraws both windows. Without a
 // window, as in tests, it drops fn.
 func (a *app) post(fn func()) {
+	if a.postUI != nil {
+		a.postUI(func() {
+			fn()
+			a.redraw()
+		})
+		return
+	}
 	if a.win == nil {
 		return
 	}

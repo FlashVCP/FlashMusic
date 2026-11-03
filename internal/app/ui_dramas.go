@@ -11,6 +11,10 @@ import (
 
 // dramasPage is the main view for 视界中心 -> 微短剧场.
 func (a *app) dramasPage(c *ui.Context) {
+	if stationCatalogEnabled() {
+		a.stationCatalogPage(c)
+		return
+	}
 	top, bottom := a.insets(c)
 
 	if a.activeDramaTab == 1 {

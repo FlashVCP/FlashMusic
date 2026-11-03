@@ -1,17 +1,23 @@
 package vcp
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // ContentOrigin defines where a drama or video asset originated.
@@ -435,4 +441,489 @@ func PrefetchDramaEpisodes(dramaID int64, epIndex, lookahead int) {
 			_ = resp.Body.Close()
 		}
 	}()
+}
+
+// --- Task 4: Station Drama Source Adapter Contract ---
+
+type StationCatalogDramaItem struct {
+	CloudDramaID    string   `json:"cloudDramaId"`
+	Title           string   `json:"title"`
+	Description     string   `json:"description"`
+	CoverURL        string   `json:"coverUrl"`
+	Category        string   `json:"category"`
+	Tags            []string `json:"tags"`
+	TotalEpisodes   int      `json:"totalEpisodes"`
+	FreeEpisodes    int      `json:"freeEpisodes"`
+	PricePerEpisode float64  `json:"pricePerEpisode"`
+	Origin          string   `json:"origin"`
+	Status          string   `json:"status"`
+	Availability    string   `json:"availability"`
+	PlaybackEnabled bool     `json:"playbackEnabled"`
+}
+
+type StationCatalogEpisodesResponse struct {
+	CloudDramaID string                      `json:"cloudDramaId"`
+	OperatorID   string                      `json:"operatorId"`
+	Episodes     []StationCatalogEpisodeItem `json:"episodes"`
+}
+
+type StationCatalogEpisodeItem struct {
+	EpisodeID       string `json:"episodeId"`
+	EpisodeNumber   int    `json:"episodeNumber"`
+	Title           string `json:"title"`
+	DurationSeconds int    `json:"durationSeconds"`
+	PriceCoins      int    `json:"priceCoins"`
+	IsFree          bool   `json:"isFree"`
+	State           string `json:"state"`
+}
+
+type StationPlayIntentResult struct {
+	OperatorID         string `json:"operatorId"`
+	IntentID           string `json:"intentId"`
+	CloudDramaID       string `json:"cloudDramaId"`
+	EpisodeID          string `json:"episodeId"`
+	EpisodeNumber      int    `json:"episodeNumber"`
+	State              string `json:"state"`
+	SelectedCodec      string `json:"selectedCodec"`
+	IsAuthorized       bool   `json:"isAuthorized"`
+	PlaybackTicket     string `json:"playbackTicket,omitempty"`
+	PlaybackGatewayURL string `json:"playbackGatewayUrl,omitempty"`
+}
+
+// FetchStationCatalogDramas queries the Station Master /api/v1/station/dramas endpoint.
+const stationResponseLimit = 512 * 1024
+const stationRequestTimeout = 5 * time.Second
+
+// ErrStationContractUnavailable means no trusted playback contract has been integrated.
+// In particular, a successful ready response is NOT proof that a gateway is trusted.
+var ErrStationContractUnavailable = errors.New("station playback contract unavailable")
+
+// StationAdapterOptions separates the configured endpoint from the caller's trusted
+// origin. Trust must come from application configuration, never a response/redirect.
+// The legacy entrypoints trust only https://open.flashvcp.org.
+type StationAdapterOptions struct {
+	BaseURL       string
+	TrustedOrigin string
+	HTTPClient    *http.Client
+	Timeout       time.Duration
+	// AllowInsecureLocalhostForTests requires an explicitly injected client and
+	// a matching trusted loopback origin. It is never enabled by legacy callers.
+	AllowInsecureLocalhostForTests bool
+}
+
+type StationAdapter struct {
+	baseURL string
+	client  http.Client
+	timeout time.Duration
+}
+
+func stationError(reason string) error { return errors.New("station request rejected: " + reason) }
+
+func stationOrigin(value string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || u == nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || strings.HasSuffix(u.Host, ":") {
+		return nil, stationError("invalid origin")
+	}
+	u.Path = ""
+	return u, nil
+}
+
+// NewStationAdapter validates trust before a credential-bearing request can be made.
+func NewStationAdapter(options StationAdapterOptions) (*StationAdapter, error) {
+	base, err := stationOrigin(options.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	trusted, err := stationOrigin(options.TrustedOrigin)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(base.Scheme, trusted.Scheme) || !strings.EqualFold(base.Host, trusted.Host) {
+		return nil, stationError("untrusted origin")
+	}
+	if base.Scheme != "https" {
+		ip := net.ParseIP(base.Hostname())
+		loopback := base.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
+		if base.Scheme != "http" || !options.AllowInsecureLocalhostForTests || options.HTTPClient == nil || !loopback {
+			return nil, stationError("HTTPS required")
+		}
+	}
+	client := http.Client{}
+	if options.HTTPClient != nil {
+		client = *options.HTTPClient
+	}
+	timeout := options.Timeout
+	if timeout <= 0 || timeout > stationRequestTimeout {
+		timeout = stationRequestTimeout
+	}
+	if client.Timeout > 0 && client.Timeout < timeout {
+		timeout = client.Timeout
+	}
+	client.Timeout = timeout
+	// Always override even an injected client's redirect policy without mutating it.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &StationAdapter{baseURL: base.String(), client: client, timeout: timeout}, nil
+}
+
+func legacyStationAdapter() (*StationAdapter, error) {
+	stationMu.RLock()
+	base, client := currentEndpoint, httpClient
+	stationMu.RUnlock()
+	return NewStationAdapter(StationAdapterOptions{BaseURL: base, TrustedOrigin: "https://open.flashvcp.org", HTTPClient: client})
+}
+
+func normalizeStationField(value string, limit int) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > limit {
+		return "", stationError("invalid request field")
+	}
+	for _, c := range value {
+		if c <= 32 || c >= 127 {
+			return "", stationError("invalid request field")
+		}
+	}
+	return value, nil
+}
+
+func stationIdentity(value string) bool {
+	normalized, err := normalizeStationField(value, 128)
+	return err == nil && normalized == value && value != "." && value != ".." && !strings.ContainsAny(value, "/\\%?#")
+}
+
+func normalizeStationIdentity(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if !stationIdentity(value) {
+		return "", stationError("invalid identity")
+	}
+	return value, nil
+}
+
+// stationJSONFields derives exact wire names from DTO tags, never encoding/json's
+// case-insensitive field aliases. These DTOs use explicit tags, not embedded fields.
+func stationJSONFields(target reflect.Type) map[string]reflect.Type {
+	for target != nil && target.Kind() == reflect.Pointer {
+		target = target.Elem()
+	}
+	if target == nil || target.Kind() != reflect.Struct {
+		return nil
+	}
+	fields := make(map[string]reflect.Type)
+	for i := 0; i < target.NumField(); i++ {
+		field := target.Field(i)
+		name := strings.Split(field.Tag.Get("json"), ",")[0]
+		if field.IsExported() && name != "" && name != "-" {
+			fields[name] = field.Type
+		}
+	}
+	return fields
+}
+
+// stationJSONFold uses the smallest rune in each Unicode SimpleFold cycle so
+// generic duplicate checks have the same alias classes as encoding/json.
+func stationJSONFold(key string) string {
+	var folded strings.Builder
+	for _, r := range key {
+		minimum := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next < minimum {
+				minimum = next
+			}
+		}
+		folded.WriteRune(minimum)
+	}
+	return folded.String()
+}
+
+// stationJSONValue checks every object before DTO decoding can overwrite a key.
+// Keys are unescaped by Token and must exactly match canonical tags when typed.
+// Each object owns its set; RawMessage envelope data is traversed generically,
+// then checked against the concrete DTO when strictStationJSON decodes data.
+func stationJSONValue(dec *json.Decoder, target reflect.Type) error {
+	token, err := dec.Token()
+	if err != nil {
+		return stationError("malformed response")
+	}
+	delim, container := token.(json.Delim)
+	if !container {
+		return nil
+	}
+	switch delim {
+	case '{':
+		fields := stationJSONFields(target)
+		seen := make(map[string]bool)
+		for dec.More() {
+			token, err := dec.Token()
+			if err != nil {
+				return stationError("malformed response")
+			}
+			key, ok := token.(string)
+			if !ok {
+				return stationError("malformed response")
+			}
+			field, canonical := fields[key]
+			if fields != nil && !canonical {
+				return stationError("noncanonical JSON field")
+			}
+			folded := stationJSONFold(key)
+			if seen[folded] {
+				return stationError("duplicate JSON key")
+			}
+			seen[folded] = true
+			if err := stationJSONValue(dec, field); err != nil {
+				return err
+			}
+		}
+	case '[':
+		for target != nil && target.Kind() == reflect.Pointer {
+			target = target.Elem()
+		}
+		var element reflect.Type
+		if target != nil && (target.Kind() == reflect.Slice || target.Kind() == reflect.Array) && target != reflect.TypeOf(json.RawMessage{}) {
+			element = target.Elem()
+		}
+		for dec.More() {
+			if err := stationJSONValue(dec, element); err != nil {
+				return err
+			}
+		}
+	default:
+		return stationError("malformed response")
+	}
+	closing, err := dec.Token()
+	if err != nil || (delim == '{' && closing != json.Delim('}')) || (delim == '[' && closing != json.Delim(']')) {
+		return stationError("malformed response")
+	}
+	return nil
+}
+
+func strictStationJSON(data []byte, target any) error {
+	tokens := json.NewDecoder(bytes.NewReader(data))
+	tokens.UseNumber()
+	if err := stationJSONValue(tokens, reflect.TypeOf(target)); err != nil {
+		return err
+	}
+	if _, err := tokens.Token(); err != io.EOF {
+		return stationError("trailing response data")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(target); err != nil {
+		return stationError("malformed response")
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return stationError("trailing response data")
+	}
+	return nil
+}
+
+// request keeps its deadline alive through body decoding and never includes remote
+// bodies, URLs, supplied identities or credentials in errors. No retries/fallback.
+func (a *StationAdapter) request(ctx context.Context, method, path string, query url.Values, payload []byte, operator, token, key string, target any) error {
+	if ctx == nil {
+		return stationError("missing context")
+	}
+	ctx, cancel := context.WithTimeout(ctx, a.timeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, a.baseURL+path+"?"+query.Encode(), bytes.NewReader(payload))
+	if err != nil {
+		return stationError("invalid request")
+	}
+	req.Header.Set("X-VCP-Operator-ID", operator)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return stationError("transport failure")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("station request rejected: HTTP status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, stationResponseLimit+1))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil || len(data) > stationResponseLimit {
+		return stationError("invalid response body")
+	}
+	var envelope struct {
+		Code    *int            `json:"code"`
+		Message string          `json:"message"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err := strictStationJSON(data, &envelope); err != nil {
+		return err
+	}
+	if envelope.Code == nil || *envelope.Code != 0 || len(envelope.Data) == 0 || bytes.Equal(bytes.TrimSpace(envelope.Data), []byte("null")) {
+		return stationError("invalid response envelope")
+	}
+	return strictStationJSON(envelope.Data, target)
+}
+
+func FetchStationCatalogDramas(operatorID string, page, pageSize int, category string) ([]StationCatalogDramaItem, int64, error) {
+	a, err := legacyStationAdapter()
+	if err != nil {
+		return nil, 0, err
+	}
+	return a.FetchStationCatalogDramas(context.Background(), operatorID, page, pageSize, category)
+}
+
+// FetchStationCatalogDramas returns metadata only, never playback capability.
+func (a *StationAdapter) FetchStationCatalogDramas(ctx context.Context, operatorID string, page, pageSize int, category string) ([]StationCatalogDramaItem, int64, error) {
+	operator, err := normalizeStationIdentity(operatorID)
+	if err != nil {
+		return nil, 0, err
+	}
+	category = strings.TrimSpace(category)
+	if page < 1 || page > 1000000 || pageSize < 1 || pageSize > 100 || len(category) > 128 || strings.ContainsAny(category, "\r\n\x00") {
+		return nil, 0, stationError("invalid catalog query")
+	}
+	query := url.Values{"operatorId": {operator}, "page": {fmt.Sprint(page)}, "pageSize": {fmt.Sprint(pageSize)}}
+	if category != "" {
+		query.Set("category", category)
+	}
+	var data struct {
+		List     []StationCatalogDramaItem `json:"list"`
+		Total    *int64                    `json:"total"`
+		Page     int                       `json:"page"`
+		PageSize int                       `json:"pageSize"`
+	}
+	if err := a.request(ctx, http.MethodGet, "/api/v1/station/dramas", query, nil, operator, "", "", &data); err != nil {
+		return nil, 0, err
+	}
+	if data.List == nil || data.Total == nil || *data.Total < 0 || data.Page != page || data.PageSize != pageSize || len(data.List) > pageSize {
+		return nil, 0, stationError("invalid catalog pagination")
+	}
+	offset := int64(page-1) * int64(pageSize)
+	remaining := *data.Total - offset
+	if remaining < 0 {
+		remaining = 0
+	}
+	if remaining > int64(pageSize) {
+		remaining = int64(pageSize)
+	}
+	if int64(len(data.List)) != remaining {
+		return nil, 0, stationError("inconsistent catalog total")
+	}
+	seen := make(map[string]bool)
+	for _, item := range data.List {
+		if !stationIdentity(item.CloudDramaID) || seen[item.CloudDramaID] || item.TotalEpisodes < 0 || item.FreeEpisodes < 0 || item.FreeEpisodes > item.TotalEpisodes || item.PricePerEpisode < 0 || item.PlaybackEnabled || item.Availability != "metadata_only" || item.Origin != "cloud_catalog" {
+			return nil, 0, stationError("invalid catalog metadata")
+		}
+		seen[item.CloudDramaID] = true
+	}
+	return data.List, *data.Total, nil
+}
+
+// FetchStationDramaEpisodes queries the Station Master /api/v1/station/dramas/:cloudDramaID/episodes endpoint.
+func FetchStationDramaEpisodes(operatorID, cloudDramaID string) ([]StationCatalogEpisodeItem, error) {
+	a, err := legacyStationAdapter()
+	if err != nil {
+		return nil, err
+	}
+	return a.FetchStationDramaEpisodes(context.Background(), operatorID, cloudDramaID)
+}
+
+// FetchStationDramaEpisodes checks both tenant and drama before exposing metadata.
+func (a *StationAdapter) FetchStationDramaEpisodes(ctx context.Context, operatorID, cloudDramaID string) ([]StationCatalogEpisodeItem, error) {
+	operator, err := normalizeStationIdentity(operatorID)
+	if err != nil {
+		return nil, err
+	}
+	drama, err := normalizeStationIdentity(cloudDramaID)
+	if err != nil {
+		return nil, err
+	}
+	var data StationCatalogEpisodesResponse
+	if err := a.request(ctx, http.MethodGet, "/api/v1/station/dramas/"+url.PathEscape(drama)+"/episodes", url.Values{"operatorId": {operator}}, nil, operator, "", "", &data); err != nil {
+		return nil, err
+	}
+	if data.OperatorID != operator || data.CloudDramaID != drama || data.Episodes == nil {
+		return nil, stationError("episode identity mismatch")
+	}
+	ids, numbers := make(map[string]bool), make(map[int]bool)
+	for _, item := range data.Episodes {
+		if !stationIdentity(item.EpisodeID) || item.EpisodeNumber <= 0 || ids[item.EpisodeID] || numbers[item.EpisodeNumber] || item.DurationSeconds < 0 || item.PriceCoins < 0 || item.State != "metadata_only" {
+			return nil, stationError("invalid episode metadata")
+		}
+		ids[item.EpisodeID], numbers[item.EpisodeNumber] = true, true
+	}
+	return data.Episodes, nil
+}
+
+// RequestStationPlayIntent requires caller-supplied auth and a stable per-action
+// idempotency key. It cannot return ready playback until a trusted contract exists.
+func RequestStationPlayIntent(operatorID, authToken, cloudDramaID, episodeID string, supportsHevc bool, idempotencyKey string) (*StationPlayIntentResult, error) {
+	a, err := legacyStationAdapter()
+	if err != nil {
+		return nil, err
+	}
+	return a.RequestStationPlayIntent(context.Background(), operatorID, authToken, cloudDramaID, episodeID, supportsHevc, idempotencyKey)
+}
+
+func (a *StationAdapter) RequestStationPlayIntent(ctx context.Context, operatorID, authToken, cloudDramaID, episodeID string, supportsHevc bool, idempotencyKey string) (*StationPlayIntentResult, error) {
+	operator, err := normalizeStationIdentity(operatorID)
+	if err != nil {
+		return nil, err
+	}
+	drama, err := normalizeStationIdentity(cloudDramaID)
+	if err != nil {
+		return nil, err
+	}
+	episode, err := normalizeStationIdentity(episodeID)
+	if err != nil {
+		return nil, err
+	}
+	token, err := normalizeStationField(authToken, 4096)
+	if err != nil {
+		return nil, err
+	}
+	key, err := normalizeStationField(idempotencyKey, 256)
+	if err != nil {
+		return nil, err
+	}
+	preferredCodec := "h264"
+	if supportsHevc {
+		preferredCodec = "hevc"
+	}
+	payload, _ := json.Marshal(map[string]any{"clientDevice": map[string]any{"platform": "windows_desktop", "supportsHevc": supportsHevc, "preferredCodec": preferredCodec}})
+	var data StationPlayIntentResult
+	path := "/api/v1/station/dramas/" + url.PathEscape(drama) + "/episodes/" + url.PathEscape(episode) + "/play-intent"
+	if err := a.request(ctx, http.MethodPost, path, url.Values{"operatorId": {operator}}, payload, operator, token, key, &data); err != nil {
+		return nil, err
+	}
+	if data.OperatorID != operator || data.CloudDramaID != drama || data.EpisodeID != episode || !stationIdentity(data.IntentID) || data.EpisodeNumber <= 0 {
+		return nil, stationError("intent identity mismatch")
+	}
+	if data.SelectedCodec != "h264" && data.SelectedCodec != "hevc" {
+		return nil, stationError("unsupported codec")
+	}
+	if data.SelectedCodec == "hevc" && !supportsHevc {
+		return nil, stationError("unsupported client codec")
+	}
+	// No fake version/gate/ticket can override this until official providers and
+	// their gateway authentication/HLS contract are integrated and verified.
+	if data.State == "ready" {
+		return nil, ErrStationContractUnavailable
+	}
+	if data.State != "preparing" {
+		return nil, stationError("unsupported intent state")
+	}
+	if !data.IsAuthorized || data.PlaybackTicket != "" || data.PlaybackGatewayURL != "" {
+		return nil, stationError("unsafe nonready intent")
+	}
+	return &data, nil
 }
