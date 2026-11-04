@@ -8,6 +8,11 @@ import (
 
 // Short dramas use only the Station catalog; numeric-ID theater playback is retired.
 func (a *app) dramasPage(c *ui.Context) {
+	a.ensureStationCatalog()
+	if a.stationCatalog.selectedID != "" {
+		a.stationTheater(c)
+		return
+	}
 	a.stationCatalogPage(c)
 }
 

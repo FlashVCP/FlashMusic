@@ -74,9 +74,6 @@ func (a *app) stationCatalogPage(c *ui.Context) {
 			if !vm.loading && vm.err == "" && len(vm.items) == 0 {
 				ui.Text(c, "暂无符合条件的剧集，试试其他分类、标签或关键词。").FontSize(13).TextColor(stationMuted)
 			}
-			if vm.selectedID != "" {
-				a.stationDramaDetail(c)
-			}
 			ui.Grid(c.Key("station-metadata-grid")).Columns(a.columns(c, 160)).GapX(18).GapY(20).Children(func() {
 				for index, item := range vm.items {
 					card := ui.Column(c.Key("station-drama-" + item.CloudDramaID)).Gap(8).Padding(10).Radius(12).Background(stationCard).AlignItems(ui.Stretch)
@@ -131,53 +128,5 @@ func (a *app) stationFilterRow(c *ui.Context, label string, values []string, sel
 				}
 			}
 		})
-	})
-}
-
-func (a *app) stationDramaDetail(c *ui.Context) {
-	vm := a.stationCatalog
-	ui.Column(c.Key("station-detail")).Padding(18).Gap(10).Radius(14).Background(stationCard).Children(func() {
-		ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
-			ui.Box(c).Size(106, 154).Radius(8).Clip().Children(func() { a.coverPosterFill(c, stationPosterURL(vm.selected.CoverURL), 8) })
-			ui.Column(c).Grow(1).Gap(8).Children(func() {
-				ui.Text(c, vm.selected.Title).FontSize(20).FontWeight(700).TextColor(stationText)
-				ui.Text(c, fmt.Sprintf("%s · %d 集", vm.selected.Category, vm.selected.TotalEpisodes)).FontSize(12).TextColor(stationMuted)
-				ui.Text(c, strings.Join(vm.selected.Tags, " · ")).FontSize(12).TextColor(stationGreen)
-				ui.Text(c, vm.selected.Description).FontSize(13).TextColor(stationMuted).MaxLines(4)
-			})
-		})
-		ui.Text(c, "选集").FontSize(14).FontWeight(600).TextColor(stationText)
-		if vm.episodesLoading {
-			ui.Text(c, "正在加载选集…").FontSize(12).TextColor(stationMuted)
-		}
-		if vm.episodesErr != "" {
-			ui.Text(c, vm.episodesErr).FontSize(12).TextColor(stationMuted)
-			if pillButton(c.Key("station-episodes-retry"), nil, "重试选集", stationGreen, stationText).Label("Station 选集重试").Clicked() {
-				a.loadStationEpisodes()
-			}
-		} else if !vm.episodesLoading && len(vm.episodes) == 0 {
-			ui.Text(c, "暂无可用选集。总集数不代表已获授权或可播放。").FontSize(12).TextColor(stationMuted)
-		}
-		ui.Grid(c.Key("station-episodes")).Columns(a.columns(c, 110)).GapX(8).GapY(8).Children(func() {
-			for _, episode := range vm.episodes {
-				bg := stationBackground
-				if episode.EpisodeID == vm.selectedEpisodeID {
-					bg = stationGreen
-				}
-				if pillButton(c.Key("station-episode-"+episode.EpisodeID), nil, fmt.Sprintf("第 %d 集", episode.EpisodeNumber), bg, stationText).Label("Station 剧集 " + episode.EpisodeID).Clicked() {
-					vm.selectedEpisodeID = episode.EpisodeID
-				}
-			}
-		})
-		if pillButton(c.Key("station-play"), nil, "播放 · 尚未授权", stationGreen, stationText).Label("Station 播放").Clicked() {
-			vm.notice = "播放尚未授权，正式播放服务未接入；未发起播放请求。"
-		}
-		ui.Text(c, vm.notice).FontSize(12).TextColor(stationMuted)
-		if pillButton(c.Key("station-close-detail"), nil, "关闭详情", stationBackground, stationText).Label("Station 关闭详情").Clicked() {
-			vm.selectedID = ""
-			vm.episodesGeneration++
-			vm.episodes = nil
-			vm.episodesLoading = false
-		}
 	})
 }

@@ -145,6 +145,7 @@ func (a *app) selectStationDrama(item vcp.StationCatalogDramaItem) {
 	a.pageScroll = ui.ScrollState{}
 	vm := a.stationCatalog
 	vm.selected, vm.selectedID = item, item.CloudDramaID
+	a.dramaWidescreenMode, a.dramaTheaterExpanded, a.dramaEpRangeStart = true, false, 0
 	vm.notice = "播放尚未授权，当前仅提供详情与选集元数据。"
 	a.loadStationEpisodes()
 }
@@ -173,4 +174,14 @@ func (a *app) loadStationEpisodes() {
 			vm.episodes = items
 		})
 	}()
+}
+
+// Returning invalidates any in-flight episode work without reloading the catalog.
+func (a *app) closeStationTheater() {
+	vm := a.stationCatalog
+	vm.episodesGeneration++
+	vm.selectedID, vm.selectedEpisodeID, vm.episodesErr, vm.notice = "", "", "", ""
+	vm.selected = vcp.StationCatalogDramaItem{}
+	vm.episodes, vm.episodesLoading = nil, false
+	a.pageScroll = ui.ScrollState{}
 }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"netease-music-mygo/internal/vcp"
@@ -28,7 +29,7 @@ func TestStationDiscoveryFilterClicks(t *testing.T) {
 		return nil, 0, nil
 	}
 	vm.facets = vcp.StationCatalogFacets{Categories: []string{"都市"}, Tags: []string{"逆袭"}, Sorts: []vcp.StationCatalogSort{{ID: "recent", Label: "最近收录"}, {ID: "featured", Label: "运营精选榜"}, {ID: "title", Label: "剧名排序"}}}
-	tt := ui.NewTester(a.dramasPage, 1200, 1000)
+	tt := stationTheaterTester(a)
 	tt.Frame()
 	for _, step := range []struct{ label, category, tag, search, sort string }{
 		{"Station 分类 都市", "都市", "", "", "recent"},
@@ -81,7 +82,7 @@ func TestStationDiscoveryDetailRetryAndStale(t *testing.T) {
 		answer := <-call.answer
 		return answer.items, answer.err
 	}
-	tt := ui.NewTester(a.dramasPage, 1200, 1200)
+	tt := stationTheaterTester(a)
 	tt.Frame()
 	if err := tt.Click("Metadata 1-0"); err != nil {
 		t.Fatal(err)
@@ -215,7 +216,7 @@ func TestStationDiscoveryCardActions(t *testing.T) {
 	vm.items = stationCatalogItems(1, 1)
 	vm.items[0].Description = "一段真实剧情简介"
 	vm.items[0].Tags = []string{"都市", "逆袭"}
-	tt := ui.NewTester(a.dramasPage, 1200, 1000)
+	tt := stationTheaterTester(a)
 	tt.Frame()
 	if err := tt.Click("Station 卡片播放 cloud-1-0"); err != nil {
 		t.Fatal(err)
@@ -271,7 +272,7 @@ func TestStationDiscoveryRealPosterRender(t *testing.T) {
 	if directory == "" {
 		t.Skip("set STATION_POSTER_FIXTURES for real-cover acceptance")
 	}
-	a, _, _ := stationCatalogFixture(t)
+	a, _, posted := stationCatalogFixture(t)
 	content, err := os.ReadFile(filepath.Join(directory, "catalog.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -307,7 +308,7 @@ func TestStationDiscoveryRealPosterRender(t *testing.T) {
 		}
 		a.art.art[key] = &artwork{bmp: bitmap, used: a.art.now()}
 	}
-	tt := ui.NewTester(a.dramasPage, 1440, 1200)
+	tt := stationTheaterTester(a)
 	tt.Frame()
 	for _, text := range tt.Texts() {
 		if strings.Contains(text, "精选 #") {
@@ -321,4 +322,226 @@ func TestStationDiscoveryRealPosterRender(t *testing.T) {
 		stationDiscoveryFrame(t, tt, output, "station-discovery-real-posters.png")
 	}
 
+	// Exercise the production episode adapter's 503 path in the restored theater.
+	requests := 0
+	http.DefaultTransport = stationCatalogTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.URL.Scheme != "https" || r.URL.Host != "open.flashvcp.org" {
+			t.Errorf("unsafe theater request: %s", r.URL)
+		}
+		return &http.Response{StatusCode: 503, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("unavailable"))}, nil
+	})
+	vm.episodeLoader = vcp.FetchStationDramaEpisodes
+	a.selectStationDrama(vm.items[0])
+	stationCatalogReceive(t, posted)()
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	if vm.episodesErr == "" || vm.episodesLoading || len(vm.episodes) != 0 {
+		t.Fatal("503 fabricated selectable episodes")
+	}
+	if output := os.Getenv("NM_FRAMES"); output != "" {
+		stationDiscoveryFrame(t, tt, output, "station-original-theater-real-503.png")
+	}
+	for _, label := range []string{"Station 舞台播放", "Station 播放"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if requests != 1 || a.videoWeb != nil || a.dramaPlaying || a.videoWebURL != "" {
+		t.Fatal("503 theater initialized playback")
+	}
+	if err := tt.Click("Station 选集重试"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	stationCatalogReceive(t, posted)()
+	tt.Frame()
+	if requests != 2 || vm.episodesErr == "" {
+		t.Fatal("real episode retry did not stay closed")
+	}
+	if err := tt.Click("Station 画幅切换"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if output := os.Getenv("NM_FRAMES"); output != "" {
+		stationDiscoveryFrame(t, tt, output, "station-original-theater-portrait.png")
+	}
+
+}
+
+// Back replaces the theater with the unchanged catalog and rejects late episode responses.
+func TestStationTheaterBackInvalidatesPending(t *testing.T) {
+	a, _, posted := stationCatalogFixture(t)
+	vm := a.stationCatalog
+	vm.items = stationCatalogItems(1, 1)
+	vm.category, vm.tag, vm.search, vm.page = "都市", "逆袭", "保留", 3
+	calls := make(chan stationEpisodeCall, 2)
+	vm.episodeLoader = func(_ string, id string) ([]vcp.StationCatalogEpisodeItem, error) {
+		call := stationEpisodeCall{id, make(chan stationEpisodeAnswer, 1)}
+		calls <- call
+		answer := <-call.answer
+		return answer.items, answer.err
+	}
+	tt := stationTheaterTester(a)
+	tt.Frame()
+	if err := tt.Click("Metadata 1-0"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	pending := stationCatalogReceive(t, calls)
+	if err := tt.Click("Station 下一页"); err == nil {
+		t.Fatal("catalog interactive behind theater")
+	}
+	generation := vm.episodesGeneration
+	if err := tt.Click("Station 返回目录"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if vm.selectedID != "" || vm.episodesGeneration <= generation || vm.episodesLoading || vm.selectedEpisodeID != "" || vm.episodesErr != "" {
+		t.Fatal("back did not invalidate theater")
+	}
+	pending.answer <- stationEpisodeAnswer{[]vcp.StationCatalogEpisodeItem{{EpisodeID: "late-real", EpisodeNumber: 1}}, nil}
+	stationCatalogReceive(t, posted)()
+	tt.Frame()
+	if len(vm.episodes) != 0 || vm.category != "都市" || vm.tag != "逆袭" || vm.search != "保留" || vm.page != 3 {
+		t.Fatal("back lost catalog or published late episodes")
+	}
+	if err := tt.Click("Station 卡片选集 cloud-1-0"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	next := stationCatalogReceive(t, calls)
+	next.answer <- stationEpisodeAnswer{nil, errors.New("503")}
+	stationCatalogReceive(t, posted)()
+}
+
+// Original theater controls select real IDs but never authorize or initialize playback.
+func TestStationTheaterInteractionFailClosed(t *testing.T) {
+	a, _, _ := stationCatalogFixture(t)
+	vm := a.stationCatalog
+	a.selectStationDrama(stationCatalogItems(1, 1)[0])
+	vm.selected.TotalEpisodes = 125
+	for i := 1; i <= 125; i++ {
+		vm.episodes = append(vm.episodes, vcp.StationCatalogEpisodeItem{EpisodeID: fmt.Sprintf("real-id-%d", i), EpisodeNumber: i})
+	}
+	tt := stationTheaterTester(a)
+	tt.Frame()
+	if !a.dramaWidescreenMode {
+		t.Fatal("not original desktop aspect")
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	click("Station 画幅切换")
+	if a.dramaWidescreenMode {
+		t.Fatal("aspect unchanged")
+	}
+	click("Station 画幅切换")
+	if !a.dramaWidescreenMode {
+		t.Fatal("aspect not restored")
+	}
+	click("Station 影院放大")
+	if !a.dramaTheaterExpanded {
+		t.Fatal("not expanded")
+	}
+	if err := tt.Click("Station 剧集 real-id-1"); err == nil {
+		t.Fatal("hidden drawer interactive")
+	}
+	click("Station 影院放大")
+	if a.dramaTheaterExpanded {
+		t.Fatal("not restored")
+	}
+	click("Station 分区 51-100")
+	click("Station 剧集 real-id-52")
+	if vm.selectedEpisodeID != "real-id-52" {
+		t.Fatal("lost string ID")
+	}
+	click("Station 下一集")
+	if vm.selectedEpisodeID != "real-id-53" {
+		t.Fatal("next lost real ID")
+	}
+	click("Station 上一集")
+	if vm.selectedEpisodeID != "real-id-52" {
+		t.Fatal("prev lost real ID")
+	}
+	for _, label := range []string{"Station 舞台播放", "Station 播放"} {
+		click(label)
+	}
+	a.handleSpace()
+	for _, text := range tt.Texts() {
+		for _, claim := range []string{"正在播放", "1080P", "免费"} {
+			if strings.Contains(text, claim) {
+				t.Fatalf("false claim: %s", text)
+			}
+		}
+	}
+	if vm.notice == "" || a.videoWeb != nil || a.videoWebURL != "" || a.dramaPlaying || a.activeDramaID != 0 || len(a.dramaHistory) != 0 {
+		t.Fatal("playback escaped fail closed")
+	}
+	if directory := os.Getenv("NM_FRAMES"); directory != "" {
+		stationDiscoveryFrame(t, tt, directory, "station-original-theater.png")
+	}
+}
+
+func stationTheaterTester(a *app) *ui.Tester {
+	return ui.NewTester(func(c *ui.Context) {
+		a.pal = paletteFor(c.Theme())
+		ui.Column(c).Fill().Children(func() { a.dramasPage(c) })
+	}, 1440, 1000)
+}
+
+// At minimum-window content height, scrolling must expose and activate clipped bottom controls.
+func TestStationTheaterLowHeightScrollAccess(t *testing.T) {
+	for _, portrait := range []bool{false, true} {
+		t.Run(fmt.Sprintf("portrait-%v", portrait), func(t *testing.T) {
+			a, _, _ := stationCatalogFixture(t)
+			vm := a.stationCatalog
+			a.selectStationDrama(stationCatalogItems(1, 1)[0])
+			vm.selected.TotalEpisodes = 50
+			for i := 1; i <= 50; i++ {
+				vm.episodes = append(vm.episodes, vcp.StationCatalogEpisodeItem{EpisodeID: fmt.Sprintf("low-%d", i), EpisodeNumber: i})
+			}
+			a.dramaWidescreenMode = !portrait
+			// 1040px content after the sidebar, 600px after the app chrome at 1280x720.
+			tt := ui.NewTester(func(c *ui.Context) {
+				a.pal = paletteFor(c.Theme())
+				ui.Column(c).Fill().Children(func() { a.dramasPage(c) })
+			}, 1040, 600)
+			tt.Frame()
+			label := "Station 剧集 low-50"
+			if portrait {
+				label = "Station 播放"
+			}
+			before, ok := tt.Find(label)
+			if !ok || (before.H >= 30 && before.Y+before.H <= 600) {
+				t.Fatalf("fixture did not exercise clipped bottom: %+v", before)
+			}
+			vm.notice = ""
+			tt.Scroll(800, 400, 0, 10000)
+			tt.Frame()
+			after, ok := tt.Find(label)
+			if a.pageScroll.Y <= 0 || !ok || after.Y < 0 || after.Y+after.H > 600 || after.Y >= before.Y || after.H < 30 {
+				t.Fatalf("bottom not scroll-accessible: scroll=%v before=%+v after=%+v", a.pageScroll.Y, before, after)
+			}
+			if err := tt.Click(label); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if portrait {
+				if vm.notice == "" || a.videoWeb != nil {
+					t.Fatal("scrolled play control not usable or escaped fail closed")
+				}
+			} else if vm.selectedEpisodeID != "low-50" {
+				t.Fatal("scrolled last row not selectable")
+			}
+			if output := os.Getenv("NM_FRAMES"); output != "" {
+				stationDiscoveryFrame(t, tt, output, fmt.Sprintf("station-lowheight-scrolled-%v.png", portrait))
+			}
+		})
+	}
 }

@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"netease-music-mygo/internal/vcp"
 )
 
@@ -120,7 +118,7 @@ func TestStationCatalogPaginationClick(t *testing.T) {
 	if a.stationCatalog.loading || a.stationCatalog.total != 40 || len(a.stationCatalog.items) != 20 {
 		t.Fatalf("page 1 not published: %+v", a.stationCatalog)
 	}
-	tt := ui.NewTester(a.dramasPage, 1200, 1000)
+	tt := stationTheaterTester(a)
 	tt.Frame()
 	if err := tt.Click("Station 下一页"); err != nil {
 		t.Fatal(err)
@@ -206,7 +204,7 @@ func TestStationCatalogErrorNoLegacyFallback(t *testing.T) {
 		t.Fatalf("failure fell back: %+v", a.stationCatalog)
 	}
 	a.activeDramaTab = 1 // Stale legacy tab must not render or respond to Space as a theater.
-	tt := ui.NewTester(a.dramasPage, 1200, 1000)
+	tt := stationTheaterTester(a)
 	tt.Frame()
 	a.handleSpace()
 	if err := tt.Click("Station 重试"); err != nil {
@@ -232,7 +230,7 @@ func TestStationCatalogMetadataClick(t *testing.T) {
 	call := stationCatalogReceive(t, calls)
 	call.answer <- stationCatalogAnswer{stationCatalogItems(1, 1), 1, nil}
 	stationCatalogReceive(t, posted)()
-	tt := ui.NewTester(a.dramasPage, 1200, 1000)
+	tt := stationTheaterTester(a)
 	tt.Frame()
 	if err := tt.Click("Metadata 1-0"); err != nil {
 		t.Fatal(err)
