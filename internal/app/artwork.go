@@ -135,6 +135,9 @@ const artRelease = 2 * time.Second
 // loadArt fetches the cover at url, as a bitmap to draw and an image to
 // measure.
 func loadArt(url string) (*ui.Bitmap, image.Image, error) {
+	if strings.HasPrefix(url, stationPosterPrefix) {
+		return loadStationPoster(url)
+	}
 	if strings.HasPrefix(url, "flashmusic://brand/icon") {
 		return decodeArt(brandIconPNG)
 	}

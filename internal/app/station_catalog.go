@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/egoist/mygo/ui"
 	"os"
 	"strings"
 
@@ -14,26 +15,49 @@ type stationCatalogLoader func(string, int, int, string) ([]vcp.StationCatalogDr
 // stationCatalogViewModel deliberately does not share numeric IDs or playback
 // state with the legacy theater. All mutations happen on the UI thread.
 type stationCatalogViewModel struct {
-	page, pageSize    int
-	total             int64
-	loading           bool
-	err               string
-	lastReqGeneration uint64
-	items             []vcp.StationCatalogDramaItem
-	selectedID        string
-	notice            string
-	operatorID        string
-	loader            stationCatalogLoader
+	page, pageSize                           int
+	total                                    int64
+	loading                                  bool
+	err                                      string
+	lastReqGeneration                        uint64
+	items                                    []vcp.StationCatalogDramaItem
+	selectedID                               string
+	notice                                   string
+	operatorID                               string
+	loader                                   stationCatalogLoader
+	queryLoader                              func(string, vcp.StationCatalogQuery) ([]vcp.StationCatalogDramaItem, int64, error)
+	category, tag, search, sort, searchDraft string
+	facets                                   vcp.StationCatalogFacets
+	facetsLoader                             func(string) (vcp.StationCatalogFacets, error)
+	facetsGeneration                         uint64
+	facetsLoading                            bool
+	facetsErr                                string
+	selected                                 vcp.StationCatalogDramaItem
+	selectedEpisodeID                        string
+	episodes                                 []vcp.StationCatalogEpisodeItem
+	episodeLoader                            func(string, string) ([]vcp.StationCatalogEpisodeItem, error)
+	episodesGeneration                       uint64
+	episodesLoading                          bool
+	episodesErr                              string
 }
 
-func stationCatalogEnabled() bool { return os.Getenv("FLASHMUSIC_STATION_CATALOG") == "1" }
+// Station is the only short-drama entry point. The legacy numeric-ID theater is retired.
+func stationCatalogEnabled() bool { return true }
 
 func newStationCatalog() *stationCatalogViewModel {
+	operator := os.Getenv("FLASHMUSIC_STATION_OPERATOR_ID")
+	if operator == "" {
+		// This deployment selector scopes metadata only; it is not audience authorization.
+		operator = "op-admin-root"
+	}
 	return &stationCatalogViewModel{
 		page: 1, pageSize: stationCatalogPageSize,
-		operatorID: strings.TrimSpace(os.Getenv("FLASHMUSIC_STATION_OPERATOR_ID")),
+		operatorID: strings.TrimSpace(operator),
 		// Keep the existing wrapper's HTTPS origin/redirect/tenant validation.
-		loader: vcp.FetchStationCatalogDramas,
+		queryLoader:   vcp.FetchStationCatalogQuery,
+		facetsLoader:  vcp.FetchStationCatalogFacets,
+		episodeLoader: vcp.FetchStationDramaEpisodes,
+		sort:          "recent",
 	}
 }
 
@@ -41,6 +65,7 @@ func (a *app) ensureStationCatalog() {
 	if a.stationCatalog == nil {
 		a.stationCatalog = newStationCatalog()
 		a.loadStationCatalog(1)
+		a.loadStationFacets()
 	}
 }
 
@@ -52,10 +77,13 @@ func (a *app) loadStationCatalog(page int) {
 		a.stationCatalog = newStationCatalog()
 	}
 	vm := a.stationCatalog
+	a.pageScroll = ui.ScrollState{}
 	vm.lastReqGeneration++
 	generation := vm.lastReqGeneration
 	vm.page, vm.pageSize = page, stationCatalogPageSize
 	vm.items, vm.selectedID, vm.notice, vm.err = nil, "", "", ""
+	vm.episodesGeneration++
+	vm.episodes, vm.selectedEpisodeID, vm.episodesErr, vm.episodesLoading = nil, "", "", false
 	vm.loading = false
 	if vm.operatorID == "" {
 		vm.total = 0
@@ -63,9 +91,17 @@ func (a *app) loadStationCatalog(page int) {
 		return
 	}
 	vm.loading = true
-	operator, loader := vm.operatorID, vm.loader
+	operator, loader, queryLoader := vm.operatorID, vm.loader, vm.queryLoader
+	query := vcp.StationCatalogQuery{Page: page, PageSize: stationCatalogPageSize, Category: vm.category, Tag: vm.tag, Search: vm.search, Sort: vm.sort}
 	go func() {
-		items, total, err := loader(operator, page, stationCatalogPageSize, "")
+		var items []vcp.StationCatalogDramaItem
+		var total int64
+		var err error
+		if loader != nil {
+			items, total, err = loader(operator, page, stationCatalogPageSize, query.Category)
+		} else {
+			items, total, err = queryLoader(operator, query)
+		}
 		a.post(func() {
 			if a.stationCatalog != vm || vm.lastReqGeneration != generation {
 				return
@@ -77,6 +113,64 @@ func (a *app) loadStationCatalog(page int) {
 				return
 			}
 			vm.items, vm.total = items, total
+		})
+	}()
+}
+
+func (a *app) loadStationFacets() {
+	vm := a.stationCatalog
+	if vm == nil || vm.operatorID == "" || vm.facetsLoader == nil {
+		return
+	}
+	vm.facetsGeneration++
+	generation, operator, loader := vm.facetsGeneration, vm.operatorID, vm.facetsLoader
+	vm.facetsLoading, vm.facetsErr = true, ""
+	go func() {
+		facets, err := loader(operator)
+		a.post(func() {
+			if a.stationCatalog != vm || vm.facetsGeneration != generation {
+				return
+			}
+			vm.facetsLoading = false
+			if err != nil {
+				vm.facetsErr = "分类与标签暂不可用，可重试。"
+				return
+			}
+			vm.facets, vm.facetsErr = facets, ""
+		})
+	}()
+}
+
+func (a *app) selectStationDrama(item vcp.StationCatalogDramaItem) {
+	a.pageScroll = ui.ScrollState{}
+	vm := a.stationCatalog
+	vm.selected, vm.selectedID = item, item.CloudDramaID
+	vm.notice = "播放尚未授权，当前仅提供详情与选集元数据。"
+	a.loadStationEpisodes()
+}
+
+func (a *app) loadStationEpisodes() {
+	vm := a.stationCatalog
+	vm.episodesGeneration++
+	generation, id, operator, loader := vm.episodesGeneration, vm.selectedID, vm.operatorID, vm.episodeLoader
+	vm.episodes, vm.selectedEpisodeID, vm.episodesErr = nil, "", ""
+	vm.episodesLoading = false
+	if id == "" || operator == "" || loader == nil {
+		return
+	}
+	vm.episodesLoading = true
+	go func() {
+		items, err := loader(operator, id)
+		a.post(func() {
+			if a.stationCatalog != vm || vm.episodesGeneration != generation || vm.selectedID != id {
+				return
+			}
+			vm.episodesLoading = false
+			if err != nil {
+				vm.episodesErr = "选集服务暂不可用，未生成剧集；请稍后重试。"
+				return
+			}
+			vm.episodes = items
 		})
 	}()
 }

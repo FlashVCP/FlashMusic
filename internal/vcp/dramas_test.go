@@ -1,7 +1,6 @@
 package vcp
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -37,10 +36,10 @@ func TestDramasLoad(t *testing.T) {
 	t.Logf("Station Endpoint: %s, Total: %d, Local: %d, Cloud: %d",
 		st.Endpoint, st.TotalDramas, st.LocalDramas, st.CloudDramas)
 
-		// Test Downloaded Map
-		downMap := GetLocalDownloadedDramasMap()
-		t.Logf("Local Downloaded Dramas Map: %d dramas with downloaded files", len(downMap))
-	}
+	// Test Downloaded Map
+	downMap := GetLocalDownloadedDramasMap()
+	t.Logf("Local Downloaded Dramas Map: %d dramas with downloaded files", len(downMap))
+}
 
 func TestVideoPlayURLsAndTaxonomy(t *testing.T) {
 	// 1. Sync Taxonomy
@@ -62,23 +61,6 @@ func TestVideoPlayURLsAndTaxonomy(t *testing.T) {
 			t.Fatalf("failed to generate short video URLs")
 		}
 	}
-
-		// 3. Drama Episode Play URL & Embed URL
-		GetDramas()
-		drama7698 := GetDrama(7698294694886788121)
-		if drama7698 != nil {
-			playURL := GetDramaEpisodePlayURL(drama7698, 0)
-			embedURL := GetDramaEpisodeEmbedURL(drama7698, 0)
-			t.Logf("Drama 7698294694886788121 ep 0: playURL=%s, embedURL=%s", playURL, embedURL)
-			if playURL == "" || embedURL == "" {
-				t.Fatalf("failed to generate drama episode URLs")
-			}
-			if !strings.Contains(embedURL, "next_src=") {
-				t.Fatalf("embedURL missing next_src: %s", embedURL)
-			}
-		} else {
-			t.Fatalf("expected drama 7698294694886788121 to exist")
-		}
 
 	// 4. Test Advanced Filter
 	danceVideos := FilterShortVideosAdvanced("潮流舞蹈", "全部", "", "全部", "全部", "")

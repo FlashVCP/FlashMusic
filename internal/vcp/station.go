@@ -66,15 +66,15 @@ func (o ContentOrigin) OriginDescription() string {
 
 // StationStatus captures the health and metadata of the connected Station Master.
 type StationStatus struct {
-	Endpoint     string        `json:"endpoint"`
-	Online       bool          `json:"online"`
-	Name         string        `json:"name"`
-	LatencyMs    int           `json:"latency_ms"`
-	TotalDramas  int           `json:"total_dramas"`
-	LocalDramas  int           `json:"local_dramas"`
-	CloudDramas  int           `json:"cloud_dramas"`
-	StorageDir   string        `json:"storage_dir"`
-	LastSyncedAt time.Time     `json:"last_synced_at"`
+	Endpoint     string    `json:"endpoint"`
+	Online       bool      `json:"online"`
+	Name         string    `json:"name"`
+	LatencyMs    int       `json:"latency_ms"`
+	TotalDramas  int       `json:"total_dramas"`
+	LocalDramas  int       `json:"local_dramas"`
+	CloudDramas  int       `json:"cloud_dramas"`
+	StorageDir   string    `json:"storage_dir"`
+	LastSyncedAt time.Time `json:"last_synced_at"`
 }
 
 var (
@@ -203,24 +203,24 @@ func extractEpisodeNumber(name string) int {
 }
 
 var knownHongguoDramas = map[string]int64{
-	"一身腱子肉，乱世做谋臣":             7696066629439867966,
-	"亲家母带全家来我家过年":             7695360003212856344,
-	"分家没我份，破院枯井全是金条":           7698311709634595864,
-	"十八岁太奶奶驾到，重整家族荣耀第五部":      7701935931787316286,
-	"反向拿捏：和闺蜜穿七零带着婆婆一起离":      7692043430955863102,
-	"和离后我带女儿横扫魔域":             7698294694886788121,
-	"备用联系人（完）":                7697612795184958489,
-	"夕阳红顶流，大爷大妈助我乐坛封神第二季":     7701272618531310617,
-	"持械入宋：第一季":                7671966197985856536,
-	"持械入宋：第十季":                7697209269287914521,
-	"村花错嫁，竟是弟弟替哥哥相亲":           7697983901360196633,
-	"满院亲戚全是上古大妖第六季":           7701567939715025944,
-	"灵葫仙缘：葫中藏尽世间粮":           7697574151787121726,
-	"真千金她真没有背景通天":             7698313218652916798,
-	"纨绔下乡-顽郎亦不负流年第三季":         7699123435422632985,
-	"聚宝仙盆之杂灵根才是真BOSS第十五季":     7701226234214108185,
-	"边军破刀：一路砍到裂土封王第二季":       7700138431145315390,
-	"退役归来，这个保镖不好惹":           7697622096326708286,
+	"一身腱子肉，乱世做谋臣":         7696066629439867966,
+	"亲家母带全家来我家过年":         7695360003212856344,
+	"分家没我份，破院枯井全是金条":      7698311709634595864,
+	"十八岁太奶奶驾到，重整家族荣耀第五部":  7701935931787316286,
+	"反向拿捏：和闺蜜穿七零带着婆婆一起离":  7692043430955863102,
+	"和离后我带女儿横扫魔域":         7698294694886788121,
+	"备用联系人（完）":            7697612795184958489,
+	"夕阳红顶流，大爷大妈助我乐坛封神第二季": 7701272618531310617,
+	"持械入宋：第一季":            7671966197985856536,
+	"持械入宋：第十季":            7697209269287914521,
+	"村花错嫁，竟是弟弟替哥哥相亲":      7697983901360196633,
+	"满院亲戚全是上古大妖第六季":       7701567939715025944,
+	"灵葫仙缘：葫中藏尽世间粮":        7697574151787121726,
+	"真千金她真没有背景通天":         7698313218652916798,
+	"纨绔下乡-顽郎亦不负流年第三季":     7699123435422632985,
+	"聚宝仙盆之杂灵根才是真BOSS第十五季": 7701226234214108185,
+	"边军破刀：一路砍到裂土封王第二季":    7700138431145315390,
+	"退役归来，这个保镖不好惹":        7697622096326708286,
 }
 
 // GetLocalDownloadedDramasMap scans the videos folder to find which dramas have local MP4 files.
@@ -345,102 +345,6 @@ func GetShortVideoEmbedURLWithNext(v *ShortVideoItem, next *ShortVideoItem) stri
 		embedURL += fmt.Sprintf("&next_src=%s", url.QueryEscape(nextSrc))
 	}
 	return embedURL
-}
-
-// resolveMediaHost determines whether to stream via instant local loopback or global public CDN.
-func resolveMediaHost() string {
-	// If running on the master PC where 8901 is active, use instant localhost loopback (20ms latency)
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:8901", 120*time.Millisecond)
-	if err == nil {
-		_ = conn.Close()
-		return "http://127.0.0.1:8901"
-	}
-	// External test machines and remote users route seamlessly via Cloudflare CDN
-	return "https://origin.flashvcp.org"
-}
-
-// GetDramaEpisodePlayURL returns the HTTP 206 streaming URL for a specific episode of a drama.
-func GetDramaEpisodePlayURL(drama *DramaItem, epIndex int) string {
-	if drama == nil {
-		return ""
-	}
-	epNum := epIndex + 1
-
-		// 1. 如果有专属云端/母带短剧，通过 2-3-5 阶梯渐进切片通道秒开播放 (探针 180ms 出画，杜绝全量同步转码阻塞)
-		if drama.ID > 0 {
-			cleanTitle := strings.Trim(drama.Title, "[]")
-			fileName := fmt.Sprintf("%s - 第%02d集.mp4", cleanTitle, epNum)
-			mediaHost := resolveMediaHost()
-			return fmt.Sprintf("%s/api/admin/dramas/ladder/%d/%s/index.m3u8?codec=h264", mediaHost, drama.ID, url.PathEscape(fileName))
-		}
-
-	// 2. If episode has video_url
-	if epIndex >= 0 && epIndex < len(drama.Episodes) && drama.Episodes[epIndex].VideoURL != "" {
-		u := drama.Episodes[epIndex].VideoURL
-		if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
-			return u
-		}
-		return u
-	}
-
-	return ""
-}
-
-// GetDramaEpisodeEmbedURL returns the embedded player URL for drama theater playback.
-func GetDramaEpisodeEmbedURL(drama *DramaItem, epIndex int) string {
-	if drama == nil {
-		return ""
-	}
-	playURL := GetDramaEpisodePlayURL(drama, epIndex)
-	if playURL == "" {
-		return ""
-	}
-
-	playerHost := resolveMediaHost()
-
-	epNum := epIndex + 1
-	title := fmt.Sprintf("%s - 第%d集", drama.Title, epNum)
-	mediaType := "mp4"
-	if strings.Contains(playURL, ".m3u8") {
-		mediaType = "hls"
-	}
-
-	totalEp := len(drama.Episodes)
-	if totalEp == 0 {
-		totalEp = drama.EpisodeCount
-	}
-
-	nextSrc := ""
-	if epIndex+1 < totalEp {
-		nextPlayURL := GetDramaEpisodePlayURL(drama, epIndex+1)
-		if nextPlayURL != "" {
-			nextSrc = nextPlayURL
-		}
-	}
-
-	embedURL := fmt.Sprintf("%s/player/embed?src=%s&title=%s&type=%s&autoplay=1",
-		playerHost, url.QueryEscape(playURL), url.QueryEscape(title), mediaType)
-	if nextSrc != "" {
-		embedURL += fmt.Sprintf("&next_src=%s", url.QueryEscape(nextSrc))
-	}
-	return embedURL
-}
-
-// PrefetchDramaEpisodes notifies the media origin server to pre-cache upcoming episodes.
-func PrefetchDramaEpisodes(dramaID int64, epIndex, lookahead int) {
-	if dramaID == 0 {
-		return
-	}
-	// 媒体预热直接向源站 CDN 通道发起 (origin.flashvcp.org / 香港示范站)
-	originHost := "https://origin.flashvcp.org"
-	reqURL := fmt.Sprintf("%s/api/v1/media/prefetch?drama_id=%d&ep=%d&lookahead=%d", originHost, dramaID, epIndex, lookahead)
-	go func() {
-		client := &http.Client{Timeout: 5 * time.Second}
-		resp, err := client.Get(reqURL)
-		if err == nil && resp != nil {
-			_ = resp.Body.Close()
-		}
-	}()
 }
 
 // --- Task 4: Station Drama Source Adapter Contract ---
@@ -783,17 +687,23 @@ func FetchStationCatalogDramas(operatorID string, page, pageSize int, category s
 
 // FetchStationCatalogDramas returns metadata only, never playback capability.
 func (a *StationAdapter) FetchStationCatalogDramas(ctx context.Context, operatorID string, page, pageSize int, category string) ([]StationCatalogDramaItem, int64, error) {
+	return a.FetchStationCatalogQuery(ctx, operatorID, StationCatalogQuery{Page: page, PageSize: pageSize, Category: category})
+}
+
+func (a *StationAdapter) FetchStationCatalogQuery(ctx context.Context, operatorID string, filter StationCatalogQuery) ([]StationCatalogDramaItem, int64, error) {
 	operator, err := normalizeStationIdentity(operatorID)
 	if err != nil {
 		return nil, 0, err
 	}
-	category = strings.TrimSpace(category)
-	if page < 1 || page > 1000000 || pageSize < 1 || pageSize > 100 || len(category) > 128 || strings.ContainsAny(category, "\r\n\x00") {
-		return nil, 0, stationError("invalid catalog query")
+	if err := filter.validate(); err != nil {
+		return nil, 0, err
 	}
-	query := url.Values{"operatorId": {operator}, "page": {fmt.Sprint(page)}, "pageSize": {fmt.Sprint(pageSize)}}
-	if category != "" {
-		query.Set("category", category)
+	page, pageSize := filter.Page, filter.PageSize
+	query := url.Values{"operatorId": {operator}, "page": {fmt.Sprint(page)}, "pageSize": {fmt.Sprint(pageSize)}, "sort": {filter.Sort}}
+	for key, value := range map[string]string{"category": filter.Category, "tag": filter.Tag, "search": filter.Search} {
+		if value != "" {
+			query.Set(key, value)
+		}
 	}
 	var data struct {
 		List     []StationCatalogDramaItem `json:"list"`

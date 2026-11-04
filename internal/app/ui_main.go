@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
-	"netease-music-mygo/internal/vcp"
 )
 
 const sidebarWidth = 232
@@ -29,26 +28,26 @@ func (a *app) view(c *ui.Context) {
 		c.Root().Background(ui.Transparent)
 	}
 	root := ui.Box(c).Fill()
-		if !c.Focused(a.searchBox) {
-			// Space plays and pauses wherever the focus is, as in Music. On
-			// the container around everything, it comes before a button the
-			// pointer focused, which would take Space as a click; on the
-			// window, it would come after.
-			root.OnShortcut(0, ui.KeySpace, a.handleSpace)
-			// And where nothing has the focus, as once Now Playing covers the
-			// button that had it.
-			c.OnShortcut(0, ui.KeySpace, a.handleSpace)
+	if !c.Focused(a.searchBox) {
+		// Space plays and pauses wherever the focus is, as in Music. On
+		// the container around everything, it comes before a button the
+		// pointer focused, which would take Space as a click; on the
+		// window, it would come after.
+		root.OnShortcut(0, ui.KeySpace, a.handleSpace)
+		// And where nothing has the focus, as once Now Playing covers the
+		// button that had it.
+		c.OnShortcut(0, ui.KeySpace, a.handleSpace)
+	}
+	npOpen, npSettled := a.npState(c)
+	root.Children(func() {
+		// 全屏沉浸播放：当窗口全屏且处于视频播放中时，视频画面铺满整个屏幕
+		if a.win != nil && a.win.IsFullScreen() && (a.dramaPlaying || a.svPlaying) && a.videoWeb != nil {
+			ui.WebView(c, a.videoWeb).Fill()
+			return
 		}
-		npOpen, npSettled := a.npState(c)
-		root.Children(func() {
-			// 全屏沉浸播放：当窗口全屏且处于视频播放中时，视频画面铺满整个屏幕
-			if a.win != nil && a.win.IsFullScreen() && (a.dramaPlaying || a.svPlaying) && a.videoWeb != nil {
-				ui.WebView(c, a.videoWeb).Fill()
-				return
-			}
 
-			page := ui.Row(c).Fill().AlignItems(ui.Stretch)
-			page.Children(func() {
+		page := ui.Row(c).Fill().AlignItems(ui.Stretch)
+		page.Children(func() {
 			if npOpen && npSettled {
 				// Covered by Now Playing: not built, which would cost each
 				// of its frames as much again as the stage itself. Where
@@ -63,26 +62,26 @@ func (a *app) view(c *ui.Context) {
 			side.Children(func() { a.sidebar(c) })
 			// Keyed, so that a popover of the sidebar opening or closing
 			// keeps what the page and its bars hold, their edges' fades.
-				ui.Box(c.Key("main")).Grow(1).Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Children(func() {
-					a.content(c)
-					// The bars float over the page, which scrolls under them:
-					// positioned, they paint over it.
-					a.pageTop(c)
-					if a.isMusicPage() {
-						a.musicSearchBar(c)
-					}
-					if !a.hidePlayerBar() {
-						a.playerBar(c)
-					}
-				})
+			ui.Box(c.Key("main")).Grow(1).Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Children(func() {
+				a.content(c)
+				// The bars float over the page, which scrolls under them:
+				// positioned, they paint over it.
+				a.pageTop(c)
+				if a.isMusicPage() {
+					a.musicSearchBar(c)
+				}
+				if !a.hidePlayerBar() {
+					a.playerBar(c)
+				}
+			})
 		})
 		a.nowPlayingLayer(c, npOpen, npSettled)
 	})
-			a.unifiedLoginModal(c)
-			a.closeAppConfirmModal(c)
-			a.playlistNameDialog(c)
-		a.deletePlaylistDialog(c)
-		a.songPropertiesDialog(c)
+	a.unifiedLoginModal(c)
+	a.closeAppConfirmModal(c)
+	a.playlistNameDialog(c)
+	a.deletePlaylistDialog(c)
+	a.songPropertiesDialog(c)
 	if a.toast != "" {
 		c.Toast(a.toast)
 		a.toast = ""
@@ -97,17 +96,17 @@ func (a *app) shortcuts(c *ui.Context) {
 	c.OnShortcut(0, ui.KeyForward, a.goForward)
 	c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
 	c.OnShortcut(ui.Cmd, ui.KeyBracketRight, a.goForward)
-		c.OnShortcut(ui.Cmd, ui.KeyF, func() {
-			a.nowPlaying = false
-			a.searchBox.Focus(c)
+	c.OnShortcut(ui.Cmd, ui.KeyF, func() {
+		a.nowPlaying = false
+		a.searchBox.Focus(c)
+	})
+	if a.win != nil && a.win.IsFullScreen() {
+		c.OnShortcut(0, ui.KeyEscape, func() {
+			a.win.SetFullScreen(false)
+			a.redraw()
 		})
-		if a.win != nil && a.win.IsFullScreen() {
-			c.OnShortcut(0, ui.KeyEscape, func() {
-				a.win.SetFullScreen(false)
-				a.redraw()
-			})
-		}
-		if a.nowPlaying {
+	}
+	if a.nowPlaying {
 		c.OnShortcut(0, ui.KeyEscape, func() { a.nowPlaying = false })
 		// ⌘ and a number choose Now Playing's tab of that place.
 		if a.pl.Current() != nil {
@@ -165,17 +164,9 @@ func (a *app) load(r route) {
 			a.scanLocalDirs()
 		}
 	case pageDramas:
-		if stationCatalogEnabled() {
-			a.ensureStationCatalog()
-			if a.stationCatalog.lastReqGeneration == 0 {
-				a.loadStationCatalog(1)
-			}
-			return
-		}
-		if a.activeDramaID == 0 {
-			if list := vcp.GetDramas(); len(list) > 0 {
-				a.activeDramaID = list[0].ID
-			}
+		a.ensureStationCatalog()
+		if a.stationCatalog.lastReqGeneration == 0 {
+			a.loadStationCatalog(1)
 		}
 	case pageNodeBoard:
 		a.nodeTab = 0
@@ -243,47 +234,47 @@ func (a *app) sidebar(c *ui.Context) {
 		// 用户头像与登录入口
 		a.sidebarUserHeader(c)
 
-			ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(3).Children(func() {
-				// 专区 1: 视界中心 (Video & Live)
-				a.navSectionHeader(c, "视界中心", "VOD·LIVE")
-				a.navItem(c, iconClapperboard, "微短剧场", route{page: pageDramas})
-				a.navItem(c, iconSparkle, "潮流短视频", route{page: pageShortVideos})
-				a.navItem(c, iconBroadcast, "互动直播", route{page: pageLive})
-				a.navItem(c, iconMic, "语音空间", route{page: pageVoiceRoom})
-				a.navItem(c, iconTv, "院线影视", route{page: pageCinema})
+		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(3).Children(func() {
+			// 专区 1: 视界中心 (Video & Live)
+			a.navSectionHeader(c, "视界中心", "VOD·LIVE")
+			a.navItem(c, iconClapperboard, "微短剧场", route{page: pageDramas})
+			a.navItem(c, iconSparkle, "潮流短视频", route{page: pageShortVideos})
+			a.navItem(c, iconBroadcast, "互动直播", route{page: pageLive})
+			a.navItem(c, iconMic, "语音空间", route{page: pageVoiceRoom})
+			a.navItem(c, iconTv, "院线影视", route{page: pageCinema})
 
-					// 专区 2: 音乐世界 (Music World)
-					a.navSectionHeader(c, "音乐世界", "MUSIC")
-					a.localNavGroup(c)
-					a.navItem(c, iconHome, "为你推荐", route{page: pageHome})
-					a.navItem(c, iconSearch, "搜索与发现", route{page: pageSearch})
-					a.navItem(c, iconCharts, "排行榜", route{page: pageCharts})
-					a.navItem(c, iconPodcast, "电台主播", route{page: pagePodcasts})
-					a.navItem(c, iconRadio, "私人 FM", route{page: pageFM})
-					if a.searched.query != "" {
-						a.navItem(c, iconSearch, "搜索："+a.searched.query, a.searched)
-					}
-				a.myPlaylists(c, "我的歌单", a.mine, true, &a.mineCollapsed)
-				a.myPlaylists(c, "收藏的歌单", a.saved, false, &a.savedCollapsed)
-
-				// 专区 3: 边缘节点 (Cloud Node)
-				a.navSectionHeader(c, "边缘节点", "ONLINE")
-				a.navItem(c, iconServer, "节点看板", route{page: pageNodeBoard})
-				a.navItem(c, iconFolder, "缓存空间", route{page: pageNodeStorage})
-				a.navItem(c, iconCoins, "收益中心", route{page: pageNodeEarnings})
-			})
-
-			// What plays, as a card at the foot of the sidebar, over who listens.
-			if tr := a.pl.Current(); tr != nil && !a.hidePlayerBar() {
-				a.sidebarNowPlaying(c, tr)
+			// 专区 2: 音乐世界 (Music World)
+			a.navSectionHeader(c, "音乐世界", "MUSIC")
+			a.localNavGroup(c)
+			a.navItem(c, iconHome, "为你推荐", route{page: pageHome})
+			a.navItem(c, iconSearch, "搜索与发现", route{page: pageSearch})
+			a.navItem(c, iconCharts, "排行榜", route{page: pageCharts})
+			a.navItem(c, iconPodcast, "电台主播", route{page: pagePodcasts})
+			a.navItem(c, iconRadio, "私人 FM", route{page: pageFM})
+			if a.searched.query != "" {
+				a.navItem(c, iconSearch, "搜索："+a.searched.query, a.searched)
 			}
-		a.accountRow(c)
+			a.myPlaylists(c, "我的歌单", a.mine, true, &a.mineCollapsed)
+			a.myPlaylists(c, "收藏的歌单", a.saved, false, &a.savedCollapsed)
+
+			// 专区 3: 边缘节点 (Cloud Node)
+			a.navSectionHeader(c, "边缘节点", "ONLINE")
+			a.navItem(c, iconServer, "节点看板", route{page: pageNodeBoard})
+			a.navItem(c, iconFolder, "缓存空间", route{page: pageNodeStorage})
+			a.navItem(c, iconCoins, "收益中心", route{page: pageNodeEarnings})
 		})
+
+		// What plays, as a card at the foot of the sidebar, over who listens.
+		if tr := a.pl.Current(); tr != nil && !a.hidePlayerBar() {
+			a.sidebarNowPlaying(c, tr)
+		}
+		a.accountRow(c)
+	})
 }
 
 func (a *app) navSectionHeader(c *ui.Context, label string, tag string) {
 	p := a.pal
-	ui.Row(c.Key("sec-" + label)).AlignItems(ui.Center).Margin(14, 8, 4, 8).Gap(6).Children(func() {
+	ui.Row(c.Key("sec-"+label)).AlignItems(ui.Center).Margin(14, 8, 4, 8).Gap(6).Children(func() {
 		ui.Text(c, label).FontSize(11).FontWeight(700).TextColor(p.faint)
 		if tag != "" {
 			ui.Box(c).Padding(1, 5, 1, 5).Radius(4).Background(p.press).Children(func() {
@@ -313,10 +304,10 @@ func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route) {
 		ui.Icon(c, icon).Size(17, 17).TextColor(color)
 		ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.text)
 	})
-		if b.Clicked() {
-			a.open(r)
-		}
+	if b.Clicked() {
+		a.open(r)
 	}
+}
 
 func (a *app) localNavGroup(c *ui.Context) {
 	p := a.pal
@@ -466,9 +457,6 @@ func (a *app) insets(c *ui.Context) (top, bottom float32) {
 // e.g., when the user is inside the Short Drama theater or playing video content,
 // preventing visual clutter and confusion between music and video controls.
 func (a *app) hidePlayerBar() bool {
-	if a.route.page == pageDramas && !stationCatalogEnabled() && a.activeDramaTab == 1 {
-		return true
-	}
 	if a.route.page == pageShortVideos {
 		return true
 	}
@@ -480,12 +468,8 @@ func (a *app) hidePlayerBar() bool {
 
 // handleSpace toggles play/pause for the active media context (drama video in theater mode, or music).
 func (a *app) handleSpace() {
-	if a.route.page == pageDramas && stationCatalogEnabled() {
+	if a.route.page == pageDramas {
 		return // Metadata catalog has no playback action.
-	}
-	if a.route.page == pageDramas && !stationCatalogEnabled() && a.activeDramaTab == 1 {
-		a.toggleDramaPlay()
-		return
 	}
 	if a.route.page == pageShortVideos && a.svPlaying {
 		return
@@ -591,53 +575,53 @@ func (a *app) musicSearchBar(c *ui.Context) {
 
 	ui.Row(c.Key("music-search-bar-row")).Absolute().Top(top + 6).Left(20).Right(20).Height(36).
 		AlignItems(ui.Center).Gap(10).Children(func() {
-			// Search Input Wrap with Grow(1) to adapt smoothly to full window width (Alger style)
-			searchWrap := ui.Row(c.Key("music-search-wrap")).Grow(1).Height(36).Padding(0, 14, 0, 14).
-				Gap(10).Radius(999).Background(searchBg).Border(1.5, borderColor).AlignItems(ui.Center)
+		// Search Input Wrap with Grow(1) to adapt smoothly to full window width (Alger style)
+		searchWrap := ui.Row(c.Key("music-search-wrap")).Grow(1).Height(36).Padding(0, 14, 0, 14).
+			Gap(10).Radius(999).Background(searchBg).Border(1.5, borderColor).AlignItems(ui.Center)
+		if focused {
+			searchWrap.Shadow(0, 0, 0, 3, p.accent.Alpha(0.2))
+		}
+		searchWrap.Children(func() {
+			iconCol := p.muted
 			if focused {
-				searchWrap.Shadow(0, 0, 0, 3, p.accent.Alpha(0.2))
+				iconCol = p.accent
 			}
-			searchWrap.Children(func() {
-				iconCol := p.muted
-				if focused {
-					iconCol = p.accent
+			searchIconBtn := iconButton(c.Key("music-search-icon"), iconSearch, 15, iconCol, "搜索").Size(22, 22)
+			if searchIconBtn.Clicked() {
+				val := strings.TrimSpace(a.query)
+				if val == "" && len(a.hotSearches) > 0 && a.hotSearches[0].SearchWord != "" {
+					val = a.hotSearches[0].SearchWord
+					a.query = val
 				}
-				searchIconBtn := iconButton(c.Key("music-search-icon"), iconSearch, 15, iconCol, "搜索").Size(22, 22)
-				if searchIconBtn.Clicked() {
-					val := strings.TrimSpace(a.query)
-					if val == "" && len(a.hotSearches) > 0 && a.hotSearches[0].SearchWord != "" {
-						val = a.hotSearches[0].SearchWord
-						a.query = val
-					}
-					a.search(val)
-				}
+				a.search(val)
+			}
 
-				placeholder := "搜索音乐、歌手、歌单"
-				if len(a.hotSearches) > 0 && a.hotSearches[0].SearchWord != "" {
-					placeholder = a.hotSearches[0].SearchWord
-				}
+			placeholder := "搜索音乐、歌手、歌单"
+			if len(a.hotSearches) > 0 && a.hotSearches[0].SearchWord != "" {
+				placeholder = a.hotSearches[0].SearchWord
+			}
 
-					in := ui.TextInputBase(c.Key("top-search-input"), &a.query).
-						Placeholder(placeholder).
-						FontSize(13.5).Label("搜索").Grow(1).MinWidth(0)
-				in.Bind(&a.topSearchBox)
-				if in.Submitted() {
-					val := strings.TrimSpace(a.query)
-					if val == "" && placeholder != "搜索音乐、歌手、歌单" {
-						val = placeholder
-						a.query = val
-					}
-					a.search(val)
+			in := ui.TextInputBase(c.Key("top-search-input"), &a.query).
+				Placeholder(placeholder).
+				FontSize(13.5).Label("搜索").Grow(1).MinWidth(0)
+			in.Bind(&a.topSearchBox)
+			if in.Submitted() {
+				val := strings.TrimSpace(a.query)
+				if val == "" && placeholder != "搜索音乐、歌手、歌单" {
+					val = placeholder
+					a.query = val
 				}
+				a.search(val)
+			}
 
-				if a.query != "" {
-					if iconButton(c.Key("music-search-clear"), iconX, 11, p.muted, "清空").Size(18, 18).Clicked() {
-						a.query = ""
-						a.search("")
-					}
+			if a.query != "" {
+				if iconButton(c.Key("music-search-clear"), iconX, 11, p.muted, "清空").Size(18, 18).Clicked() {
+					a.query = ""
+					a.search("")
 				}
-			})
+			}
 		})
+	})
 }
 
 func (a *app) content(c *ui.Context) {
@@ -667,8 +651,8 @@ func (a *app) content(c *ui.Context) {
 		a.albumPage(c)
 	case pageUser:
 		a.userPage(c)
-		case pagePodcast:
-			a.podcastPage(c)
+	case pagePodcast:
+		a.podcastPage(c)
 	case pagePodcasts:
 		a.podcastsPage(c)
 	case pageLocal:
@@ -725,9 +709,9 @@ func (a *app) loadHome() {
 			if err1 != nil && err2 != nil {
 				// Loading the new day's again, what shows stays, to try
 				// once more.
-					if len(a.featured) == 0 && len(a.charts) == 0 {
-						a.homeErr = "无法连接在线音乐服务，请检查网络"
-					}
+				if len(a.featured) == 0 && len(a.charts) == 0 {
+					a.homeErr = "无法连接在线音乐服务，请检查网络"
+				}
 				return
 			}
 			a.featured, a.charts, a.daily, a.recPlaylists = featured, charts, daily, rec

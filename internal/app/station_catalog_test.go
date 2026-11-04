@@ -33,17 +33,20 @@ func stationCatalogOffline(t *testing.T) *atomic.Int32 {
 	return &calls
 }
 
-// Enabling Station without a tenant must refuse before loading legacy seeds or making requests.
-func TestStationCatalogRequiresTenant(t *testing.T) {
-	calls := stationCatalogOffline(t)
-	t.Setenv("FLASHMUSIC_STATION_OPERATOR_ID", "  ")
-	a := newTestApp()
+// Station uses the deployed local operator when no process override is present.
+func TestStationCatalogUsesDeployedOperatorByDefault(t *testing.T) {
+	a, calls, posted := stationCatalogFixture(t)
+	t.Setenv("FLASHMUSIC_STATION_OPERATOR_ID", "")
+	a.stationCatalog.operatorID = newStationCatalog().operatorID
 	a.load(route{page: pageDramas})
-	if a.stationCatalog == nil || a.stationCatalog.err == "" || a.stationCatalog.loading {
-		t.Fatal("missing tenant must produce a nonloading configuration error")
+	call := stationCatalogReceive(t, calls)
+	if call.operator != "op-admin-root" || call.page != 1 {
+		t.Fatalf("wrong deployed Station request: %+v", call)
 	}
-	if calls.Load() != 0 || a.activeDramaID != 0 {
-		t.Fatalf("missing tenant loaded legacy data/network: calls=%d numericID=%d", calls.Load(), a.activeDramaID)
+	call.answer <- stationCatalogAnswer{nil, 0, errors.New("offline")}
+	stationCatalogReceive(t, posted)()
+	if a.stationCatalog.err == "" || a.activeDramaID != 0 {
+		t.Fatal("failed Station request fell back to legacy catalog")
 	}
 }
 
@@ -69,6 +72,8 @@ func stationCatalogFixture(t *testing.T) (*app, <-chan stationCatalogCall, <-cha
 	posted := make(chan func(), 10)
 	a.postUI = func(fn func()) { posted <- fn }
 	a.stationCatalog = newStationCatalog()
+	a.stationCatalog.facetsLoader = nil
+	a.stationCatalog.episodeLoader = nil
 	a.stationCatalog.loader = func(operator string, page, size int, category string) ([]vcp.StationCatalogDramaItem, int64, error) {
 		call := stationCatalogCall{operator, page, size, category, make(chan stationCatalogAnswer, 1)}
 		calls <- call
@@ -191,6 +196,8 @@ func TestStationCatalogErrorNoLegacyFallback(t *testing.T) {
 	})
 	a := newTestApp()
 	a.route = route{page: pageDramas}
+	a.stationCatalog = newStationCatalog()
+	a.stationCatalog.facetsLoader = nil
 	posted := make(chan func(), 10)
 	a.postUI = func(fn func()) { posted <- fn }
 	a.load(route{page: pageDramas})
@@ -240,13 +247,23 @@ func TestStationCatalogMetadataClick(t *testing.T) {
 	}
 }
 
-// Only the exact opt-in value enables Station; disabled navigation retains the legacy path.
-func TestStationCatalogExplicitOptIn(t *testing.T) {
-	stationCatalogOffline(t)
-	t.Setenv("FLASHMUSIC_STATION_CATALOG", "true")
-	a := newTestApp()
-	a.load(route{page: pageDramas})
-	if a.stationCatalog != nil || a.activeDramaID == 0 {
-		t.Fatal("disabled flag changed legacy navigation")
+// Old launch flags must never restore numeric-ID theater playback or seed fallback.
+func TestStationCatalogCannotRestoreLegacy(t *testing.T) {
+	for _, flag := range []string{"", "0", "false", "true", "1"} {
+		t.Run(flag, func(t *testing.T) {
+			calls := stationCatalogOffline(t)
+			t.Setenv("FLASHMUSIC_STATION_CATALOG", flag)
+			t.Setenv("FLASHMUSIC_STATION_OPERATOR_ID", " ")
+			a := newTestApp()
+			a.activeDramaID, a.activeDramaTab = 7698313218652916798, 1
+			a.load(route{page: pageDramas})
+			if a.stationCatalog == nil || a.stationCatalog.err == "" {
+				t.Fatal("launch flag restored legacy theater instead of Station configuration error")
+			}
+			a.handleSpace()
+			if calls.Load() != 0 || a.videoWebURL != "" || a.dramaPlaying || len(a.dramaHistory) != 0 {
+				t.Fatal("stale theater state triggered playback or acquisition")
+			}
+		})
 	}
 }
