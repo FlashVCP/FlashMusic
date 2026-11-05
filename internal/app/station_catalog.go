@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"github.com/egoist/mygo/ui"
 	"os"
 	"strings"
@@ -39,6 +40,16 @@ type stationCatalogViewModel struct {
 	episodesGeneration                       uint64
 	episodesLoading                          bool
 	episodesErr                              string
+	playbackGeneration                       uint64
+	playbackLoading                          bool
+	playbackCancel                           context.CancelFunc
+	guest                                    vcp.GuestSessionCredential
+	guestValid                               bool
+	playbackAction                           string
+	preparation                              *vcp.GuestPreparationResult
+	createGuest                              func(context.Context, string) (vcp.GuestSessionCredential, error)
+	resolveGuest                             func(context.Context, string, string) (vcp.GuestSessionInfo, error)
+	prepareGuest                             func(context.Context, string, string, string, string, string, string, bool) (*vcp.GuestPreparationResult, error)
 }
 
 // Station is the only short-drama entry point. The legacy numeric-ID theater is retired.
@@ -50,7 +61,7 @@ func newStationCatalog() *stationCatalogViewModel {
 		// This deployment selector scopes metadata only; it is not audience authorization.
 		operator = "op-admin-root"
 	}
-	return &stationCatalogViewModel{
+	vm := &stationCatalogViewModel{
 		page: 1, pageSize: stationCatalogPageSize,
 		operatorID: strings.TrimSpace(operator),
 		// Keep the existing wrapper's HTTPS origin/redirect/tenant validation.
@@ -59,6 +70,28 @@ func newStationCatalog() *stationCatalogViewModel {
 		episodeLoader: vcp.FetchStationDramaEpisodes,
 		sort:          "recent",
 	}
+	vm.createGuest = func(ctx context.Context, operator string) (vcp.GuestSessionCredential, error) {
+		adapter, err := vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.GetStationEndpoint(), TrustedOrigin: "https://open.flashvcp.org"})
+		if err != nil {
+			return vcp.GuestSessionCredential{}, err
+		}
+		return adapter.CreateGuestSession(ctx, operator)
+	}
+	vm.resolveGuest = func(ctx context.Context, operator, token string) (vcp.GuestSessionInfo, error) {
+		adapter, err := vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.GetStationEndpoint(), TrustedOrigin: "https://open.flashvcp.org"})
+		if err != nil {
+			return vcp.GuestSessionInfo{}, err
+		}
+		return adapter.ResolveGuestSession(ctx, operator, token)
+	}
+	vm.prepareGuest = func(ctx context.Context, operator, token, drama, episode, action, codec string, hevc bool) (*vcp.GuestPreparationResult, error) {
+		adapter, err := vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.GetStationEndpoint(), TrustedOrigin: "https://open.flashvcp.org"})
+		if err != nil {
+			return nil, err
+		}
+		return adapter.RequestGuestPreparation(ctx, operator, token, drama, episode, action, codec, hevc)
+	}
+	return vm
 }
 
 func (a *app) ensureStationCatalog() {
@@ -77,6 +110,7 @@ func (a *app) loadStationCatalog(page int) {
 		a.stationCatalog = newStationCatalog()
 	}
 	vm := a.stationCatalog
+	a.cancelStationPlayback()
 	a.pageScroll = ui.ScrollState{}
 	vm.lastReqGeneration++
 	generation := vm.lastReqGeneration
@@ -142,6 +176,7 @@ func (a *app) loadStationFacets() {
 }
 
 func (a *app) selectStationDrama(item vcp.StationCatalogDramaItem) {
+	a.cancelStationPlayback()
 	a.pageScroll = ui.ScrollState{}
 	vm := a.stationCatalog
 	vm.selected, vm.selectedID = item, item.CloudDramaID
@@ -178,6 +213,7 @@ func (a *app) loadStationEpisodes() {
 
 // Returning invalidates any in-flight episode work without reloading the catalog.
 func (a *app) closeStationTheater() {
+	a.cancelStationPlayback()
 	vm := a.stationCatalog
 	vm.episodesGeneration++
 	vm.selectedID, vm.selectedEpisodeID, vm.episodesErr, vm.notice = "", "", "", ""

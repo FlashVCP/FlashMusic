@@ -133,6 +133,9 @@ func (a *app) open(r route) {
 
 // show shows the page of r.
 func (a *app) show(r route) {
+	if a.route.page == pageDramas && r.page != pageDramas {
+		a.cancelStationPlayback()
+	}
 	a.route = r
 	if r.page == pageSearch {
 		a.query, a.searched = r.query, r

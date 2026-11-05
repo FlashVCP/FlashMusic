@@ -55,7 +55,7 @@ func (a *app) stationTheater(c *ui.Context) {
 								a.stepStationEpisode(-1)
 							}
 							if pillButton(c.Key("bar-play-toggle"), iconPlay, "播放", p.accent, p.onAccent).Label("Station 播放").Clicked() {
-								a.stationPlaybackNotice()
+								a.startStationPlayback()
 							}
 							if pillButton(c.Key("bar-next"), iconNext, "下一集", p.hover, p.text).Border(1, p.hairline).Label("Station 下一集").Clicked() {
 								a.stepStationEpisode(1)
@@ -107,7 +107,7 @@ func (a *app) stationTheaterStage(c *ui.Context, wide bool) {
 			})
 		})
 		if overlay.Clicked() {
-			a.stationPlaybackNotice()
+			a.startStationPlayback()
 		}
 	})
 }
@@ -189,7 +189,7 @@ func (a *app) stationEpisodeDrawer(c *ui.Context) {
 							ui.Text(c, fmt.Sprintf("%d", episode.EpisodeNumber)).FontSize(13).FontWeight(600).TextColor(fg)
 						})
 						if btn.Clicked() {
-							vm.selectedEpisodeID = episode.EpisodeID
+							a.selectStationEpisode(episode.EpisodeID)
 						}
 					}
 				})
@@ -214,18 +214,14 @@ func (a *app) stepStationEpisode(delta int) {
 		if ep.EpisodeID == vm.selectedEpisodeID {
 			next := i + delta
 			if next >= 0 && next < len(vm.episodes) {
-				vm.selectedEpisodeID = vm.episodes[next].EpisodeID
+				a.selectStationEpisode(vm.episodes[next].EpisodeID)
 				a.dramaEpRangeStart = (next / 50) * 50
 			}
 			return
 		}
 	}
 	if delta > 0 && len(vm.episodes) > 0 {
-		vm.selectedEpisodeID = vm.episodes[0].EpisodeID
+		a.selectStationEpisode(vm.episodes[0].EpisodeID)
 		a.dramaEpRangeStart = 0
 	}
-}
-
-func (a *app) stationPlaybackNotice() {
-	a.stationCatalog.notice = "播放尚未授权，正式播放服务未接入；未发起播放请求。"
 }
