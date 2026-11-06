@@ -35,10 +35,15 @@ func TestStationPlaybackBridgeCallerGenerationGuard(t *testing.T) {
 	}
 }
 
-// Real production construction must wire origin authorization; preparation-only tests cannot become ready.
+// The production callback must fail closed without native deployment trust, not return a playable capability.
 func TestStationPlaybackProductionOriginCallback(t *testing.T) {
+	t.Setenv("FLASHMUSIC_ORIGIN_TRUST_FILE", "")
 	vm := newStationCatalog()
 	if vm.authorizeOrigin == nil {
 		t.Fatal("production origin callback missing")
+	}
+	playback, err := vm.authorizeOrigin(context.Background(), vcp.GuestSessionCredential{}, vcp.OriginSelector{})
+	if err == nil || playback != nil {
+		t.Fatal("missing deployment trust returned playable capability")
 	}
 }
