@@ -176,7 +176,7 @@ func (a *app) startStationPlayback() {
 			}
 			vm.preparation = &snapshot
 			vm.originPlayback = playback
-			if e := a.mountStationOrigin(playback, generation); e != nil {
+			if e := stationOriginMount(a, playback, generation); e != nil {
 				a.cancelStationPlayback()
 				vm.notice = "原生播放器不可用。"
 				return

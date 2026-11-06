@@ -242,6 +242,75 @@ func TestNativeOriginRuntimeTLSLifecycle(t *testing.T) {
 	}
 }
 
+// The complete native key path rejects substituted session/context before delivery.
+func TestNativeOriginPlaybackOpenKeyContext(t *testing.T) {
+	f := newDeviceFixture(t)
+	f.now = time.Now().UTC().Truncate(time.Millisecond)
+	f.device.now = time.Now
+	f.expected.Principal.ExpiresAt = f.now.Add(2 * time.Minute)
+	f.expected.Intent.StartsAt = f.now.Add(-time.Second).Format(originTimeLayout)
+	f.expected.Intent.ExpiresAt = f.now.Add(time.Minute).Format(originTimeLayout)
+	expected, issuer, wrap, signature, ck := deviceKeyFixture(t, f)
+	opener, err := f.device.NewKeyOpener(issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := OriginRuntimeDescriptor{SessionID: expected.Session.SessionID, AssetVersion: expected.Session.AssetVersion, Profile: expected.Session.Profile, Route: "origin", Intent: expected.Proof.Intent, IntentFingerprint: expected.IntentFingerprint, ConsumerID: expected.ConsumerID, ConsumerGeneration: expected.ConsumerGeneration, DeviceID: expected.Proof.Receipt.DeviceID, Window: expected.Session.Window}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/origin/sessions/"+descriptor.SessionID {
+			t.Error("unexpected currentness path")
+		}
+		runtimeJSON(w, descriptor)
+	}))
+	defer server.Close()
+	adapter, err := NewStationAdapter(StationAdapterOptions{BaseURL: server.URL, TrustedOrigin: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lifetime, cancel := context.WithDeadline(context.Background(), expected.Session.Window.ExpiresAt)
+	defer cancel()
+	playback := &NativeOriginPlayback{adapter: adapter, mediaClient: *server.Client(), mediaOrigin: server.URL, descriptor: descriptor, expected: expected.Proof, opener: opener, device: f.device, lifetime: lifetime, cancel: cancel, token: "runtime-token", releaseDone: make(chan struct{})}
+	envelope := func(contextRaw []byte) []byte {
+		return deviceTestJSON(t, map[string]any{"wrap": base64.StdEncoding.EncodeToString(wrap), "signature": signature, "context": json.RawMessage(contextRaw)})
+	}
+	contextRaw, err := keyContext(expected, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var delivered []byte
+	if err = playback.OpenKey(context.Background(), expected.Proof.Intent.ContentKeyID, envelope(contextRaw), func(value []byte) error { delivered = bytes.Clone(value); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(delivered, ck) {
+		t.Fatal("valid native key not delivered")
+	}
+	clear(delivered)
+	for _, field := range []string{"originSessionId", "consumerGeneration", "deviceKeyHash", "expiresAt", "publicationDigest"} {
+		var fields map[string]any
+		if strictStationJSON(contextRaw, &fields) != nil {
+			t.Fatal("context parse")
+		}
+		switch field {
+		case "originSessionId":
+			fields[field] = "other-session"
+		case "consumerGeneration":
+			fields[field] = "2"
+		case "deviceKeyHash", "publicationDigest":
+			fields[field] = strings.Repeat("f", 64)
+		case "expiresAt":
+			fields[field] = f.now.Add(40 * time.Second).Format(originTimeLayout)
+		}
+		err = playback.OpenKey(context.Background(), expected.Proof.Intent.ContentKeyID, envelope(deviceTestJSON(t, fields)), func([]byte) error { t.Fatal("substituted context delivered key", field); return nil })
+		if err == nil {
+			t.Fatal("substituted context accepted", field)
+		}
+	}
+	playback.Invalidate()
+	if err = playback.OpenKey(context.Background(), expected.Proof.Intent.ContentKeyID, envelope(contextRaw), func([]byte) error { t.Fatal("retired key delivered"); return nil }); err == nil {
+		t.Fatal("retired key accepted")
+	}
+}
+
 // Only explicit machine readiness is retriable; conflicts and generic 503 fail closed.
 func TestNativeOriginRuntimeReadinessCodes(t *testing.T) {
 	for _, tc := range []struct {

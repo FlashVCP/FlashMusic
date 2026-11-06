@@ -76,21 +76,21 @@ func newStationCatalog() *stationCatalogViewModel {
 		authorizeOrigin: authorizeStationOrigin,
 	}
 	vm.createGuest = func(ctx context.Context, operator string) (vcp.GuestSessionCredential, error) {
-		adapter, err := vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.GetStationEndpoint(), TrustedOrigin: "https://open.flashvcp.org"})
+		adapter, err := stationPlaybackAdapter()
 		if err != nil {
 			return vcp.GuestSessionCredential{}, err
 		}
 		return adapter.CreateGuestSession(ctx, operator)
 	}
 	vm.resolveGuest = func(ctx context.Context, operator, token string) (vcp.GuestSessionInfo, error) {
-		adapter, err := vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.GetStationEndpoint(), TrustedOrigin: "https://open.flashvcp.org"})
+		adapter, err := stationPlaybackAdapter()
 		if err != nil {
 			return vcp.GuestSessionInfo{}, err
 		}
 		return adapter.ResolveGuestSession(ctx, operator, token)
 	}
 	vm.prepareGuest = func(ctx context.Context, operator, token, drama, episode, action, codec string, hevc bool) (*vcp.GuestPreparationResult, error) {
-		adapter, err := vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.GetStationEndpoint(), TrustedOrigin: "https://open.flashvcp.org"})
+		adapter, err := stationPlaybackAdapter()
 		if err != nil {
 			return nil, err
 		}

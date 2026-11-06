@@ -4,23 +4,24 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"net/http"
-	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/egoist/mygo"
 	"netease-music-mygo/internal/vcp"
 )
 
 // The production path reads only explicit native public trust configuration.
 // Guest token/proof and private keys never enter settings, player URLs or JS.
 func authorizeStationOrigin(ctx context.Context, guest vcp.GuestSessionCredential, selector vcp.OriginSelector) (*vcp.NativeOriginPlayback, error) {
-	trust, err := vcp.LoadOriginPlaybackTrust(os.Getenv("FLASHMUSIC_ORIGIN_TRUST_FILE"))
+	adapter, err := stationPlaybackAdapter()
 	if err != nil {
 		return nil, err
 	}
-	adapter, err := vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.GetStationEndpoint(), TrustedOrigin: trust.StationOrigin})
+	config, err := stationOriginNativeConfig()
+	if err != nil {
+		return nil, err
+	}
+	trust := config.trust
 	if err != nil {
 		return nil, err
 	}
@@ -31,13 +32,13 @@ func authorizeStationOrigin(ctx context.Context, guest vcp.GuestSessionCredentia
 		return nil, vcp.ErrOriginPlaybackUnavailable
 	}
 	principal := vcp.OriginDevicePrincipal{AccountID: current.AudienceID, LoginSessionID: current.SessionID, ExpiresAt: current.ExpiresAt}
-	dir, err := mygo.App.Path(mygo.PathUserData)
-	if err != nil {
+	dir := config.deviceDir
+	if dir == "" {
 		return nil, vcp.ErrNativeDeviceUnavailable
 	}
 	// Per authenticated audience custody avoids a new anonymous audience silently
 	// replacing another audience's registration for the same key pair.
-	path := filepath.Join(dir, "origin-devices", current.SessionID+".dpapi")
+	path := filepath.Join(dir, current.SessionID+".dpapi")
 	device, err := vcp.OpenNativeOriginDevice(ctx, path)
 	if err != nil {
 		return nil, err
@@ -52,7 +53,7 @@ func authorizeStationOrigin(ctx context.Context, guest vcp.GuestSessionCredentia
 	if _, err = rand.Read(raw[:]); err != nil {
 		return nil, vcp.ErrNativeDeviceUnavailable
 	}
-	receipt, err := adapter.RegisterOriginDevice(ctx, device, trust.Realm, principal, guest.Token, base64.RawURLEncoding.EncodeToString(raw[:]), nil)
+	receipt, err := adapter.RegisterOriginDevice(ctx, device, trust.Realm, principal, guest.Token, base64.RawURLEncoding.EncodeToString(raw[:]), config.roots)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +63,7 @@ func authorizeStationOrigin(ctx context.Context, guest vcp.GuestSessionCredentia
 	lastHeartbeat := time.Now()
 	deadline := time.Now().Add(120 * time.Second)
 	for attempt := 0; attempt < 100 && time.Now().Before(deadline); attempt++ {
-		playback, e := adapter.AuthorizeOriginPlayback(ctx, guest.Token, selector, device, trust, principal, receipt, trust.MediaOrigin, &http.Client{})
+		playback, e := adapter.AuthorizeOriginPlayback(ctx, guest.Token, selector, device, trust, principal, receipt, trust.MediaOrigin, config.mediaClient)
 		if e == nil {
 			ok = true
 			return playback, nil

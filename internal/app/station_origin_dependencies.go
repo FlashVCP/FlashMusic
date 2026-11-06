@@ -1,0 +1,40 @@
+package app
+
+import (
+	"crypto/x509"
+	"net/http"
+	"os"
+	"path/filepath"
+
+	"github.com/egoist/mygo"
+	"netease-music-mygo/internal/vcp"
+)
+
+type stationOriginConfig struct {
+	trust       vcp.OriginPlaybackTrust
+	deviceDir   string
+	roots       *x509.CertPool
+	mediaClient *http.Client
+}
+
+var stationPlaybackAdapter = func() (*vcp.StationAdapter, error) {
+	return vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.GetStationEndpoint(), TrustedOrigin: vcp.OriginStationOrigin})
+}
+var stationOriginNativeConfig = func() (stationOriginConfig, error) {
+	trust, err := vcp.LoadOriginPlaybackTrust(os.Getenv("FLASHMUSIC_ORIGIN_TRUST_FILE"))
+	if err != nil {
+		return stationOriginConfig{}, err
+	}
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return stationOriginConfig{}, err
+	}
+	return stationOriginConfig{trust: trust, deviceDir: filepath.Join(dir, "FlashMusic", "origin-devices"), mediaClient: &http.Client{}}, nil
+}
+var stationOriginMount func(*app, *vcp.NativeOriginPlayback, uint64) error
+
+func init() {
+	stationOriginMount = func(a *app, p *vcp.NativeOriginPlayback, generation uint64) error {
+		return a.mountStationOrigin(p, generation)
+	}
+}
