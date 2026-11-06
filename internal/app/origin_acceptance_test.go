@@ -36,6 +36,67 @@ type originAcceptanceSample struct {
 	Ready              bool    `json:"documentReady"`
 	Mounted            bool    `json:"nativeStageMounted"`
 	NativeDiagnostic   string  `json:"nativeDiagnostic,omitempty"`
+	SelectedNext       bool    `json:"selectedNext"`
+}
+
+type originAcceptanceVideoState struct {
+	Duration    float64 `json:"duration"`
+	CurrentTime float64 `json:"currentTime"`
+	Ended       bool    `json:"ended"`
+	Paused      bool    `json:"paused"`
+}
+
+type originAcceptanceReport struct {
+	At               time.Time                   `json:"at"`
+	Generation       uint64                      `json:"generation"`
+	State            string                      `json:"state"`
+	CurrentTime      float64                     `json:"currentTime"`
+	PresentedFrames  uint64                      `json:"presentedFrames"`
+	FrameCountSource string                      `json:"frameCountSource"`
+	Video            *originAcceptanceVideoState `json:"video,omitempty"`
+}
+
+func originAcceptanceNaturalEnd(report originAcceptanceReport, generation uint64, duration float64, framesBeforeSeek uint64) bool {
+	return duration > 2 && report.Generation == generation && report.State == "ended" && report.FrameCountSource == "requestVideoFrameCallback" && report.CurrentTime >= duration-.25 && report.PresentedFrames > framesBeforeSeek+5 && report.Video != nil && report.Video.Ended && report.Video.CurrentTime >= duration-.25
+}
+
+// A synthetic terminal label or unrelated generation cannot substitute for actual ended DOM and frames.
+func TestOriginAcceptanceNaturalEnd(t *testing.T) {
+	report := originAcceptanceReport{Generation: 1, State: "ended", CurrentTime: 143.66, PresentedFrames: 110, FrameCountSource: "requestVideoFrameCallback", Video: &originAcceptanceVideoState{Duration: 143.66, CurrentTime: 143.66, Ended: true}}
+	if !originAcceptanceNaturalEnd(report, 1, 143.66, 100) {
+		t.Fatal("actual terminal snapshot rejected")
+	}
+	for _, mutate := range []func(*originAcceptanceReport){
+		func(r *originAcceptanceReport) { r.Generation = 2 },
+		func(r *originAcceptanceReport) { r.State = "playing" },
+		func(r *originAcceptanceReport) { r.FrameCountSource = "getVideoPlaybackQuality" },
+		func(r *originAcceptanceReport) { r.PresentedFrames = 105 },
+		func(r *originAcceptanceReport) { r.CurrentTime = 100 },
+		func(r *originAcceptanceReport) { r.Video = nil },
+		func(r *originAcceptanceReport) { v := *r.Video; v.Ended = false; r.Video = &v },
+	} {
+		bad := report
+		mutate(&bad)
+		if originAcceptanceNaturalEnd(bad, 1, 143.66, 100) {
+			t.Fatal("incomplete terminal evidence accepted")
+		}
+	}
+}
+
+func originAcceptanceReadVideo(ctx context.Context, page *mygo.Page) (originAcceptanceVideoState, error) {
+	var state originAcceptanceVideoState
+	value, err := page.EvalContext(ctx, `(()=>{const v=document.querySelector('#origin-video');return v?{duration:Number.isFinite(v.duration)?v.duration:0,currentTime:v.currentTime,ended:v.ended,paused:v.paused}:null})()`)
+	if err != nil || value == nil {
+		return state, errors.New("actual video state unavailable")
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return state, err
+	}
+	if err = json.Unmarshal(raw, &state); err != nil {
+		return state, err
+	}
+	return state, nil
 }
 
 // Keep only locally fixed stage names and booleans, never wrapped error text.
@@ -75,22 +136,32 @@ func TestOriginAcceptanceSafeDiagnostic(t *testing.T) {
 }
 
 type originAcceptanceEvidence struct {
-	Protocol          string                   `json:"protocol"`
-	Accepted          bool                     `json:"accepted"`
-	Runtime           string                   `json:"runtime"`
-	Document          string                   `json:"document"`
-	Delivery          string                   `json:"delivery"`
-	BundleSHA256      string                   `json:"bundleSha256"`
-	TrustSHA256       string                   `json:"publicTrustSha256"`
-	InitialAction     string                   `json:"initialAction"`
-	GestureLimitation string                   `json:"gestureLimitation"`
-	Controls          map[string]bool          `json:"controls"`
-	Samples           []originAcceptanceSample `json:"samples"`
-	Routes            []originAcceptanceRoute  `json:"routes"`
-	DeviceRouteCaveat string                   `json:"deviceRouteCaveat"`
-	Capture           string                   `json:"capture"`
-	CaptureSource     string                   `json:"captureSource,omitempty"`
-	Blocker           string                   `json:"blocker,omitempty"`
+	Protocol          string                     `json:"protocol"`
+	Accepted          bool                       `json:"accepted"`
+	Runtime           string                     `json:"runtime"`
+	Document          string                     `json:"document"`
+	Delivery          string                     `json:"delivery"`
+	BundleSHA256      string                     `json:"bundleSha256"`
+	TrustSHA256       string                     `json:"publicTrustSha256"`
+	InitialAction     string                     `json:"initialAction"`
+	GestureLimitation string                     `json:"gestureLimitation"`
+	Controls          map[string]bool            `json:"controls"`
+	Samples           []originAcceptanceSample   `json:"samples"`
+	Routes            []originAcceptanceRoute    `json:"routes"`
+	DeviceRouteCaveat string                     `json:"deviceRouteCaveat"`
+	Capture           string                     `json:"capture"`
+	CaptureSource     string                     `json:"captureSource,omitempty"`
+	Blocker           string                     `json:"blocker,omitempty"`
+	Reports           []originAcceptanceReport   `json:"reports"`
+	Duration          float64                    `json:"duration"`
+	EndSeekTarget     float64                    `json:"endSeekTarget"`
+	NaturalEnd        bool                       `json:"naturalEnd"`
+	AutoNext          bool                       `json:"autoNext"`
+	RevokeAck         *originAcceptanceRevokeAck `json:"revokeAck,omitempty"`
+	RevocationDenied  bool                       `json:"revocationDenied"`
+	CapabilityDenied  bool                       `json:"capabilityDenied"`
+	StageCeased       bool                       `json:"stageCeased"`
+	NoLateFrames      bool                       `json:"noLateFrames"`
 }
 
 // A completed authorization with no native capability cannot produce a first frame.
@@ -208,7 +279,7 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	profile := t.TempDir()
 	mygo.App.SetPath(mygo.PathUserData, profile)
 	deviceDir := filepath.Join(profile, "origin-devices")
-	oldAdapter, oldConfig, oldLoad := stationPlaybackAdapter, stationOriginNativeConfig, stationOriginLoadDocument
+	oldAdapter, oldConfig, oldLoad, oldMount := stationPlaybackAdapter, stationOriginNativeConfig, stationOriginLoadDocument, stationOriginMount
 	stationPlaybackAdapter = func() (*vcp.StationAdapter, error) { return adapter, nil }
 	stationOriginNativeConfig = func() (stationOriginConfig, error) {
 		return stationOriginConfig{trust: trust, deviceDir: deviceDir, roots: roots, mediaClient: mediaClient}, nil
@@ -218,7 +289,7 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 		return nil
 	}
 	defer func() {
-		stationPlaybackAdapter, stationOriginNativeConfig, stationOriginLoadDocument = oldAdapter, oldConfig, oldLoad
+		stationPlaybackAdapter, stationOriginNativeConfig, stationOriginLoadDocument, stationOriginMount = oldAdapter, oldConfig, oldLoad, oldMount
 	}()
 
 	// Real HTTP metadata is the only source of catalog/episode fields. Production
@@ -247,10 +318,56 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	if !found {
 		block("explicit episode missing from real HTTP metadata")
 	}
+	nextFound := false
+	for i, episode := range episodes {
+		if episode.EpisodeID == manifest.Episode && i+1 < len(episodes) && episodes[i+1].EpisodeID == manifest.NextEpisode {
+			nextFound = true
+		}
+	}
+	if !nextFound {
+		block("explicit next episode is not the actual metadata successor")
+	}
 	originAcceptanceBindOnce.Do(func() { mygo.BindAs("StationOriginPlayer", originAcceptanceBridge) })
 	a := &app{route: route{page: pageDramas}, stationBridge: originAcceptanceBridge, dramaWidescreenMode: true}
 	var diagnosticMu sync.Mutex
 	var nativeDiagnostic string
+	var reportsMu sync.Mutex
+	var reports []originAcceptanceReport
+	stationOriginMount = func(mounted *app, playback *vcp.NativeOriginPlayback, generation uint64) error {
+		if mountErr := oldMount(mounted, playback, generation); mountErr != nil {
+			return mountErr
+		}
+		bridge := mounted.stationBridge
+		page := mounted.stationWeb.Page()
+		bridge.mu.Lock()
+		originalReport := bridge.report
+		bridge.report = func(metrics stationOriginMetrics) {
+			report := originAcceptanceReport{At: time.Now().UTC(), Generation: generation, State: metrics.State, CurrentTime: metrics.CurrentTime, PresentedFrames: metrics.PresentedFrames, FrameCountSource: metrics.FrameCountSource}
+			if metrics.State == "ended" {
+				readCtx, stop := context.WithTimeout(ctx, time.Second)
+				video, readErr := originAcceptanceReadVideo(readCtx, page)
+				stop()
+				if readErr == nil {
+					report.Video = &video
+				}
+			}
+			reportsMu.Lock()
+			reports = append(reports, report)
+			reportsMu.Unlock()
+			// Record the actual terminal DOM before the untouched production callback
+			// queues auto-next and destroys this page.
+			if originalReport != nil {
+				originalReport(metrics)
+			}
+		}
+		bridge.mu.Unlock()
+		return nil
+	}
+	defer func() {
+		reportsMu.Lock()
+		evidence.Reports = append([]originAcceptanceReport(nil), reports...)
+		reportsMu.Unlock()
+	}()
 	mygo.RunOnMain(func() {
 		a.art = newArtCache(a.post)
 		a.stationCatalog = newStationCatalog()
@@ -325,6 +442,7 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 			s.State, s.CurrentTime, s.PresentedFrames, s.FrameCountSource = m.State, m.CurrentTime, m.PresentedFrames, m.FrameCountSource
 			s.Notice = vm.notice
 			s.PlaybackLoading, s.PlaybackGeneration, s.HasOriginPlayback = vm.playbackLoading, vm.playbackGeneration, vm.originPlayback != nil
+			s.SelectedNext = vm.selectedEpisodeID == manifest.NextEpisode
 			s.StationWeb = a.stationWeb != nil
 			s.Ready = vm.playbackReady
 			s.Mounted = a.stationWeb != nil && vm.originPlayback != nil && a.videoWeb == nil && a.stationWeb.Page().URL() == vcp.OriginPlayerDocument
@@ -334,6 +452,7 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	intentionalRelease := false
+	allowEmptyPlayback := false
 	wait := func(description string, predicate func(originAcceptanceSample) bool) originAcceptanceSample {
 		t.Helper()
 		for {
@@ -346,11 +465,11 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 				if len(evidence.Samples) == 0 || s.Seconds-evidence.Samples[len(evidence.Samples)-1].Seconds >= 1 || predicate(s) {
 					evidence.Samples = append(evidence.Samples, s)
 				}
-				if s.State == "error" {
+				if s.State == "error" && !intentionalRelease {
 					capture("media-error.png")
 					block("production bridge reported media error")
 				}
-				if originAcceptanceStoppedBeforeMount(s, intentionalRelease) {
+				if !allowEmptyPlayback && originAcceptanceStoppedBeforeMount(s, intentionalRelease) {
 					if len(evidence.Samples) == 0 || evidence.Samples[len(evidence.Samples)-1].Seconds != s.Seconds {
 						evidence.Samples = append(evidence.Samples, s)
 					}
@@ -410,17 +529,115 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	if !capture("native-after-controls.png") {
 		block("post-control native capture failed")
 	}
-	var playback *vcp.NativeOriginPlayback
-	intentionalRelease = true
-	mygo.RunOnMain(func() {
-		playback = a.stationCatalog.originPlayback
-		a.cancelStationPlayback()
-	})
-	if playback == nil || playback.CheckCurrent(ctx) == nil {
-		block("release did not invalidate real native playback")
+	var firstPlayback *vcp.NativeOriginPlayback
+	var firstPage *mygo.Page
+	mygo.RunOnMain(func() { firstPlayback, firstPage = a.stationCatalog.originPlayback, a.stationWeb.Page() })
+	video, err := originAcceptanceReadVideo(ctx, firstPage)
+	if err != nil || video.Duration <= 40 {
+		block("actual media duration unavailable or too short for retained 30s phase")
 	}
-	// Production cancellation owns the Release; wait for its real HTTP response.
-	wait("server release receipt", func(originAcceptanceSample) bool { return routes.succeeded("release") })
+	evidence.Duration, evidence.EndSeekTarget = video.Duration, video.Duration-2
+	baselineRoutes := map[string]int{}
+	for _, name := range []string{"prepare", "origin-birth", "media-playlist", "media-key", "media-init", "media-segment", "release"} {
+		baselineRoutes[name] = routes.countSuccess(name)
+	}
+	mygo.RunOnMain(func() {
+		a.dramaAutoNext = true
+		a.stationMediaCommand("seek", evidence.EndSeekTarget)
+	})
+	allowEmptyPlayback = true
+	wait("actual natural ended event before auto-next", func(originAcceptanceSample) bool {
+		reportsMu.Lock()
+		defer reportsMu.Unlock()
+		for _, report := range reports {
+			if originAcceptanceNaturalEnd(report, first.PlaybackGeneration, video.Duration, rateSample.PresentedFrames) {
+				return true
+			}
+		}
+		return false
+	})
+	evidence.NaturalEnd = true
+	second := wait("real auto-next second episode frames", func(s originAcceptanceSample) bool {
+		return s.SelectedNext && s.PlaybackGeneration > first.PlaybackGeneration && s.Mounted && s.State == "playing" && s.FrameCountSource == "requestVideoFrameCallback" && s.PresentedFrames > 5 && s.CurrentTime >= 2
+	})
+	allowEmptyPlayback = false
+	if firstPlayback == nil || firstPlayback.CheckCurrent(ctx) == nil {
+		block("auto-next retained previous native capability")
+	}
+	for name, baseline := range baselineRoutes {
+		if routes.countSuccess(name) <= baseline {
+			block("auto-next missing new successful route class " + name)
+		}
+	}
+	evidence.AutoNext = true
+	if !capture("native-second-episode.png") {
+		block("second episode native capture failed")
+	}
+	var secondPlayback *vcp.NativeOriginPlayback
+	mygo.RunOnMain(func() { secondPlayback = a.stationCatalog.originPlayback })
+	if secondPlayback == nil {
+		block("second native capability disappeared before revocation")
+	}
+	revokeRouteStart := len(routes.snapshot())
+	requested := time.Now().UTC()
+	if err := originAcceptanceRequestRevoke(manifest.RevokeFile, manifest.RevokeAckFile); err != nil {
+		block("cannot create new isolated revocation sentinel")
+	}
+	ackCtx, stopAck := context.WithTimeout(ctx, 10*time.Second)
+	ack, ackErr := originAcceptanceWaitRevokeAck(ackCtx, manifest.RevokeAckFile, requested)
+	stopAck()
+	if ackErr != nil {
+		block("isolated backend revocation acknowledgement missing or invalid")
+	}
+	evidence.RevokeAck = &ack
+	// This is a real server currentness request, not local cancellation. The
+	// controller/player must independently stop on its next authenticated check.
+	if secondPlayback.CheckCurrent(ctx) == nil {
+		block("revoked native capability still admitted by actual server")
+	}
+	evidence.CapabilityDenied = true
+	intentionalRelease = true // Revocation is expected to destroy the stage.
+	wait("actual 401 and product stage teardown after revocation", func(s originAcceptanceSample) bool {
+		return routes.deniedSince(revokeRouteStart, manifest.RevokeDeniedStatus) && !s.HasOriginPlayback && !s.StationWeb && !s.Ready && !s.PlaybackLoading
+	})
+	evidence.RevocationDenied, evidence.StageCeased = true, true
+	ceasedAt := time.Now()
+	reportsMu.Lock()
+	lastPresented := uint64(0)
+	for _, report := range reports {
+		if report.Generation == second.PlaybackGeneration && report.PresentedFrames > lastPresented {
+			lastPresented = report.PresentedFrames
+		}
+	}
+	reportsMu.Unlock()
+	select {
+	case <-ctx.Done():
+		block("deadline during post-revocation quiet observation")
+	case <-time.After(2 * time.Second):
+	}
+	quiet := sample()
+	evidence.Samples = append(evidence.Samples, quiet)
+	if quiet.HasOriginPlayback || quiet.StationWeb || quiet.Ready {
+		block("revoked stage returned after teardown")
+	}
+	reportsMu.Lock()
+	late := false
+	for _, report := range reports {
+		if report.Generation == second.PlaybackGeneration && report.At.After(ceasedAt) && (report.State == "playing" || report.PresentedFrames > lastPresented) {
+			late = true
+		}
+	}
+	reportsMu.Unlock()
+	if late {
+		block("late playback frames or playing reports after revocation teardown")
+	}
+	evidence.NoLateFrames = true
+	if !capture("native-revoked-stage.png") {
+		block("actual app screenshot unavailable after revoked stage teardown")
+	}
+	if !routes.succeeded("release") {
+		block("missing product release receipt")
+	}
 	evidence.Controls["release"] = true
 	for _, name := range []string{"catalog", "episodes", "guest-create", "guest-current", "prepare", "origin-intent", "origin-challenge", "origin-birth", "origin-current", "media-playlist", "media-key", "release"} {
 		if !routes.succeeded(name) {
@@ -434,5 +651,5 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 		block("missing real encrypted media response")
 	}
 	evidence.Accepted = true
-	t.Log("native fixed-origin in-memory document acceptance passed: requestVideoFrameCallback >5 frames, >=30s before seek, controls, capture and server release; HTTPS CDN delivery and audio sync NOT certified")
+	t.Log("native fixed-origin in-memory document acceptance passed: requestVideoFrameCallback frames, >=30s before seek, controls, actual ended DOM/report, real second-episode auto-next, isolated backend revocation with actual401 and teardown/no-late-frame observation; HTTPS CDN delivery and audio sync NOT certified")
 }

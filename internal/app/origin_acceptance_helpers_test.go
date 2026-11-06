@@ -48,6 +48,11 @@ type originAcceptanceManifest struct {
 	OperatorID               string    `json:"operatorId"`
 	Drama                    string    `json:"cloudDramaId"`
 	Episode                  string    `json:"episodeId"`
+	NextEpisode              string    `json:"nextEpisodeId"`
+	RevokeFile               string    `json:"revokeFile"`
+	RevokeAckFile            string    `json:"revokeAckFile"`
+	RevokeScope              string    `json:"revokeScope"`
+	RevokeDeniedStatus       int       `json:"revokeDeniedStatus"`
 	SourceSHA256             string    `json:"sourceSha256"`
 	SourceBytes              int64     `json:"sourceBytes"`
 	RangeCount               int       `json:"rangeCount"`
@@ -99,8 +104,11 @@ func (m originAcceptanceManifest) validate(now time.Time) error {
 		}
 	}
 	validID := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$`)
-	if !validID.MatchString(m.OperatorID) || !validID.MatchString(m.Drama) || !validID.MatchString(m.Episode) {
+	if !validID.MatchString(m.OperatorID) || !validID.MatchString(m.Drama) || !validID.MatchString(m.Episode) || !validID.MatchString(m.NextEpisode) || m.NextEpisode == m.Episode {
 		return errors.New("invalid explicit catalog selector")
+	}
+	if m.RevokeScope != "isolated-operator-guest-sessions" || m.RevokeDeniedStatus != http.StatusUnauthorized || !filepath.IsAbs(m.RevokeFile) || !filepath.IsAbs(m.RevokeAckFile) || m.RevokeFile == m.RevokeAckFile {
+		return errors.New("invalid isolated revocation contract")
 	}
 	if !now.Before(m.Deadline) {
 		return errors.New("acceptance backend manifest expired")
@@ -154,9 +162,16 @@ func originAcceptanceRouteName(path string) string {
 		return "origin-current"
 	}
 	if strings.HasPrefix(path, "/v1/origin/playback/") {
-		for _, kind := range []string{"playlist", "key", "init", "segment", "block"} {
-			if strings.Contains(path, "/"+kind) {
-				return "media-" + kind
+		parts := strings.Split(strings.TrimPrefix(path, "/v1/origin/playback/"), "/")
+		if len(parts) >= 4 {
+			switch parts[3] {
+			case "playlist", "key", "init", "segment":
+				return "media-" + parts[3]
+			case "blocks":
+				if len(parts) >= 5 && (parts[4] == "init" || parts[4] == "segment") {
+					return "media-" + parts[4]
+				}
+				return "media-block"
 			}
 		}
 		return "media-resource"
@@ -194,6 +209,85 @@ func (r *originAcceptanceRoutes) succeeded(name string) bool {
 		}
 	}
 	return false
+}
+
+func (r *originAcceptanceRoutes) countSuccess(name string) int {
+	count := 0
+	for _, event := range r.snapshot() {
+		if event.Route == name && event.Status >= 200 && event.Status < 300 {
+			count++
+		}
+	}
+	return count
+}
+
+func (r *originAcceptanceRoutes) deniedSince(start, status int) bool {
+	for i, event := range r.snapshot() {
+		if i >= start && event.Status == status && (event.Route == "origin-current" || strings.HasPrefix(event.Route, "media-")) {
+			return true
+		}
+	}
+	return false
+}
+
+type originAcceptanceRevokeAck struct {
+	Protocol     string    `json:"protocol"`
+	Scope        string    `json:"scope"`
+	At           time.Time `json:"at"`
+	RevokedCount int       `json:"revokedCount"`
+}
+
+func originAcceptanceReadRevokeAck(path string, requested time.Time) (originAcceptanceRevokeAck, error) {
+	var ack originAcceptanceRevokeAck
+	info, err := os.Lstat(path)
+	if err != nil {
+		return ack, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 4096 {
+		return ack, errors.New("invalid revocation acknowledgement file")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ack, err
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&ack) != nil || dec.Decode(new(any)) != io.EOF || ack.Protocol != "vcp.origin.acceptance.revoked/v1" || ack.Scope != "isolated-operator-guest-sessions" || ack.RevokedCount < 1 || ack.At.Before(requested.Add(-time.Second)) || ack.At.After(time.Now().Add(time.Second)) {
+		return ack, errors.New("invalid revocation acknowledgement")
+	}
+	return ack, nil
+}
+
+func originAcceptanceWaitRevokeAck(ctx context.Context, path string, requested time.Time) (originAcceptanceRevokeAck, error) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		ack, err := originAcceptanceReadRevokeAck(path, requested)
+		if err == nil {
+			return ack, nil
+		}
+		select {
+		case <-ctx.Done():
+			return originAcceptanceRevokeAck{}, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func originAcceptanceRequestRevoke(path, ackPath string) error {
+	if _, err := os.Lstat(ackPath); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("revocation acknowledgement must not preexist")
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return errors.New("revocation sentinel must be a new regular file")
+	}
+	_, writeErr := file.WriteString("vcp.origin.acceptance.revoke/v1\n")
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }
 
 func originAcceptanceClients(m originAcceptanceManifest, roots *x509.CertPool, routes *originAcceptanceRoutes) (*http.Client, *http.Client, func()) {
@@ -255,6 +349,63 @@ func originAcceptanceInline(source, js string) (string, error) {
 	return strings.Replace(source, entry, "<script>"+js+"</script>", 1), nil
 }
 
+// Sentinels are exclusive regular files and acknowledgements expose only fixed scope/time/count.
+func TestOriginAcceptanceRevocationContract(t *testing.T) {
+	dir := t.TempDir()
+	request, ackPath := filepath.Join(dir, "REVOKE"), filepath.Join(dir, "revoke-ack.json")
+	if err := originAcceptanceRequestRevoke(request, ackPath); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(request)
+	if err != nil || string(raw) != "vcp.origin.acceptance.revoke/v1\n" {
+		t.Fatal("sentinel wire changed")
+	}
+	if err := originAcceptanceRequestRevoke(request, ackPath); err == nil {
+		t.Fatal("existing sentinel overwritten")
+	}
+	now := time.Now().UTC()
+	ack := originAcceptanceRevokeAck{Protocol: "vcp.origin.acceptance.revoked/v1", Scope: "isolated-operator-guest-sessions", At: now, RevokedCount: 1}
+	writeAck := func(value any) {
+		t.Helper()
+		raw, e := json.Marshal(value)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(ackPath, raw, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	writeAck(ack)
+	if _, err := originAcceptanceReadRevokeAck(ackPath, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []func(*originAcceptanceRevokeAck){
+		func(a *originAcceptanceRevokeAck) { a.Protocol = "other" },
+		func(a *originAcceptanceRevokeAck) { a.Scope = "production" },
+		func(a *originAcceptanceRevokeAck) { a.RevokedCount = 0 },
+		func(a *originAcceptanceRevokeAck) { a.At = now.Add(-time.Minute) },
+	} {
+		bad := ack
+		mutate(&bad)
+		writeAck(bad)
+		if _, err := originAcceptanceReadRevokeAck(ackPath, now); err == nil {
+			t.Fatal("invalid acknowledgement accepted")
+		}
+	}
+	writeAck(map[string]any{"protocol": ack.Protocol, "scope": ack.Scope, "at": ack.At, "revokedCount": 1, "secret": "must-not-log"})
+	if _, err := originAcceptanceReadRevokeAck(ackPath, now); err == nil {
+		t.Fatal("extra acknowledgement field accepted")
+	}
+	routes := &originAcceptanceRoutes{events: []originAcceptanceRoute{{"GET", "origin-current", 401}, {"POST", "release", 401}, {"GET", "media-segment", 200}}}
+	if routes.deniedSince(1, 401) {
+		t.Fatal("prior denial or release counted as revoked playback evidence")
+	}
+	routes.events = append(routes.events, originAcceptanceRoute{"GET", "origin-current", 401})
+	if !routes.deniedSince(1, 401) {
+		t.Fatal("actual new playback denial not observed")
+	}
+}
+
 // The real frontend dependency graph must bundle without an injected player or key opener.
 func TestOriginAcceptanceBuildRealDocument(t *testing.T) {
 	frontend := os.Getenv("FLASHMUSIC_ORIGIN_ACCEPTANCE_FRONTEND")
@@ -275,7 +426,7 @@ func TestOriginAcceptanceBuildRealDocument(t *testing.T) {
 // Expired, non-loopback and ambiguous manifests cannot direct native credential traffic.
 func TestOriginAcceptanceManifestValidation(t *testing.T) {
 	now := time.Now()
-	m := originAcceptanceManifest{Protocol: "vcp.origin.acceptance/v1", EvidenceScope: "isolated-actual-production-runtime-with-test-trust-only", SourcePath: "actual-source-prepublished-reuse-ready", StationOrigin: vcp.OriginStationOrigin, MediaOrigin: vcp.OriginMediaOrigin, IsolatedAPIOrigin: "https://127.0.0.1:31234", EndpointPort: 31234, DialAddress: "127.0.0.1:31234", CAPEMFile: filepath.Join(t.TempDir(), "ca.pem"), PublicTrustFile: filepath.Join(t.TempDir(), "trust.json"), OperatorID: "op", Drama: "drama", Episode: "one", SourceSHA256: "d09b6221afbc12c89baaa21204b72051e3e1bc3aaf633a722cf1e69dd83df404", SourceBytes: 212155406, RangeCount: 73, SourceExpiresAt: now.Add(time.Minute), Deadline: now.Add(time.Minute)}
+	m := originAcceptanceManifest{Protocol: "vcp.origin.acceptance/v1", EvidenceScope: "isolated-actual-production-runtime-with-test-trust-only", SourcePath: "actual-source-prepublished-reuse-ready", StationOrigin: vcp.OriginStationOrigin, MediaOrigin: vcp.OriginMediaOrigin, IsolatedAPIOrigin: "https://127.0.0.1:31234", EndpointPort: 31234, DialAddress: "127.0.0.1:31234", CAPEMFile: filepath.Join(t.TempDir(), "ca.pem"), PublicTrustFile: filepath.Join(t.TempDir(), "trust.json"), OperatorID: "op", Drama: "drama", Episode: "one", NextEpisode: "two", RevokeFile: filepath.Join(t.TempDir(), "REVOKE"), RevokeAckFile: filepath.Join(t.TempDir(), "revoke-ack.json"), RevokeScope: "isolated-operator-guest-sessions", RevokeDeniedStatus: http.StatusUnauthorized, SourceSHA256: "d09b6221afbc12c89baaa21204b72051e3e1bc3aaf633a722cf1e69dd83df404", SourceBytes: 212155406, RangeCount: 73, SourceExpiresAt: now.Add(time.Minute), Deadline: now.Add(time.Minute)}
 	if err := m.validate(now); err != nil {
 		t.Fatal(err)
 	}
@@ -292,6 +443,11 @@ func TestOriginAcceptanceManifestValidation(t *testing.T) {
 		func(m *originAcceptanceManifest) { m.EndpointPort++ },
 		func(m *originAcceptanceManifest) { m.Deadline = now },
 		func(m *originAcceptanceManifest) { m.Episode = "../one" },
+		func(m *originAcceptanceManifest) { m.NextEpisode = m.Episode },
+		func(m *originAcceptanceManifest) { m.RevokeScope = "production" },
+		func(m *originAcceptanceManifest) { m.RevokeDeniedStatus = 403 },
+		func(m *originAcceptanceManifest) { m.RevokeFile = "relative" },
+		func(m *originAcceptanceManifest) { m.RevokeAckFile = m.RevokeFile },
 		func(m *originAcceptanceManifest) { m.PublicTrustFile = "relative.json" },
 	} {
 		bad := m
