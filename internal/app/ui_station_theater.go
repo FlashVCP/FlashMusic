@@ -54,7 +54,11 @@ func (a *app) stationTheater(c *ui.Context) {
 							if pillButton(c.Key("bar-prev"), iconPrev, "上一集", p.hover, p.text).Border(1, p.hairline).Label("Station 上一集").Clicked() {
 								a.stepStationEpisode(-1)
 							}
-							if pillButton(c.Key("bar-play-toggle"), iconPlay, "播放", p.accent, p.onAccent).Label("Station 播放").Clicked() {
+							playLabel, playIcon := "播放", iconPlay
+							if vm.playbackReady && vm.playbackMetrics.State == "playing" {
+								playLabel, playIcon = "暂停", iconPause
+							}
+							if pillButton(c.Key("bar-play-toggle"), playIcon, playLabel, p.accent, p.onAccent).Label("Station 播放").Clicked() {
 								a.startStationPlayback()
 							}
 							if pillButton(c.Key("bar-next"), iconNext, "下一集", p.hover, p.text).Border(1, p.hairline).Label("Station 下一集").Clicked() {
@@ -97,6 +101,10 @@ func (a *app) stationTheaterStage(c *ui.Context, wide bool) {
 		circle, icon = 64, 26
 	}
 	screen.Children(func() {
+		if vm.playbackReady && a.stationWeb != nil {
+			ui.WebView(c, a.stationWeb).Fill()
+			return
+		}
 		a.coverBackdrop(c, stationPosterURL(vm.selected.CoverURL))
 		overlay := ui.ButtonBase(c.Key("stage-overlay-btn")).Label("Station 舞台播放").Absolute().Fill().Background(ui.RGBA(0, 0, 0, .42)).Center().FocusRing(false)
 		overlay.Children(func() {

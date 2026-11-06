@@ -1,5 +1,5 @@
 {
-  "sourceCommit": "cc88d148b5a94098400b3f72b6a10b41678a2283",
+  "sourceCommit": "60f74c6f372bb2d2314e2cec55a02f26c0679d5d",
   "normalization": "CRLF to LF only",
   "scope": "whole non-test edgemedia + edgemediacrypto; shared package helpers are inseparable without editing reviewed source",
   "files": {
@@ -97,6 +97,11 @@
       "source": "backend/pkg/edgemedia/origin_session_proof.go",
       "sha256": "cba06b5cf4aa3d2ccb538e523a86e7cf4e2529a8161621be238c27dec09f6f4e",
       "bytes": 15680
+    },
+    "pkg/edgemedia/origin_source_publication.go": {
+      "source": "backend/pkg/edgemedia/origin_source_publication.go",
+      "sha256": "48e69bb9045f3980ffbc842420474a3ec14d50de121e32eeb16d6f31c90b8695",
+      "bytes": 6868
     },
     "pkg/edgemedia/origin_transport_binding.go": {
       "source": "backend/pkg/edgemedia/origin_transport_binding.go",

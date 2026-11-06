@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-PIN = "cc88d148b5a94098400b3f72b6a10b41678a2283"
+PIN = "60f74c6f372bb2d2314e2cec55a02f26c0679d5d"
 ROOT = Path(__file__).resolve().parents[1] / "third_party" / "vcp-device"
 PACKAGES = ("edgemedia", "edgemediacrypto")
 MODULE = b"module vcp\n\ngo 1.23\n\nrequire (\n\tfilippo.io/edwards25519 v1.1.0\n\tgolang.org/x/crypto v0.19.0\n\tgolang.org/x/sys v0.26.0 // indirect\n)\n"

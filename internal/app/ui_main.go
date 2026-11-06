@@ -41,6 +41,10 @@ func (a *app) view(c *ui.Context) {
 	npOpen, npSettled := a.npState(c)
 	root.Children(func() {
 		// 全屏沉浸播放：当窗口全屏且处于视频播放中时，视频画面铺满整个屏幕
+		if a.win != nil && a.win.IsFullScreen() && a.stationCatalog != nil && a.stationCatalog.playbackReady && a.stationWeb != nil {
+			ui.WebView(c, a.stationWeb).Fill()
+			return
+		}
 		if a.win != nil && a.win.IsFullScreen() && (a.dramaPlaying || a.svPlaying) && a.videoWeb != nil {
 			ui.WebView(c, a.videoWeb).Fill()
 			return
@@ -90,6 +94,11 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
+	if a.route.page == pageDramas && a.stationCatalog != nil && a.stationCatalog.playbackReady {
+		c.OnShortcut(0, ui.KeySpace, a.stationPauseResume)
+		c.OnShortcut(0, ui.KeyLeft, func() { a.stationMediaCommand("seek", a.stationCatalog.playbackMetrics.CurrentTime-5) })
+		c.OnShortcut(0, ui.KeyRight, func() { a.stationMediaCommand("seek", a.stationCatalog.playbackMetrics.CurrentTime+5) })
+	}
 	// The side buttons of a mouse, the keys of keyboards that have them
 	// and swipes between pages, and the keys of Music.
 	c.OnShortcut(0, ui.KeyBack, a.back)
@@ -472,7 +481,10 @@ func (a *app) hidePlayerBar() bool {
 // handleSpace toggles play/pause for the active media context (drama video in theater mode, or music).
 func (a *app) handleSpace() {
 	if a.route.page == pageDramas {
-		return // Metadata catalog has no playback action.
+		if a.stationCatalog != nil && a.stationCatalog.playbackReady {
+			a.startStationPlayback()
+		}
+		return // Space never initiates an unauthenticated media preparation.
 	}
 	if a.route.page == pageShortVideos && a.svPlaying {
 		return

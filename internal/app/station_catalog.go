@@ -47,6 +47,10 @@ type stationCatalogViewModel struct {
 	guestValid                               bool
 	playbackAction                           string
 	preparation                              *vcp.GuestPreparationResult
+	originPlayback                           *vcp.NativeOriginPlayback
+	playbackReady                            bool
+	playbackMetrics                          stationOriginMetrics
+	authorizeOrigin                          func(context.Context, vcp.GuestSessionCredential, vcp.OriginSelector) (*vcp.NativeOriginPlayback, error)
 	createGuest                              func(context.Context, string) (vcp.GuestSessionCredential, error)
 	resolveGuest                             func(context.Context, string, string) (vcp.GuestSessionInfo, error)
 	prepareGuest                             func(context.Context, string, string, string, string, string, string, bool) (*vcp.GuestPreparationResult, error)
@@ -65,10 +69,11 @@ func newStationCatalog() *stationCatalogViewModel {
 		page: 1, pageSize: stationCatalogPageSize,
 		operatorID: strings.TrimSpace(operator),
 		// Keep the existing wrapper's HTTPS origin/redirect/tenant validation.
-		queryLoader:   vcp.FetchStationCatalogQuery,
-		facetsLoader:  vcp.FetchStationCatalogFacets,
-		episodeLoader: vcp.FetchStationDramaEpisodes,
-		sort:          "recent",
+		queryLoader:     vcp.FetchStationCatalogQuery,
+		facetsLoader:    vcp.FetchStationCatalogFacets,
+		episodeLoader:   vcp.FetchStationDramaEpisodes,
+		sort:            "recent",
+		authorizeOrigin: authorizeStationOrigin,
 	}
 	vm.createGuest = func(ctx context.Context, operator string) (vcp.GuestSessionCredential, error) {
 		adapter, err := vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.GetStationEndpoint(), TrustedOrigin: "https://open.flashvcp.org"})

@@ -163,6 +163,8 @@ type app struct {
 			// 全局视频播放 WebView 组件
 			videoWeb     *mygo.WebView // 内嵌 WebView2 播放器视口
 			videoWebURL  string        // 当前 WebView 加载的 URL
+			stationWeb *mygo.WebView // Dedicated fixed-origin Station page; never generic videoWeb.
+			stationBridge *stationOriginBridge
 
 		// 边缘节点 (Cloud Node) 状态 - 对齐 FlashMate 桌面端与 FlashVCP Cloud 模型
 		nodeActive          bool      // 边缘节点运行状态: running / paused
@@ -350,8 +352,10 @@ func Run() error {
 			nodePauseOnBattery:  true,
 			nodeTab:             0,
 		}
-		moveOldData()
-		a.useUpdater()
+			a.stationBridge = &stationOriginBridge{}
+			mygo.BindAs("StationOriginPlayer", a.stationBridge)
+			moveOldData()
+			a.useUpdater()
 		mygo.App.WhenReady(func() {
 			a.settings = loadSettings()
 			a.settings.LyricsStage = false
@@ -425,7 +429,7 @@ func Run() error {
 					a.win.SetSize(initW, initH)
 					a.win.Center()
 				}
-		a.setMenu()
+			a.setMenu()
 		a.boot()
 		// The notch player is macOS's, over its menu bar: elsewhere it would
 		// hang at the top of the screen as a black box.
@@ -471,6 +475,7 @@ func Run() error {
 			})
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		a.cancelStationPlayback()
 		a.quitting = true
 		a.settings.Volume = a.volume
 		a.settings.save()
