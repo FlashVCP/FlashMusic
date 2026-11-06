@@ -16,9 +16,6 @@ type OriginKeyIssuer struct {
 	PublicKey    ed25519.PublicKey
 }
 
-// Expected facts must originate in the native authenticated born session and
-// verified map/publication, not the key envelope or renderer. The later playback
-// controller must check current session/generation/revocation before every call.
 type OriginKeyExpectation struct {
 	Proof              OriginProofExpectation
 	Session            OriginSession
@@ -41,10 +38,32 @@ func (d *NativeOriginDevice) NewKeyOpener(issuer OriginKeyIssuer) (*NativeOrigin
 	return &NativeOriginKeyOpener{d, issuer}, nil
 }
 
-// Open is native-only and performs no fetch. CK is delivered once to an internal
-// bridge callback, never a public URL/renderer key getter. Owned CK is cleared
-// after callback completion/error/panic. The callback MUST NOT retain/copy it to
-// storage, logs or public UI. Go/crypto backend copies cannot be guaranteed wiped.
+func openOriginKeyMaterial(m *deviceMaterial, wrap []byte, signature string, contextRaw []byte, issuer ed25519.PublicKey, now func() time.Time) ([]byte, error) {
+	defer m.clear()
+	return edgemedia.OpenOriginContentKey(wrap, signature, contextRaw, m.encryption, issuer, now)
+}
+
+// admitKeyDelivery atomically checks cancellation and close before callback
+// admission. Once admitted, the callback may finish after Close; Close prevents
+// subsequent admissions but cannot interrupt arbitrary native callback code.
+func (d *NativeOriginDevice) admitKeyDelivery(ctx context.Context) error {
+	if err := deviceContext(ctx); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.admitKeyDeliveryLocked(ctx)
+}
+
+func (d *NativeOriginDevice) admitKeyDeliveryLocked(ctx context.Context) error {
+	if d.closed {
+		return ErrNativeDeviceUnavailable
+	}
+	return ctx.Err()
+}
+
+// Open is native-only and performs no fetch. Device material is cleared before
+// unlocking and callback delivery; only the 16-byte CK survives this boundary.
 func (o *NativeOriginKeyOpener) Open(ctx context.Context, e OriginKeyExpectation, wrap []byte, signature string, deliver func([]byte) error) error {
 	if err := deviceContext(ctx); err != nil {
 		return err
@@ -53,45 +72,46 @@ func (o *NativeOriginKeyOpener) Open(ctx context.Context, e OriginKeyExpectation
 		return ErrNativeDeviceRejected
 	}
 	d := o.device
-	// Do not run the bridge callback under the custody mutex.
 	d.mu.Lock()
 	m, err := d.load(ctx)
 	if err != nil {
 		d.mu.Unlock()
 		return err
 	}
-	defer m.clear()
 	if m.record.Receipt != e.Proof.Receipt || m.record.Realm != e.Proof.Realm {
+		m.clear()
 		d.mu.Unlock()
 		return ErrNativeDeviceRejected
 	}
 	contextRaw, err := keyContext(e, o.issuer)
 	if err != nil {
+		m.clear()
 		d.mu.Unlock()
 		return ErrNativeDeviceRejected
 	}
-	ck, err := edgemedia.OpenOriginContentKey(wrap, signature, contextRaw, m.encryption, o.issuer.PublicKey, d.now)
-	d.mu.Unlock()
-	defer clear(ck)
+	ck, err := openOriginKeyMaterial(m, wrap, signature, contextRaw, o.issuer.PublicKey, d.now)
+	m.clear()
+	// Admission is the same mutex critical section as crypto and Close. A cancel
+	// before this point cannot result in callback delivery; an admitted callback
+	// is allowed to complete even if it calls Close or its context is cancelled.
 	if err != nil || len(ck) != 16 {
+		clear(ck)
+		d.mu.Unlock()
 		return ErrNativeDeviceRejected
 	}
-	if err := ctx.Err(); err != nil {
+	if err := d.admitKeyDeliveryLocked(ctx); err != nil {
+		clear(ck)
+		d.mu.Unlock()
 		return err
 	}
-	// A concurrent close invalidates delivery; the callback itself remains a
-	// trusted native currentness boundary, not an authorization source.
-	d.mu.Lock()
-	closed := d.closed
 	d.mu.Unlock()
-	if closed {
-		return ErrNativeDeviceUnavailable
-	}
+	defer clear(ck)
 	if err := deliver(ck); err != nil {
 		return ErrNativeDeviceRejected
 	}
 	return ctx.Err()
 }
+
 func validKeyExpectation(e OriginKeyExpectation) bool {
 	if !validOriginProofExpectation(e.Proof) || e.Session.Route != "origin" || !originRef.MatchString(e.Session.SessionID) || e.Session.AssetVersion != e.Proof.Intent.AssetVersion || e.Session.Profile != e.Proof.Intent.Profile || !e.Session.Window.StartsAt.Before(e.Session.Window.ExpiresAt) || !e.IssuedAt.Before(e.ExpiresAt) || e.IssuedAt.Before(e.Session.Window.StartsAt) || e.ExpiresAt.After(e.Session.Window.ExpiresAt) || e.ExpiresAt.After(e.Proof.Principal.ExpiresAt) || !originDigest.MatchString(e.IntentFingerprint) || !originRef.MatchString(e.ConsumerID) || !originCounter(e.ConsumerGeneration, 9007199254740991, false) {
 		return false

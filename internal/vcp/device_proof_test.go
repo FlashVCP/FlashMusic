@@ -255,6 +255,93 @@ func TestNativeOriginKeyOpenAndClear(t *testing.T) {
 	}
 }
 
+// Private seed/signing/X25519 buffers must already be cleared when CK crypto returns, before any callback.
+func TestNativeOriginKeyClearsMaterialBeforeDelivery(t *testing.T) {
+	f := newDeviceFixture(t)
+	expected, issuer, wrap, sig, ck := deviceKeyFixture(t, f)
+	f.device.mu.Lock()
+	m, err := f.device.load(context.Background())
+	f.device.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, signing, encryption := m.raw, m.signing, m.encryption
+	contextRaw, err := keyContext(expected, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := openOriginKeyMaterial(m, wrap, sig, contextRaw, issuer.PublicKey, f.device.now)
+	defer clear(opened)
+	if err != nil || !bytes.Equal(opened, ck) {
+		t.Fatal("CK crypto failed")
+	}
+	for _, owned := range [][]byte{raw, signing, encryption} {
+		if !bytes.Equal(owned, make([]byte, len(owned))) {
+			t.Fatal("private device material survived crypto boundary")
+		}
+	}
+}
+
+// Cancellation after crypto starts but before delivery admission must suppress the callback deterministically.
+func TestNativeOriginKeyCancelBeforeAdmission(t *testing.T) {
+	f := newDeviceFixture(t)
+	expected, issuer, wrap, sig, _ := deviceKeyFixture(t, f)
+	opener, err := f.device.NewKeyOpener(issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Reviewed crypto evaluates this clock under the custody mutex before it
+	// returns; cancellation here occurs after load and before the admission check.
+	f.device.now = func() time.Time { cancel(); return f.now }
+	called := false
+	err = opener.Open(ctx, expected, wrap, sig, func([]byte) error { called = true; return nil })
+	if !errors.Is(err, context.Canceled) || called {
+		t.Fatal("pre-admission cancellation delivered CK")
+	}
+}
+
+// Admission is serialized with Close and checks cancellation at that boundary; admitted callbacks may finish after Close.
+func TestNativeOriginKeyDeliveryAdmission(t *testing.T) {
+	for _, mode := range []string{"closed", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newDeviceFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if mode == "closed" {
+				f.device.Close()
+			} else {
+				cancel()
+			}
+			if err := f.device.admitKeyDelivery(ctx); err == nil {
+				t.Fatal("closed/cancelled delivery admitted")
+			}
+		})
+	}
+	f := newDeviceFixture(t)
+	expected, issuer, wrap, sig, _ := deviceKeyFixture(t, f)
+	opener, err := f.device.NewKeyOpener(issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err = opener.Open(ctx, expected, wrap, sig, func([]byte) error {
+		// Close is nonblocking, invalidates future admissions, and does not revoke an
+		// already admitted callback (including when invoked by that callback itself).
+		f.device.Close()
+		cancel()
+		if err := f.device.admitKeyDelivery(context.Background()); err == nil {
+			t.Fatal("Close allowed new delivery admission")
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("post-admission cancellation not surfaced: %v", err)
+	}
+}
+
 // Signed envelopes cannot override the born session, map digests, device identity or configured issuer.
 func TestNativeOriginKeyRejectsContextAndIssuer(t *testing.T) {
 	edits := map[string]func(*OriginKeyExpectation){

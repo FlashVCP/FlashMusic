@@ -7,11 +7,201 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
+
+// Opening while an existing native mutex is owned must wait, then return the same identity.
+func TestNativeDPAPIOverlappingOpenWaits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "device.blob")
+	first, err := OpenNativeOriginDevice(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	want, err := first.PublicKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	mutexName, err := deviceMutexName(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, _ := windows.UTF16PtrFromString(mutexName)
+	h, err := windows.CreateMutex(nil, true, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	released := false
+	defer func() {
+		if !released {
+			windows.ReleaseMutex(h)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	type result struct {
+		d   *NativeOriginDevice
+		err error
+	}
+	done := make(chan result, 1)
+	go func() { d, err := OpenNativeOriginDevice(ctx, path); done <- result{d, err} }()
+	select {
+	case got := <-done:
+		if got.d != nil {
+			got.d.Close()
+		}
+		t.Fatalf("open did not wait for owned mutex: %v", got.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := windows.ReleaseMutex(h); err != nil {
+		t.Fatal(err)
+	}
+	released = true
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		defer got.d.Close()
+		actual, err := got.d.PublicKeys(ctx)
+		if err != nil || actual != want {
+			t.Fatal("overlap changed identity")
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
+type coordinatedInitialStore struct {
+	*dpapiDeviceStore
+	ready   chan<- struct{}
+	proceed <-chan struct{}
+	initial bool
+}
+
+func (s *coordinatedInitialStore) Load(ctx context.Context) ([]byte, error) {
+	raw, err := s.dpapiDeviceStore.Load(ctx)
+	if !s.initial && os.IsNotExist(err) {
+		s.initial = true
+		s.ready <- struct{}{}
+		select {
+		case <-s.proceed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return raw, err
+}
+
+// Concurrent path aliases that both observed absence must reload the atomic publication winner, never overwrite its keys.
+func TestNativeDPAPIAliasCreationAndStaleIdentity(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "DeviceIdentity.blob")
+	alias := filepath.Join(dir, "deviceidentity.BLOB")
+	ready := make(chan struct{}, 2)
+	proceed := make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	type result struct {
+		d   *NativeOriginDevice
+		err error
+	}
+	done := make(chan result, 2)
+	for _, p := range []string{path, alias} {
+		go func(p string) {
+			s := &coordinatedInitialStore{dpapiDeviceStore: &dpapiDeviceStore{path: p}, ready: ready, proceed: proceed}
+			d, err := openOriginDevice(ctx, s)
+			done <- result{d, err}
+		}(p)
+	}
+	for range 2 {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	close(proceed)
+	var want DevicePublicKeys
+	for range 2 {
+		select {
+		case got := <-done:
+			if got.err != nil {
+				t.Fatal(got.err)
+			}
+			pub, err := got.d.PublicKeys(ctx)
+			got.d.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want == (DevicePublicKeys{}) {
+				want = pub
+			} else if want != pub {
+				t.Fatal("alias creators returned different identities")
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	store := &dpapiDeviceStore{path: path}
+	raw, err := store.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(raw)
+	foreign := bytes.Clone(raw)
+	defer clear(foreign)
+	foreign[len(deviceBlobMagic)] ^= 1
+	if err := store.Save(ctx, foreign); err == nil {
+		t.Fatal("stale full blob overwrote winning key identity")
+	}
+	after, err := store.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(after)
+	if !bytes.Equal(raw, after) {
+		t.Fatal("foreign update changed protected winner")
+	}
+}
+
+// Global coordination must use parent identity and casefolded leaf, not session or path spelling; multi-link blobs fail closed.
+func TestNativeDPAPIGlobalAliasCoordination(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Identity.blob")
+	alias := filepath.Join(filepath.Dir(path), "identity.BLOB")
+	first, err := deviceMutexName(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := deviceMutexName(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second || !strings.HasPrefix(first, "Global\\") {
+		t.Fatal("aliases or sessions have different coordination identity")
+	}
+	d, err := OpenNativeOriginDevice(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	link := filepath.Join(filepath.Dir(path), "hardlink.blob")
+	if err := os.Link(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := OpenNativeOriginDevice(context.Background(), link); err == nil {
+		d.Close()
+		t.Fatal("multi-link identity could diverge on replacement")
+	}
+}
 
 // DPAPI must round-trip actual native keys, reject tampering and leave only a user-private protected blob.
 func TestNativeDPAPICustodyRoundTrip(t *testing.T) {

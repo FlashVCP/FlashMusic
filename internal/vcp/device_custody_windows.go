@@ -7,10 +7,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -29,34 +32,70 @@ func OpenNativeOriginDevice(ctx context.Context, path string) (*NativeOriginDevi
 		return nil, ErrNativeDeviceUnavailable
 	}
 	path = filepath.Clean(path)
-	// Serialize creation across processes so a missing file cannot generate two
-	// identities and overwrite a key already being registered by another caller.
-	name, _ := windows.UTF16PtrFromString("Local\\FlashMusic.Device." + deviceHash([]byte(path)))
-	mutex, err := windows.CreateMutex(nil, false, name)
+	var device *NativeOriginDevice
+	err := withDevicePathMutex(ctx, path, func() error {
+		var err error
+		device, err = openOriginDevice(ctx, &dpapiDeviceStore{path: path})
+		return err
+	})
+	return device, err
+}
+
+// Global across sessions; existing parent directories use volume/file identity
+// plus case-folded leaf name, stable across blob replacement and directory aliases.
+// Missing parents may use distinct locks: no-replace publication still converges
+// on the winner. Multi-link/reparse blobs are rejected rather than split identities.
+func withDevicePathMutex(ctx context.Context, path string, operation func() error) error {
+	name, err := deviceMutexName(path)
 	if err != nil {
-		return nil, ErrNativeDeviceUnavailable
+		return ErrNativeDeviceUnavailable
+	}
+	mutexName, _ := windows.UTF16PtrFromString(name)
+	mutex, createErr := windows.CreateMutex(nil, false, mutexName)
+	if mutex == 0 {
+		return ErrNativeDeviceUnavailable
 	}
 	defer windows.CloseHandle(mutex)
-	// Windows mutex ownership is thread-affine; keep wait/release on one thread.
+	if createErr != nil && !errors.Is(createErr, windows.ERROR_ALREADY_EXISTS) {
+		return ErrNativeDeviceUnavailable
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
-		state, err := windows.WaitForSingleObject(mutex, 50)
-		if err != nil {
-			return nil, ErrNativeDeviceUnavailable
+		state, waitErr := windows.WaitForSingleObject(mutex, 50)
+		if waitErr != nil {
+			return ErrNativeDeviceUnavailable
 		}
 		if state == windows.WAIT_OBJECT_0 || state == windows.WAIT_ABANDONED {
 			break
 		}
 		if state != uint32(windows.WAIT_TIMEOUT) {
-			return nil, ErrNativeDeviceUnavailable
+			return ErrNativeDeviceUnavailable
 		}
 	}
 	defer windows.ReleaseMutex(mutex)
-	return openOriginDevice(ctx, &dpapiDeviceStore{path: path})
+	return operation()
+}
+
+func deviceMutexName(path string) (string, error) {
+	canonical := filepath.Clean(path)
+	// Resolve the parent directory, not the replaceable blob's file ID. This
+	// remains stable across atomic replacement and resolves directory aliases.
+	if dir, err := os.Open(filepath.Dir(canonical)); err == nil {
+		defer dir.Close()
+		var info windows.ByHandleFileInformation
+		if err := windows.GetFileInformationByHandle(windows.Handle(dir.Fd()), &info); err != nil {
+			return "", err
+		}
+		canonical = fmt.Sprintf("%08x.%08x%08x/%s", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow, filepath.Base(canonical))
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	canonical = strings.ToLower(filepath.Clean(canonical))
+	return "Global\\FlashMusic.Device." + deviceHash([]byte(canonical)), nil
 }
 
 func (s *dpapiDeviceStore) Load(ctx context.Context) ([]byte, error) {
@@ -68,6 +107,14 @@ func (s *dpapiDeviceStore) Load(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err != nil || info.NumberOfLinks != 1 || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return nil, ErrNativeDeviceRejected
+	}
+	entry, err := os.Lstat(s.path)
+	if err != nil || entry.Mode()&os.ModeSymlink != 0 {
+		return nil, ErrNativeDeviceRejected
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, 64*1024+1))
 	defer clear(raw)
 	if err != nil || len(raw) == 0 || len(raw) > 64*1024 {
@@ -83,7 +130,30 @@ func (s *dpapiDeviceStore) Load(ctx context.Context) ([]byte, error) {
 	}
 	return plain, nil
 }
+
+func (s *dpapiDeviceStore) SaveIfAbsent(ctx context.Context, plain []byte) error {
+	return s.publish(ctx, plain, false)
+}
+
 func (s *dpapiDeviceStore) Save(ctx context.Context, plain []byte) error {
+	if err := deviceContext(ctx); err != nil {
+		return err
+	}
+	return withDevicePathMutex(ctx, s.path, func() error {
+		winner, err := s.Load(ctx)
+		if err != nil {
+			return ErrNativeDeviceUnavailable
+		}
+		defer clear(winner)
+		prefix := len(deviceBlobMagic) + 64
+		if len(winner) < prefix || len(plain) < prefix || !bytes.Equal(winner[:prefix], plain[:prefix]) {
+			return ErrNativeDeviceRejected
+		}
+		return s.publish(ctx, plain, true)
+	})
+}
+
+func (s *dpapiDeviceStore) publish(ctx context.Context, plain []byte, replace bool) error {
 	if err := deviceContext(ctx); err != nil {
 		return err
 	}
@@ -117,8 +187,6 @@ func (s *dpapiDeviceStore) Save(ctx context.Context, plain []byte) error {
 	if err != nil {
 		return ErrNativeDeviceUnavailable
 	}
-	// Set the protected current-user-only DACL AT CREATION, not chmod (which
-	// controls only read-only on Windows and does not restrict inherited ACLs).
 	h, err := windows.CreateFile(wide, windows.GENERIC_WRITE, 0, &sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	runtime.KeepAlive(sd)
 	if err != nil {
@@ -144,7 +212,14 @@ func (s *dpapiDeviceStore) Save(ctx context.Context, plain []byte) error {
 	if err != nil {
 		return ErrNativeDeviceUnavailable
 	}
-	if err := windows.MoveFileEx(wide, destination, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
+	flags := uint32(windows.MOVEFILE_WRITE_THROUGH)
+	if replace {
+		flags |= windows.MOVEFILE_REPLACE_EXISTING
+	}
+	if err := windows.MoveFileEx(wide, destination, flags); err != nil {
+		if !replace && (errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_FILE_EXISTS)) {
+			return os.ErrExist
+		}
 		return ErrNativeDeviceUnavailable
 	}
 	return nil

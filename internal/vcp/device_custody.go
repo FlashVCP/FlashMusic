@@ -27,6 +27,10 @@ type protectedDeviceStore interface {
 	Save(context.Context, []byte) error
 }
 
+type protectedDeviceStoreIfAbsent interface {
+	SaveIfAbsent(context.Context, []byte) error
+}
+
 type OriginDeviceRealm struct {
 	Origin            string `json:"origin"`
 	AuthorityDomainID string `json:"authorityDomainId"`
@@ -104,15 +108,28 @@ func openOriginDevice(ctx context.Context, store protectedDeviceStore) (*NativeO
 	if errors.Is(err, os.ErrNotExist) {
 		initialRecord := []byte(`{"realm":{},"receipt":{}}`)
 		raw = make([]byte, len(deviceBlobMagic)+64+len(initialRecord))
-		defer clear(raw)
+		defer func() { clear(raw) }()
 		copy(raw, deviceBlobMagic)
 		if _, err = rand.Read(raw[len(deviceBlobMagic) : len(deviceBlobMagic)+64]); err != nil {
 			return nil, ErrNativeDeviceUnavailable
 		}
 		copy(raw[len(deviceBlobMagic)+64:], initialRecord)
-		if err = store.Save(ctx, raw); err != nil {
+		if atomicStore, ok := store.(protectedDeviceStoreIfAbsent); ok {
+			if err = atomicStore.SaveIfAbsent(ctx, raw); err != nil && !errors.Is(err, os.ErrExist) {
+				return nil, ErrNativeDeviceUnavailable
+			}
+		} else if err = store.Save(ctx, raw); err != nil {
 			return nil, ErrNativeDeviceUnavailable
 		}
+		// A concurrent creator may have won the no-replace publication. Always reload
+		// the persisted winner before deriving an identity for this process.
+		winner, loadErr := store.Load(ctx)
+		if loadErr != nil {
+			clear(winner)
+			return nil, ErrNativeDeviceUnavailable
+		}
+		clear(raw)
+		raw = winner
 	} else {
 		defer clear(raw)
 		if err != nil {
@@ -182,6 +199,10 @@ func (d *NativeOriginDevice) load(ctx context.Context) (*deviceMaterial, error) 
 	}
 	return m, nil
 }
+
+// Close prevents any subsequent key-delivery admission. Already admitted native
+// callbacks may finish; Close never waits on arbitrary callbacks and is safe to
+// invoke from one. Cancellation likewise prevents admission, not callback preemption.
 func (d *NativeOriginDevice) Close() {
 	if d == nil {
 		return
