@@ -1,0 +1,157 @@
+{
+  "sourceCommit": "cc88d148b5a94098400b3f72b6a10b41678a2283",
+  "normalization": "CRLF to LF only",
+  "scope": "whole non-test edgemedia + edgemediacrypto; shared package helpers are inseparable without editing reviewed source",
+  "files": {
+    "pkg/edgemedia/contracts.go": {
+      "source": "backend/pkg/edgemedia/contracts.go",
+      "sha256": "c2bdccbb57476dc4e62dc74d6df29ca24ba89a16f0e8b9b6c41c86398de81463",
+      "bytes": 9529
+    },
+    "pkg/edgemedia/device_http.go": {
+      "source": "backend/pkg/edgemedia/device_http.go",
+      "sha256": "c408c848710c009e0e97a8d05ebfb52846789ca582a78384bc374bbad9ec2982",
+      "bytes": 9516
+    },
+    "pkg/edgemedia/device_registration.go": {
+      "source": "backend/pkg/edgemedia/device_registration.go",
+      "sha256": "234e9f0184dbdd042db6656168343199f7797ea48474f3f30eb4d24dd817e59c",
+      "bytes": 6986
+    },
+    "pkg/edgemedia/entitlement.go": {
+      "source": "backend/pkg/edgemedia/entitlement.go",
+      "sha256": "5cfd24a5f9a222737d7efb30aba91e521b7e9cbc00b8e668b701344941934189",
+      "bytes": 5392
+    },
+    "pkg/edgemedia/key_wrap.go": {
+      "source": "backend/pkg/edgemedia/key_wrap.go",
+      "sha256": "920bad76bd6d7e0365838ab64a69f0ccc570049b849ecc224f85c7ce908e981a",
+      "bytes": 8196
+    },
+    "pkg/edgemedia/merkle.go": {
+      "source": "backend/pkg/edgemedia/merkle.go",
+      "sha256": "0219a5eb0cf0eb36fad0405bfa2634081bfcebf331a1ea1b6eb64662c605adb9",
+      "bytes": 3074
+    },
+    "pkg/edgemedia/node_admission.go": {
+      "source": "backend/pkg/edgemedia/node_admission.go",
+      "sha256": "dc822b950b3b2cbc6a6345b5a427492211e22ec5051b7916d94dcd0e9e44c241",
+      "bytes": 4687
+    },
+    "pkg/edgemedia/node_admission_runtime.go": {
+      "source": "backend/pkg/edgemedia/node_admission_runtime.go",
+      "sha256": "dce99a904d07356c2a8befa5767287b09942ac5b00b8ccc9cd16e28b5d3dc17b",
+      "bytes": 2919
+    },
+    "pkg/edgemedia/node_agent_host_contract.go": {
+      "source": "backend/pkg/edgemedia/node_agent_host_contract.go",
+      "sha256": "a0fa7e2084a05fb3163006054fa85193eca45b3ff3beacfcd550da5bc7beb572",
+      "bytes": 2660
+    },
+    "pkg/edgemedia/node_authorization.go": {
+      "source": "backend/pkg/edgemedia/node_authorization.go",
+      "sha256": "e7401d8de4cb0deac1afd08ae2475076622a3e6feb17a2409b5f74ae7b429aa7",
+      "bytes": 5604
+    },
+    "pkg/edgemedia/node_control.go": {
+      "source": "backend/pkg/edgemedia/node_control.go",
+      "sha256": "2850111da9fdaedeeea5c741c81c1bf3ef92c6930a7c28d41acb6fd8e0d51684",
+      "bytes": 3208
+    },
+    "pkg/edgemedia/node_control_http.go": {
+      "source": "backend/pkg/edgemedia/node_control_http.go",
+      "sha256": "b183e7ddb9a1cf92cd8d24e775deaac7229081f384e9881c54efacbe398d393a",
+      "bytes": 3769
+    },
+    "pkg/edgemedia/node_host_context.go": {
+      "source": "backend/pkg/edgemedia/node_host_context.go",
+      "sha256": "5f7f2ed9e7c208bdece3aa9642328bb36083ad27972c9e5c2d8d287bcb38baea",
+      "bytes": 1710
+    },
+    "pkg/edgemedia/node_identity_file_store.go": {
+      "source": "backend/pkg/edgemedia/node_identity_file_store.go",
+      "sha256": "16527246bdf79a0b0e118b98061fdd9d79cc72b097be91d8bd1d1fa08d6bfdd9",
+      "bytes": 3439
+    },
+    "pkg/edgemedia/node_identity_runtime.go": {
+      "source": "backend/pkg/edgemedia/node_identity_runtime.go",
+      "sha256": "5be724365cf19b63ba6ee5d7254b308981d77244ba2db35a96df74ba4112eb14",
+      "bytes": 8852
+    },
+    "pkg/edgemedia/node_transport_contract.go": {
+      "source": "backend/pkg/edgemedia/node_transport_contract.go",
+      "sha256": "2022b473a2ec1c39bc226d1a0c4258503a1bcc51aa22ef7e917df64c5e4243a0",
+      "bytes": 3808
+    },
+    "pkg/edgemedia/node_transport_http.go": {
+      "source": "backend/pkg/edgemedia/node_transport_http.go",
+      "sha256": "41f05a4a099b1e0b7638f5a95e169dd7004b09d11a5fbb774d999ccd6378dbe2",
+      "bytes": 19121
+    },
+    "pkg/edgemedia/origin_key_wrap.go": {
+      "source": "backend/pkg/edgemedia/origin_key_wrap.go",
+      "sha256": "35a20a9b1c62dbb58568e7ba4b9bded53f7afd250271b9c17acd28de4e67b69f",
+      "bytes": 8866
+    },
+    "pkg/edgemedia/origin_session_proof.go": {
+      "source": "backend/pkg/edgemedia/origin_session_proof.go",
+      "sha256": "cba06b5cf4aa3d2ccb538e523a86e7cf4e2529a8161621be238c27dec09f6f4e",
+      "bytes": 15680
+    },
+    "pkg/edgemedia/origin_transport_binding.go": {
+      "source": "backend/pkg/edgemedia/origin_transport_binding.go",
+      "sha256": "938c1c027f8029653d4dea9a13e3a07087e8080fc059fbaf3b0e9a7321141c96",
+      "bytes": 8464
+    },
+    "pkg/edgemedia/package.go": {
+      "source": "backend/pkg/edgemedia/package.go",
+      "sha256": "bbdab8147ab738862557f019b37868c5edadf5e9afa972a5c2cda51a719cfbe9",
+      "bytes": 4147
+    },
+    "pkg/edgemedia/publication.go": {
+      "source": "backend/pkg/edgemedia/publication.go",
+      "sha256": "f30ccc6a0ea6a9bb15997551a6294ac8911d5251c9fc024c3cb391592b65bb44",
+      "bytes": 6942
+    },
+    "pkg/edgemedia/request_proof.go": {
+      "source": "backend/pkg/edgemedia/request_proof.go",
+      "sha256": "401d9fa4b1e3e2a0087a7676debe65f34b6f6544fce8bf6c101e54df7e10053e",
+      "bytes": 3269
+    },
+    "pkg/edgemedia/segment_transport_mapping.go": {
+      "source": "backend/pkg/edgemedia/segment_transport_mapping.go",
+      "sha256": "b6c0656a718808ca976f399e6d201ef5abf1eb725535a481e50c0447e01c6ed9",
+      "bytes": 11550
+    },
+    "pkg/edgemedia/session_http.go": {
+      "source": "backend/pkg/edgemedia/session_http.go",
+      "sha256": "02da418ece3f45f2433d85a461150c4d727fa91764e1bb3a4ebc81b39f8689bd",
+      "bytes": 8138
+    },
+    "pkg/edgemedia/session_proof.go": {
+      "source": "backend/pkg/edgemedia/session_proof.go",
+      "sha256": "3de214613c244f8123d41f7f0db8cb3cfe209a6684f6fbbc89ba7e54470ce1bb",
+      "bytes": 17349
+    },
+    "pkg/edgemedia/vod_playlist.go": {
+      "source": "backend/pkg/edgemedia/vod_playlist.go",
+      "sha256": "209ee087601383de32574970cf12a251bf2b11bf808da55c35e46415d0206a84",
+      "bytes": 4623
+    },
+    "pkg/edgemediacrypto/hpke.go": {
+      "source": "backend/pkg/edgemediacrypto/hpke.go",
+      "sha256": "c031974f3cddf38a0a5dd933cf303d2711da70887bedc88818ed87b16a0629c3",
+      "bytes": 6215
+    },
+    "go.mod": {
+      "source": "snapshot dependency metadata",
+      "sha256": "386c9703d1deee486e22c5fcccad76b8296c1794b7cd0856bccce304da50fd76",
+      "bytes": 132
+    },
+    "go.sum": {
+      "source": "snapshot dependency metadata",
+      "sha256": "cd735aa4cd0529ef0ddd7ea567ff23f58f85ac8d43a6f9c8e89f97b2fd9dd485",
+      "bytes": 477
+    }
+  }
+}

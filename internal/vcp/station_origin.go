@@ -92,9 +92,9 @@ type OriginSessionProof struct {
 	Signature   string `json:"signature"`
 }
 
-// OriginDeviceProofProvider is deliberately unimplemented in FlashMusic, which
-// does not depend on VCP's reviewed edgemedia crypto. Implementations MUST use
-// that reviewed helper with independently authenticated expected authority,
+// OriginDeviceProofProvider is implemented by NativeOriginProof using the
+// source-pinned reviewed VCP SDK and native protected custody. Implementations
+// MUST use that reviewed helper with independently authenticated expected authority,
 // principal/device metadata and initiated-operation nonce, not copy an expected
 // intent from the response. They own private keys and must honor cancellation.
 // Structural parsing here is NOT signature/HPKE verification or authorization.
