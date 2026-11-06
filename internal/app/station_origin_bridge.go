@@ -264,17 +264,26 @@ func (b *stationOriginBridge) Release(ctx context.Context, input stationOriginCo
 		return err
 	}
 	p.Invalidate()
-	b.mu.Lock()
-	b.gate.active = false
-	onRelease := b.onRelease
-	b.mu.Unlock()
-	if onRelease != nil {
+	if onRelease := b.releaseCallback(p, input); onRelease != nil {
 		onRelease()
 	}
 	releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return p.Release(releaseCtx)
 }
+
+func (b *stationOriginBridge) releaseCallback(p *vcp.NativeOriginPlayback, input stationOriginContext) func() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// The caller may have been admitted before a remount. Only the still-current
+	// pointer and exact selector may retire the gate or capture its callback.
+	if !b.gate.active || b.playback != p || b.gate.selector != input {
+		return nil
+	}
+	b.gate.active = false
+	return b.onRelease
+}
+
 func (b *stationOriginBridge) retire() {
 	if b == nil {
 		return
