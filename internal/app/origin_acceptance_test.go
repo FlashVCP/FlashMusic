@@ -23,20 +23,66 @@ import (
 )
 
 type originAcceptanceSample struct {
-	Seconds            float64 `json:"seconds"`
-	State              string  `json:"state"`
-	CurrentTime        float64 `json:"currentTime"`
-	PresentedFrames    uint64  `json:"presentedFrames"`
-	FrameCountSource   string  `json:"frameCountSource"`
-	Notice             string  `json:"notice,omitempty"`
-	PlaybackLoading    bool    `json:"playbackLoading"`
-	PlaybackGeneration uint64  `json:"playbackGeneration"`
-	HasOriginPlayback  bool    `json:"hasOriginPlayback"`
-	StationWeb         bool    `json:"stationWeb"`
-	Ready              bool    `json:"documentReady"`
-	Mounted            bool    `json:"nativeStageMounted"`
-	NativeDiagnostic   string  `json:"nativeDiagnostic,omitempty"`
-	SelectedNext       bool    `json:"selectedNext"`
+	Seconds            float64                      `json:"seconds"`
+	State              string                       `json:"state"`
+	CurrentTime        float64                      `json:"currentTime"`
+	PresentedFrames    uint64                       `json:"presentedFrames"`
+	FrameCountSource   string                       `json:"frameCountSource"`
+	Notice             string                       `json:"notice,omitempty"`
+	PlaybackLoading    bool                         `json:"playbackLoading"`
+	PlaybackGeneration uint64                       `json:"playbackGeneration"`
+	HasOriginPlayback  bool                         `json:"hasOriginPlayback"`
+	StationWeb         bool                         `json:"stationWeb"`
+	Ready              bool                         `json:"documentReady"`
+	Mounted            bool                         `json:"nativeStageMounted"`
+	NativeDiagnostic   string                       `json:"nativeDiagnostic,omitempty"`
+	SelectedNext       bool                         `json:"selectedNext"`
+	Episodes           originAcceptanceEpisodeState `json:"episodes"`
+}
+
+type originAcceptanceEpisodeState struct {
+	Count           int  `json:"count"`
+	HasFirst        bool `json:"hasFirst"`
+	HasNext         bool `json:"hasNext"`
+	NextIsSuccessor bool `json:"nextIsSuccessor"`
+	SelectedFirst   bool `json:"selectedFirst"`
+	SelectedNext    bool `json:"selectedNext"`
+}
+
+func originAcceptanceEpisodes(episodes []vcp.StationCatalogEpisodeItem, selected, first, next string) originAcceptanceEpisodeState {
+	state := originAcceptanceEpisodeState{Count: len(episodes), SelectedFirst: selected == first, SelectedNext: selected == next}
+	for i, episode := range episodes {
+		state.HasFirst = state.HasFirst || episode.EpisodeID == first
+		state.HasNext = state.HasNext || episode.EpisodeID == next
+		if episode.EpisodeID == first && i+1 < len(episodes) && episodes[i+1].EpisodeID == next {
+			state.NextIsSuccessor = true
+		}
+	}
+	return state
+}
+
+type originAcceptanceEpisodeEvent struct {
+	Event       string                       `json:"event"`
+	Generation  uint64                       `json:"generation"`
+	Episodes    originAcceptanceEpisodeState `json:"episodes"`
+	Loading     bool                         `json:"loading"`
+	HasPlayback bool                         `json:"hasPlayback"`
+}
+
+// Actual episode order, not total metadata, determines the native next action.
+func TestOriginAcceptanceEpisodeState(t *testing.T) {
+	episodes := []vcp.StationCatalogEpisodeItem{{EpisodeID: "one"}, {EpisodeID: "two"}}
+	first := originAcceptanceEpisodes(episodes, "one", "one", "two")
+	if first.Count != 2 || !first.HasFirst || !first.HasNext || !first.NextIsSuccessor || !first.SelectedFirst || first.SelectedNext {
+		t.Fatal("first selection/successor not observed")
+	}
+	second := originAcceptanceEpisodes(episodes, "two", "one", "two")
+	if !second.SelectedNext || second.SelectedFirst {
+		t.Fatal("second selection not observed")
+	}
+	if originAcceptanceEpisodes(episodes[:1], "one", "one", "two").NextIsSuccessor {
+		t.Fatal("missing actual episode invented a successor")
+	}
 }
 
 type originAcceptanceVideoState struct {
@@ -136,32 +182,33 @@ func TestOriginAcceptanceSafeDiagnostic(t *testing.T) {
 }
 
 type originAcceptanceEvidence struct {
-	Protocol          string                     `json:"protocol"`
-	Accepted          bool                       `json:"accepted"`
-	Runtime           string                     `json:"runtime"`
-	Document          string                     `json:"document"`
-	Delivery          string                     `json:"delivery"`
-	BundleSHA256      string                     `json:"bundleSha256"`
-	TrustSHA256       string                     `json:"publicTrustSha256"`
-	InitialAction     string                     `json:"initialAction"`
-	GestureLimitation string                     `json:"gestureLimitation"`
-	Controls          map[string]bool            `json:"controls"`
-	Samples           []originAcceptanceSample   `json:"samples"`
-	Routes            []originAcceptanceRoute    `json:"routes"`
-	DeviceRouteCaveat string                     `json:"deviceRouteCaveat"`
-	Capture           string                     `json:"capture"`
-	CaptureSource     string                     `json:"captureSource,omitempty"`
-	Blocker           string                     `json:"blocker,omitempty"`
-	Reports           []originAcceptanceReport   `json:"reports"`
-	Duration          float64                    `json:"duration"`
-	EndSeekTarget     float64                    `json:"endSeekTarget"`
-	NaturalEnd        bool                       `json:"naturalEnd"`
-	AutoNext          bool                       `json:"autoNext"`
-	RevokeAck         *originAcceptanceRevokeAck `json:"revokeAck,omitempty"`
-	RevocationDenied  bool                       `json:"revocationDenied"`
-	CapabilityDenied  bool                       `json:"capabilityDenied"`
-	StageCeased       bool                       `json:"stageCeased"`
-	NoLateFrames      bool                       `json:"noLateFrames"`
+	Protocol          string                         `json:"protocol"`
+	Accepted          bool                           `json:"accepted"`
+	Runtime           string                         `json:"runtime"`
+	Document          string                         `json:"document"`
+	Delivery          string                         `json:"delivery"`
+	BundleSHA256      string                         `json:"bundleSha256"`
+	TrustSHA256       string                         `json:"publicTrustSha256"`
+	InitialAction     string                         `json:"initialAction"`
+	GestureLimitation string                         `json:"gestureLimitation"`
+	Controls          map[string]bool                `json:"controls"`
+	Samples           []originAcceptanceSample       `json:"samples"`
+	Routes            []originAcceptanceRoute        `json:"routes"`
+	DeviceRouteCaveat string                         `json:"deviceRouteCaveat"`
+	Capture           string                         `json:"capture"`
+	CaptureSource     string                         `json:"captureSource,omitempty"`
+	Blocker           string                         `json:"blocker,omitempty"`
+	Reports           []originAcceptanceReport       `json:"reports"`
+	EpisodeEvents     []originAcceptanceEpisodeEvent `json:"episodeEvents"`
+	Duration          float64                        `json:"duration"`
+	EndSeekTarget     float64                        `json:"endSeekTarget"`
+	NaturalEnd        bool                           `json:"naturalEnd"`
+	AutoNext          bool                           `json:"autoNext"`
+	RevokeAck         *originAcceptanceRevokeAck     `json:"revokeAck,omitempty"`
+	RevocationDenied  bool                           `json:"revocationDenied"`
+	CapabilityDenied  bool                           `json:"capabilityDenied"`
+	StageCeased       bool                           `json:"stageCeased"`
+	NoLateFrames      bool                           `json:"noLateFrames"`
 }
 
 // A completed authorization with no native capability cannot produce a first frame.
@@ -311,6 +358,9 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	if err != nil {
 		block("real fixture episode request failed")
 	}
+	if len(episodes) < 2 {
+		block("real HTTP metadata returned fewer than two episodes")
+	}
 	found := false
 	for _, episode := range episodes {
 		found = found || episode.EpisodeID == manifest.Episode
@@ -333,6 +383,8 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	var nativeDiagnostic string
 	var reportsMu sync.Mutex
 	var reports []originAcceptanceReport
+	var episodeEvents []originAcceptanceEpisodeEvent
+
 	stationOriginMount = func(mounted *app, playback *vcp.NativeOriginPlayback, generation uint64) error {
 		if mountErr := oldMount(mounted, playback, generation); mountErr != nil {
 			return mountErr
@@ -359,6 +411,15 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 			if originalReport != nil {
 				originalReport(metrics)
 			}
+			if metrics.State == "ended" || metrics.State == "error" {
+				mounted.post(func() {
+					vm := mounted.stationCatalog
+					event := originAcceptanceEpisodeEvent{Event: "after-" + metrics.State + "-callback", Generation: vm.playbackGeneration, Episodes: originAcceptanceEpisodes(vm.episodes, vm.selectedEpisodeID, manifest.Episode, manifest.NextEpisode), Loading: vm.playbackLoading, HasPlayback: vm.originPlayback != nil}
+					reportsMu.Lock()
+					episodeEvents = append(episodeEvents, event)
+					reportsMu.Unlock()
+				})
+			}
 		}
 		bridge.mu.Unlock()
 		return nil
@@ -366,6 +427,8 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	defer func() {
 		reportsMu.Lock()
 		evidence.Reports = append([]originAcceptanceReport(nil), reports...)
+		evidence.EpisodeEvents = append([]originAcceptanceEpisodeEvent(nil), episodeEvents...)
+
 		reportsMu.Unlock()
 	}()
 	mygo.RunOnMain(func() {
@@ -382,6 +445,7 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 		}
 		vm.operatorID, vm.selectedID, vm.selected = manifest.OperatorID, selected.CloudDramaID, selected
 		vm.items, vm.episodes, vm.selectedEpisodeID = items, episodes, manifest.Episode
+		episodeEvents = append(episodeEvents, originAcceptanceEpisodeEvent{Event: "initial", Generation: vm.playbackGeneration, Episodes: originAcceptanceEpisodes(vm.episodes, vm.selectedEpisodeID, manifest.Episode, manifest.NextEpisode), Loading: vm.playbackLoading, HasPlayback: vm.originPlayback != nil})
 		vm.episodeLoader = func(operator, drama string) ([]vcp.StationCatalogEpisodeItem, error) {
 			return adapter.FetchStationDramaEpisodes(ctx, operator, drama)
 		}
@@ -443,6 +507,7 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 			s.Notice = vm.notice
 			s.PlaybackLoading, s.PlaybackGeneration, s.HasOriginPlayback = vm.playbackLoading, vm.playbackGeneration, vm.originPlayback != nil
 			s.SelectedNext = vm.selectedEpisodeID == manifest.NextEpisode
+			s.Episodes = originAcceptanceEpisodes(vm.episodes, vm.selectedEpisodeID, manifest.Episode, manifest.NextEpisode)
 			s.StationWeb = a.stationWeb != nil
 			s.Ready = vm.playbackReady
 			s.Mounted = a.stationWeb != nil && vm.originPlayback != nil && a.videoWeb == nil && a.stationWeb.Page().URL() == vcp.OriginPlayerDocument
@@ -454,6 +519,7 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	intentionalRelease := false
 	allowEmptyPlayback := false
 	expectedRevocationFailure := false
+	autoNextStarted := 0.0
 
 	wait := func(description string, predicate func(originAcceptanceSample) bool) originAcceptanceSample {
 		t.Helper()
@@ -471,7 +537,15 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 					capture("media-error.png")
 					block("production bridge reported media error")
 				}
-				if !allowEmptyPlayback && originAcceptanceStoppedBeforeMount(s, intentionalRelease) {
+				if allowEmptyPlayback && s.SelectedNext && !s.PlaybackLoading && !s.HasOriginPlayback && s.NativeDiagnostic != "" {
+					capture("blocked-next-authorization.png")
+					block("next episode authorization finished without playback; see route status and sanitized diagnostic")
+				}
+				if autoNextStarted > 0 && s.Seconds-autoNextStarted > 15 && !s.Mounted {
+					capture("blocked-next-transition.png")
+					block("bounded auto-next transition did not mount; see episode state and route evidence")
+				}
+				if (!allowEmptyPlayback || !s.SelectedNext) && !expectedRevocationFailure && originAcceptanceStoppedBeforeMount(s, intentionalRelease) {
 					if len(evidence.Samples) == 0 || evidence.Samples[len(evidence.Samples)-1].Seconds != s.Seconds {
 						evidence.Samples = append(evidence.Samples, s)
 					}
@@ -547,7 +621,12 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 		a.dramaAutoNext = true
 		a.stationMediaCommand("seek", evidence.EndSeekTarget)
 	})
+	mygo.RunOnMain(func() {
+		vm := a.stationCatalog
+		episodeEvents = append(episodeEvents, originAcceptanceEpisodeEvent{Event: "before-natural-end-seek", Generation: vm.playbackGeneration, Episodes: originAcceptanceEpisodes(vm.episodes, vm.selectedEpisodeID, manifest.Episode, manifest.NextEpisode), Loading: vm.playbackLoading, HasPlayback: vm.originPlayback != nil})
+	})
 	allowEmptyPlayback = true
+	autoNextStarted = time.Since(started).Seconds()
 	wait("actual natural ended event before auto-next", func(originAcceptanceSample) bool {
 		reportsMu.Lock()
 		defer reportsMu.Unlock()
