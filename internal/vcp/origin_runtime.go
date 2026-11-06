@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -381,17 +382,17 @@ func (a *StationAdapter) AuthorizeOriginPlayback(ctx context.Context, token stri
 	}()
 	var born OriginRuntimeDescriptor
 	if err = a.runtimeRequest(ctx, http.MethodGet, "/v1/origin/sessions/"+url.PathEscape(session.SessionID), token, nil, &born); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("origin admission bornResolve: %w", err)
 	}
 	mapping, err := verifyRuntimeDescriptor(born, expected, trust, false, time.Now().UTC())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("origin admission bornVerify: %w", err)
 	}
 	original := born
 	original.SessionID = pre.SessionID
 	original.Window = pre.Window
 	if original != pre || born.SessionID != session.SessionID || born.Window != session.Window {
-		return nil, ErrOriginPlaybackUnavailable
+		return nil, fmt.Errorf("origin admission originalCompare immutableEqual=%t sessionIdEqual=%t windowStructEqual=%t startsInstantEqual=%t expiresInstantEqual=%t: %w", original == pre, born.SessionID == session.SessionID, born.Window == session.Window, born.Window.StartsAt.Equal(session.Window.StartsAt), born.Window.ExpiresAt.Equal(session.Window.ExpiresAt), ErrOriginPlaybackUnavailable)
 	}
 	opener, err := device.NewKeyOpener(trust.Key)
 	if err != nil {
