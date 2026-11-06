@@ -136,6 +136,12 @@ func runtimeJSON(w http.ResponseWriter, v any) {
 
 // The real TLS client must bind source signatures before proof/birth and read only pinned resources.
 func TestNativeOriginRuntimeTLSLifecycle(t *testing.T) {
+	for _, mode := range []string{"utc", "birth-offset", "resolve-offset"} {
+		t.Run(mode, func(t *testing.T) { testNativeOriginRuntimeTLSLifecycle(t, mode) })
+	}
+}
+
+func testNativeOriginRuntimeTLSLifecycle(t *testing.T, mode string) {
 	f := newRuntimeFixture(t)
 	var reads, releases atomic.Int32
 	born := f.descriptor
@@ -186,10 +192,20 @@ func TestNativeOriginRuntimeTLSLifecycle(t *testing.T) {
 			if e := edgemedia.VerifyOriginSessionProof(f.challenge, in.Proof, f.signing, deviceHash(f.secret), time.Now()); e != nil {
 				t.Error(e)
 			}
-			runtimeJSON(w, OriginSession{SessionID: born.SessionID, AssetVersion: born.AssetVersion, Profile: born.Profile, Route: born.Route, Window: born.Window})
+			window := born.Window
+			if mode == "birth-offset" {
+				window.StartsAt = window.StartsAt.In(time.FixedZone("birth", 2*60*60))
+				window.ExpiresAt = window.ExpiresAt.In(time.FixedZone("birth", 2*60*60))
+			}
+			runtimeJSON(w, OriginSession{SessionID: born.SessionID, AssetVersion: born.AssetVersion, Profile: born.Profile, Route: born.Route, Window: window})
 		case "/v1/origin/sessions/born-session-1":
-			reads.Add(1)
-			runtimeJSON(w, born)
+			count := reads.Add(1)
+			current := born
+			if mode == "resolve-offset" && count > 1 {
+				current.Window.StartsAt = current.Window.StartsAt.In(time.FixedZone("resolve", -3*60*60))
+				current.Window.ExpiresAt = current.Window.ExpiresAt.In(time.FixedZone("resolve", -3*60*60))
+			}
+			runtimeJSON(w, current)
 		case "/v1/origin/sessions/born-session-1/release":
 			releases.Add(1)
 			w.Header().Set("Cache-Control", "no-store")

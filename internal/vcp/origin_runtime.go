@@ -391,8 +391,8 @@ func (a *StationAdapter) AuthorizeOriginPlayback(ctx context.Context, token stri
 	original := born
 	original.SessionID = pre.SessionID
 	original.Window = pre.Window
-	if original != pre || born.SessionID != session.SessionID || born.Window != session.Window {
-		return nil, fmt.Errorf("origin admission originalCompare immutableEqual=%t sessionIdEqual=%t windowStructEqual=%t startsInstantEqual=%t expiresInstantEqual=%t: %w", original == pre, born.SessionID == session.SessionID, born.Window == session.Window, born.Window.StartsAt.Equal(session.Window.StartsAt), born.Window.ExpiresAt.Equal(session.Window.ExpiresAt), ErrOriginPlaybackUnavailable)
+	if original != pre || born.SessionID != session.SessionID || !originWindowEqual(born.Window, session.Window) {
+		return nil, fmt.Errorf("origin admission originalCompare immutableEqual=%t sessionIdEqual=%t windowStructEqual=%t startsInstantEqual=%t expiresInstantEqual=%t: %w", original == pre, born.SessionID == session.SessionID, originWindowEqual(born.Window, session.Window), born.Window.StartsAt.Equal(session.Window.StartsAt), born.Window.ExpiresAt.Equal(session.Window.ExpiresAt), ErrOriginPlaybackUnavailable)
 	}
 	opener, err := device.NewKeyOpener(trust.Key)
 	if err != nil {
@@ -408,6 +408,19 @@ func (a *StationAdapter) AuthorizeOriginPlayback(ctx context.Context, token stri
 	p := &NativeOriginPlayback{adapter: a, mediaClient: client, mediaOrigin: mediaOrigin, descriptor: born, mapping: mapping, expected: expected, opener: opener, device: device, lifetime: life, cancel: cancel, token: token, releaseDone: make(chan struct{})}
 	bornOK = true
 	return p, nil
+}
+
+// Timestamps crossing TLS/JSON/DB boundaries bind instants, not Go locations.
+func originWindowEqual(a, b OriginSessionWindow) bool {
+	return a.StartsAt.Equal(b.StartsAt) && a.ExpiresAt.Equal(b.ExpiresAt)
+}
+
+func originDescriptorEqual(a, b OriginRuntimeDescriptor) bool {
+	if !originWindowEqual(a.Window, b.Window) {
+		return false
+	}
+	b.Window = a.Window
+	return a == b // All non-window authority and raw signed documents remain exact.
 }
 
 func (p *NativeOriginPlayback) Descriptor() OriginRuntimeDescriptor {
@@ -448,7 +461,7 @@ func (p *NativeOriginPlayback) CheckCurrent(ctx context.Context) error {
 	defer cancel()
 	var d OriginRuntimeDescriptor
 	err = p.adapter.runtimeRequest(linked, http.MethodGet, "/v1/origin/sessions/"+url.PathEscape(p.descriptor.SessionID), token, nil, &d)
-	if err == nil && d != p.descriptor {
+	if err == nil && !originDescriptorEqual(d, p.descriptor) {
 		err = ErrOriginPlaybackCurrent
 	}
 	if err == nil {
