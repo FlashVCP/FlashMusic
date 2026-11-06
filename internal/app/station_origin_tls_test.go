@@ -259,6 +259,11 @@ func (r *stationTLSRuntime) describe(selector vcp.OriginSelector) vcp.OriginRunt
 
 // A real play click traverses production guest/register/intent/proof/birth TLS clients and hands off the born native session.
 func TestStationPlaybackClickTLSBornHandoff(t *testing.T) {
+	t.Run("handoff", func(t *testing.T) { stationPlaybackTLSClick(t, false) })
+	t.Run("cancel-queued-born-handoff", func(t *testing.T) { stationPlaybackTLSClick(t, true) })
+}
+
+func stationPlaybackTLSClick(t *testing.T, cancelQueued bool) {
 	a, _, posted := stationCatalogFixture(t)
 	a.selectStationDrama(stationCatalogItems(1, 1)[0])
 	vm := a.stationCatalog
@@ -298,7 +303,21 @@ func TestStationPlaybackClickTLSBornHandoff(t *testing.T) {
 	}
 	tt.Frame()
 	stationCatalogReceive(t, runtime.birthStarted)
+	if cancelQueued {
+		a.selectStationEpisode("real-two")
+	}
 	stationCatalogReceive(t, posted)()
+	if cancelQueued {
+		select {
+		case p := <-handed:
+			t.Fatalf("canceled birth reached mount: %v", p)
+		case <-time.After(200 * time.Millisecond):
+		}
+		if vm.originPlayback != nil || vm.playbackReady || vm.playbackLoading {
+			t.Fatal("canceled birth retained playback state")
+		}
+		return
+	}
 	p := stationCatalogReceive(t, handed)
 	if vm.originPlayback != p || p.Descriptor().SessionID != "born-tls" || vm.playbackLoading || vm.playbackReady || a.videoWeb != nil || a.videoWebURL != "" {
 		t.Fatal("click did not hand off real born scope without claiming frames")
