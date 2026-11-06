@@ -7,9 +7,11 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sync"
 	"testing"
@@ -33,6 +35,43 @@ type originAcceptanceSample struct {
 	StationWeb         bool    `json:"stationWeb"`
 	Ready              bool    `json:"documentReady"`
 	Mounted            bool    `json:"nativeStageMounted"`
+	NativeDiagnostic   string  `json:"nativeDiagnostic,omitempty"`
+}
+
+// Keep only locally fixed stage names and booleans, never wrapped error text.
+func originAcceptanceSafeDiagnostic(err error) string {
+	if err == nil {
+		return ""
+	}
+	raw := err.Error()
+	stage := regexp.MustCompile(`^origin admission (bornResolve|bornVerify): `)
+	if match := stage.FindStringSubmatch(raw); match != nil {
+		return "origin admission " + match[1]
+	}
+	comparison := regexp.MustCompile(`^(origin admission originalCompare immutableEqual=(?:true|false) sessionIdEqual=(?:true|false) windowStructEqual=(?:true|false) startsInstantEqual=(?:true|false) expiresInstantEqual=(?:true|false)): `)
+	if match := comparison.FindStringSubmatch(raw); match != nil {
+		return match[1]
+	}
+	return "native authorization failed (diagnostic withheld)"
+}
+
+// Unrecognized errors and wrapped remote details must never reach evidence.
+func TestOriginAcceptanceSafeDiagnostic(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"origin admission bornResolve: remote token=secret", "origin admission bornResolve"},
+		{"origin admission bornVerify: raw server error", "origin admission bornVerify"},
+		{"origin admission originalCompare immutableEqual=true sessionIdEqual=true windowStructEqual=false startsInstantEqual=true expiresInstantEqual=true: secret", "origin admission originalCompare immutableEqual=true sessionIdEqual=true windowStructEqual=false startsInstantEqual=true expiresInstantEqual=true"},
+		{"remote token=secret", "native authorization failed (diagnostic withheld)"},
+		{"origin admission bornVerifyExtra: secret", "native authorization failed (diagnostic withheld)"},
+		{"origin admission originalCompare immutableEqual=secret", "native authorization failed (diagnostic withheld)"},
+	} {
+		if got := originAcceptanceSafeDiagnostic(errors.New(tc.input)); got != tc.want {
+			t.Fatalf("unexpected diagnostic sanitization: %q", got)
+		}
+	}
+	if originAcceptanceSafeDiagnostic(nil) != "" {
+		t.Fatal("successful authorization retained a diagnostic")
+	}
 }
 
 type originAcceptanceEvidence struct {
@@ -210,10 +249,20 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	}
 	originAcceptanceBindOnce.Do(func() { mygo.BindAs("StationOriginPlayer", originAcceptanceBridge) })
 	a := &app{route: route{page: pageDramas}, stationBridge: originAcceptanceBridge, dramaWidescreenMode: true}
+	var diagnosticMu sync.Mutex
+	var nativeDiagnostic string
 	mygo.RunOnMain(func() {
 		a.art = newArtCache(a.post)
 		a.stationCatalog = newStationCatalog()
 		vm := a.stationCatalog
+		authorize := vm.authorizeOrigin
+		vm.authorizeOrigin = func(ctx context.Context, guest vcp.GuestSessionCredential, selector vcp.OriginSelector) (*vcp.NativeOriginPlayback, error) {
+			playback, admissionErr := authorize(ctx, guest, selector)
+			diagnosticMu.Lock()
+			nativeDiagnostic = originAcceptanceSafeDiagnostic(admissionErr)
+			diagnosticMu.Unlock()
+			return playback, admissionErr
+		}
 		vm.operatorID, vm.selectedID, vm.selected = manifest.OperatorID, selected.CloudDramaID, selected
 		vm.items, vm.episodes, vm.selectedEpisodeID = items, episodes, manifest.Episode
 		vm.episodeLoader = func(operator, drama string) ([]vcp.StationCatalogEpisodeItem, error) {
@@ -270,6 +319,9 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 		mygo.RunOnMain(func() {
 			vm := a.stationCatalog
 			m := vm.playbackMetrics
+			diagnosticMu.Lock()
+			s.NativeDiagnostic = nativeDiagnostic
+			diagnosticMu.Unlock()
 			s.State, s.CurrentTime, s.PresentedFrames, s.FrameCountSource = m.State, m.CurrentTime, m.PresentedFrames, m.FrameCountSource
 			s.Notice = vm.notice
 			s.PlaybackLoading, s.PlaybackGeneration, s.HasOriginPlayback = vm.playbackLoading, vm.playbackGeneration, vm.originPlayback != nil
