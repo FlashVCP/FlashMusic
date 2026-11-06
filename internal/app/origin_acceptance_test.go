@@ -453,6 +453,8 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	defer ticker.Stop()
 	intentionalRelease := false
 	allowEmptyPlayback := false
+	expectedRevocationFailure := false
+
 	wait := func(description string, predicate func(originAcceptanceSample) bool) originAcceptanceSample {
 		t.Helper()
 		for {
@@ -465,7 +467,7 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 				if len(evidence.Samples) == 0 || s.Seconds-evidence.Samples[len(evidence.Samples)-1].Seconds >= 1 || predicate(s) {
 					evidence.Samples = append(evidence.Samples, s)
 				}
-				if s.State == "error" && !intentionalRelease {
+				if s.State == "error" && !intentionalRelease && !expectedRevocationFailure {
 					capture("media-error.png")
 					block("production bridge reported media error")
 				}
@@ -592,11 +594,12 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	evidence.RevokeAck = &ack
 	// This is a real server currentness request, not local cancellation. The
 	// controller/player must independently stop on its next authenticated check.
-	if secondPlayback.CheckCurrent(ctx) == nil {
-		block("revoked native capability still admitted by actual server")
-	}
-	evidence.CapabilityDenied = true
-	intentionalRelease = true // Revocation is expected to destroy the stage.
+	// Do not probe CheckCurrent here: it cancels the playback lifetime on error
+	// and would bias the product-originated denial/teardown evidence. Periodic
+	// bridge currentness/resource checks must trigger the actual 401 path first.
+	expectedRevocationFailure = true
+	allowEmptyPlayback = true
+
 	wait("actual 401 and product stage teardown after revocation", func(s originAcceptanceSample) bool {
 		return routes.deniedSince(revokeRouteStart, manifest.RevokeDeniedStatus) && !s.HasOriginPlayback && !s.StationWeb && !s.Ready && !s.PlaybackLoading
 	})
@@ -632,6 +635,12 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 		block("late playback frames or playing reports after revocation teardown")
 	}
 	evidence.NoLateFrames = true
+	// Only after product-originated denial, teardown and the quiet window may
+	// the test explicitly probe the retired capability.
+	if secondPlayback.CheckCurrent(ctx) == nil {
+		block("retired native capability still admitted after observed revocation teardown")
+	}
+	evidence.CapabilityDenied = true
 	if !capture("native-revoked-stage.png") {
 		block("actual app screenshot unavailable after revoked stage teardown")
 	}
