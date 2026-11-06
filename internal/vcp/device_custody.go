@@ -18,6 +18,7 @@ import (
 
 var ErrNativeDeviceUnavailable = errors.New("native device custody unavailable")
 var ErrNativeDeviceRejected = errors.New("native device operation rejected")
+var ErrNativeDeviceNotRegistered = errors.New("native device not registered")
 
 // protectedDeviceStore is a native-only boundary. Implementations must protect
 // all stored bytes; the portable injected implementation exists in tests only.
@@ -236,7 +237,7 @@ func (d *NativeOriginDevice) Receipt(ctx context.Context) (OriginDeviceRealm, De
 	}
 	defer m.clear()
 	if m.record.Receipt == (DeviceReceipt{}) {
-		return OriginDeviceRealm{}, DeviceReceipt{}, ErrNativeDeviceRejected
+		return OriginDeviceRealm{}, DeviceReceipt{}, ErrNativeDeviceNotRegistered
 	}
 	return m.record.Realm, m.record.Receipt, nil
 }

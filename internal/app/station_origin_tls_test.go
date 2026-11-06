@@ -39,21 +39,22 @@ func stationTLSJSON(t *testing.T, v any) []byte {
 }
 
 type stationTLSRuntime struct {
-	t            *testing.T
-	mu           sync.Mutex
-	now          time.Time
-	guest        vcp.GuestSessionCredential
-	signing      ed25519.PrivateKey
-	receipt      vcp.DeviceReceipt
-	registration map[string]any
-	challenge    edgemedia.OriginSessionChallenge
-	descriptor   vcp.OriginRuntimeDescriptor
-	born         vcp.OriginRuntimeDescriptor
-	proofSecret  []byte
-	paths        chan string
-	release      chan struct{}
-	blockBirth   chan struct{}
-	birthStarted chan struct{}
+	t                 *testing.T
+	mu                sync.Mutex
+	now               time.Time
+	guest             vcp.GuestSessionCredential
+	signing           ed25519.PrivateKey
+	receipt           vcp.DeviceReceipt
+	registration      map[string]any
+	registrationCount int
+	challenge         edgemedia.OriginSessionChallenge
+	descriptor        vcp.OriginRuntimeDescriptor
+	born              vcp.OriginRuntimeDescriptor
+	proofSecret       []byte
+	paths             chan string
+	release           chan struct{}
+	blockBirth        chan struct{}
+	birthStarted      chan struct{}
 }
 
 func newStationTLSRuntime(t *testing.T) *stationTLSRuntime {
@@ -97,12 +98,22 @@ func (r *stationTLSRuntime) serve(w http.ResponseWriter, req *http.Request) {
 		r.envelope(w, 201, r.guest)
 	case "/api/v1/station/guest-session":
 		r.envelope(w, 200, r.guest.Session)
-	case "/api/v1/station/dramas/cloud-1-0/episodes/real-one/preparation-intent":
+	case "/api/v1/station/dramas/cloud-1-0/episodes/real-one/preparation-intent", "/api/v1/station/dramas/cloud-1-0/episodes/real-two/preparation-intent":
 		if req.Header.Get("Idempotency-Key") == "" {
 			r.t.Error("missing stable action")
 		}
-		r.envelope(w, 200, vcp.GuestPreparationResult{OperatorID: "tenant-ui", IntentID: "prepare-tls", CloudDramaID: "cloud-1-0", EpisodeID: "real-one", EpisodeNumber: 1, State: "preparing", SelectedCodec: "h264", PreparationAuthorized: true, PlaybackEnabled: false})
+		episode, number := "real-one", 1
+		if strings.Contains(req.URL.Path, "real-two") {
+			episode, number = "real-two", 2
+		}
+		r.envelope(w, 200, vcp.GuestPreparationResult{OperatorID: "tenant-ui", IntentID: "prepare-tls", CloudDramaID: "cloud-1-0", EpisodeID: episode, EpisodeNumber: number, State: "preparing", SelectedCodec: "h264", PreparationAuthorized: true, PlaybackEnabled: false})
 	case "/api/edge/v1/mesh/devices/challenges":
+		r.registrationCount++
+		if r.registrationCount > 1 {
+			r.t.Errorf("device registration repeated")
+			r.envelope(w, 409, nil)
+			return
+		}
 		now := time.Now().UTC().Truncate(time.Millisecond)
 		r.registration = map[string]any{"protocol": "mesh-device-registration-v1", "authorityDomainId": "authority-1", "environment": "test", "regionEpoch": "1", "challengeId": "registration-tls", "deviceId": "device-tls", "accountId": r.guest.Session.AudienceID, "requestNonce": body["requestNonce"], "signingPublicKey": body["signingPublicKey"], "encryptionPublicKey": body["encryptionPublicKey"], "issuedAt": now.Format(stationTLSTime), "expiresAt": now.Add(time.Minute).Format(stationTLSTime)}
 		aad, e := edgemedia.CanonicalMeshDeviceChallenge(stationTLSJSON(r.t, r.registration))
@@ -136,7 +147,7 @@ func (r *stationTLSRuntime) serve(w http.ResponseWriter, req *http.Request) {
 			Selector vcp.OriginSelector `json:"selector"`
 		}
 		json.Unmarshal(stationTLSJSON(r.t, body), &input)
-		if input.Selector.OperatorID != "tenant-ui" || input.Selector.EpisodeID != "real-one" || input.Selector.CloudDramaID != "cloud-1-0" || input.Selector.DeviceID != r.receipt.DeviceID {
+		if input.Selector.OperatorID != "tenant-ui" || (input.Selector.EpisodeID != "real-one" && input.Selector.EpisodeID != "real-two") || input.Selector.CloudDramaID != "cloud-1-0" || input.Selector.DeviceID != r.receipt.DeviceID {
 			r.t.Error("selector changed before intent")
 		}
 		r.descriptor = r.describe(input.Selector)

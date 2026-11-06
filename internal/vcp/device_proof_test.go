@@ -110,6 +110,19 @@ func newDeviceFixture(t *testing.T) deviceFixture {
 }
 
 // Real reviewed HPKE and Ed25519 proof output must verify with the original VCP verifier.
+func TestNativeOriginDeviceMissingReceiptIsDistinct(t *testing.T) {
+	store := &memoryDeviceStore{}
+	d, err := openOriginDevice(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	_, _, err = d.Receipt(context.Background())
+	if !errors.Is(err, ErrNativeDeviceNotRegistered) {
+		t.Fatalf("missing receipt error=%v", err)
+	}
+}
+
 func TestNativeOriginProofVerifiedByReviewedSDK(t *testing.T) {
 	f := newDeviceFixture(t)
 	provider, err := f.device.NewProofProvider(f.expected)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"path/filepath"
 	"time"
 
@@ -49,13 +50,24 @@ func authorizeStationOrigin(ctx context.Context, guest vcp.GuestSessionCredentia
 			device.Close()
 		}
 	}()
-	var raw [32]byte
-	if _, err = rand.Read(raw[:]); err != nil {
-		return nil, vcp.ErrNativeDeviceUnavailable
-	}
-	receipt, err := adapter.RegisterOriginDevice(ctx, device, trust.Realm, principal, guest.Token, base64.RawURLEncoding.EncodeToString(raw[:]), config.roots)
-	if err != nil {
-		return nil, err
+	storedRealm, receipt, receiptErr := device.Receipt(ctx)
+	if receiptErr == nil {
+		// Receipt validates custody keys/hashes on load; it is historical registration,
+		// not current authorization. Every play still verifies intent and fresh proof.
+		if storedRealm != trust.Realm || receipt.AccountID != principal.AccountID || receipt.State != "ACTIVE" {
+			return nil, vcp.ErrNativeDeviceRejected
+		}
+	} else if errors.Is(receiptErr, vcp.ErrNativeDeviceNotRegistered) {
+		var raw [32]byte
+		if _, err = rand.Read(raw[:]); err != nil {
+			return nil, vcp.ErrNativeDeviceUnavailable
+		}
+		receipt, err = adapter.RegisterOriginDevice(ctx, device, trust.Realm, principal, guest.Token, base64.RawURLEncoding.EncodeToString(raw[:]), config.roots)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		return nil, receiptErr
 	}
 	selector.DeviceID = receipt.DeviceID
 	// Real preparing status is not playable. Intent may be retried only when the
