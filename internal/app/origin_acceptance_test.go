@@ -21,13 +21,18 @@ import (
 )
 
 type originAcceptanceSample struct {
-	Seconds          float64 `json:"seconds"`
-	State            string  `json:"state"`
-	CurrentTime      float64 `json:"currentTime"`
-	PresentedFrames  uint64  `json:"presentedFrames"`
-	FrameCountSource string  `json:"frameCountSource"`
-	Ready            bool    `json:"documentReady"`
-	Mounted          bool    `json:"nativeStageMounted"`
+	Seconds            float64 `json:"seconds"`
+	State              string  `json:"state"`
+	CurrentTime        float64 `json:"currentTime"`
+	PresentedFrames    uint64  `json:"presentedFrames"`
+	FrameCountSource   string  `json:"frameCountSource"`
+	Notice             string  `json:"notice,omitempty"`
+	PlaybackLoading    bool    `json:"playbackLoading"`
+	PlaybackGeneration uint64  `json:"playbackGeneration"`
+	HasOriginPlayback  bool    `json:"hasOriginPlayback"`
+	StationWeb         bool    `json:"stationWeb"`
+	Ready              bool    `json:"documentReady"`
+	Mounted            bool    `json:"nativeStageMounted"`
 }
 
 type originAcceptanceEvidence struct {
@@ -45,7 +50,35 @@ type originAcceptanceEvidence struct {
 	Routes            []originAcceptanceRoute  `json:"routes"`
 	DeviceRouteCaveat string                   `json:"deviceRouteCaveat"`
 	Capture           string                   `json:"capture"`
+	CaptureSource     string                   `json:"captureSource,omitempty"`
 	Blocker           string                   `json:"blocker,omitempty"`
+}
+
+// A completed authorization with no native capability cannot produce a first frame.
+func originAcceptanceStoppedBeforeMount(s originAcceptanceSample, intentionalRelease bool) bool {
+	return !intentionalRelease && !s.PlaybackLoading && !s.HasOriginPlayback
+}
+
+// Early failure must not wait for frame timeout or mistake intentional teardown for authorization failure.
+func TestOriginAcceptanceStoppedBeforeMount(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		sample    originAcceptanceSample
+		releasing bool
+		want      bool
+	}{
+		{"authorization-failed", originAcceptanceSample{}, false, true},
+		{"authorization-pending", originAcceptanceSample{PlaybackLoading: true}, false, false},
+		{"awaiting-document", originAcceptanceSample{HasOriginPlayback: true}, false, false},
+		{"mounted-playing", originAcceptanceSample{HasOriginPlayback: true, Mounted: true}, false, false},
+		{"intentional-release", originAcceptanceSample{}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := originAcceptanceStoppedBeforeMount(tc.sample, tc.releasing); got != tc.want {
+				t.Fatalf("early stop = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 var originAcceptanceBindOnce sync.Once
@@ -210,18 +243,26 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	t.Log("native original theater opened; fixed document is in-memory, no browser/security policy override; a real media gesture may be needed")
 	capture := func(name string) bool {
 		var web *mygo.WebView
-		mygo.RunOnMain(func() { web = a.stationWeb })
-		if web == nil {
+		var window *mygo.Window
+		mygo.RunOnMain(func() { web, window = a.stationWeb, a.win })
+		var png []byte
+		var captureErr error
+		source := "stationWeb.CapturePage"
+		if web != nil {
+			png, captureErr = web.CapturePage()
+		} else if window != nil {
+			png, captureErr = window.CapturePage()
+			source = "appWindow.CapturePage (no stationWeb; not player frame proof)"
+		} else {
 			return false
 		}
-		png, err := web.CapturePage()
-		if err != nil || len(png) == 0 {
+		if captureErr != nil || len(png) == 0 {
 			return false
 		}
 		if err = os.WriteFile(filepath.Join(out, name), png, 0600); err != nil {
 			return false
 		}
-		evidence.Capture = name
+		evidence.Capture, evidence.CaptureSource = name, source
 		return true
 	}
 	sample := func() originAcceptanceSample {
@@ -230,6 +271,9 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 			vm := a.stationCatalog
 			m := vm.playbackMetrics
 			s.State, s.CurrentTime, s.PresentedFrames, s.FrameCountSource = m.State, m.CurrentTime, m.PresentedFrames, m.FrameCountSource
+			s.Notice = vm.notice
+			s.PlaybackLoading, s.PlaybackGeneration, s.HasOriginPlayback = vm.playbackLoading, vm.playbackGeneration, vm.originPlayback != nil
+			s.StationWeb = a.stationWeb != nil
 			s.Ready = vm.playbackReady
 			s.Mounted = a.stationWeb != nil && vm.originPlayback != nil && a.videoWeb == nil && a.stationWeb.Page().URL() == vcp.OriginPlayerDocument
 		})
@@ -237,6 +281,7 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	intentionalRelease := false
 	wait := func(description string, predicate func(originAcceptanceSample) bool) originAcceptanceSample {
 		t.Helper()
 		for {
@@ -252,6 +297,13 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 				if s.State == "error" {
 					capture("media-error.png")
 					block("production bridge reported media error")
+				}
+				if originAcceptanceStoppedBeforeMount(s, intentionalRelease) {
+					if len(evidence.Samples) == 0 || evidence.Samples[len(evidence.Samples)-1].Seconds != s.Seconds {
+						evidence.Samples = append(evidence.Samples, s)
+					}
+					capture("blocked-before-mount.png")
+					block("production authorization finished without origin playback or native mount; see sanitized samples")
 				}
 				if predicate(s) {
 					return s
@@ -307,6 +359,7 @@ func TestOriginAcceptanceNativeFrames(t *testing.T) {
 		block("post-control native capture failed")
 	}
 	var playback *vcp.NativeOriginPlayback
+	intentionalRelease = true
 	mygo.RunOnMain(func() {
 		playback = a.stationCatalog.originPlayback
 		a.cancelStationPlayback()
