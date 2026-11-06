@@ -31,6 +31,10 @@ var stationOriginNativeConfig = func() (stationOriginConfig, error) {
 	}
 	return stationOriginConfig{trust: trust, deviceDir: filepath.Join(dir, "FlashMusic", "origin-devices"), mediaClient: &http.Client{}}, nil
 }
+var stationOriginLoadDocument = func(page *mygo.Page) error {
+	return page.LoadURL(vcp.OriginPlayerDocument)
+}
+
 var stationOriginMount func(*app, *vcp.NativeOriginPlayback, uint64) error
 
 func init() {

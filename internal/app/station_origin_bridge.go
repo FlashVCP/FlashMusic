@@ -386,7 +386,7 @@ func (a *app) mountStationOrigin(p *vcp.NativeOriginPlayback, generation uint64)
 			a.cancelStationPlayback()
 		}
 	})
-	if err = web.Page().LoadURL(vcp.OriginPlayerDocument); err != nil {
+	if err = stationOriginLoadDocument(web.Page()); err != nil {
 		a.cancelStationPlayback()
 		return err
 	}
