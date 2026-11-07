@@ -23,19 +23,20 @@ import (
 )
 
 type originPublicDOM struct {
-	Location     string  `json:"location"`
-	Duration     float64 `json:"duration"`
-	CurrentTime  float64 `json:"currentTime"`
-	PlaybackRate float64 `json:"playbackRate"`
-	Ended        bool    `json:"ended"`
-	Paused       bool    `json:"paused"`
+	Location              string  `json:"location"`
+	Duration              float64 `json:"duration"`
+	CurrentTime           float64 `json:"currentTime"`
+	PlaybackRate          float64 `json:"playbackRate"`
+	MonotonicMilliseconds float64 `json:"monotonicMilliseconds"`
+	Ended                 bool    `json:"ended"`
+	Paused                bool    `json:"paused"`
 }
 
 func originPublicReadDOM(ctx context.Context, page *mygo.Page) (originPublicDOM, error) {
 	var dom originPublicDOM
 	// Read only a fixed allowlist. Never inspect bootstrap, key data, storage,
 	// resource URLs, network bodies, console messages, or renderer objects.
-	value, err := page.EvalContext(ctx, `(()=>{const v=document.querySelector('#origin-video');return v?{location:location.href,duration:Number.isFinite(v.duration)?v.duration:0,currentTime:v.currentTime,playbackRate:v.playbackRate,ended:v.ended,paused:v.paused}:null})()`)
+	value, err := page.EvalContext(ctx, `(()=>{const v=document.querySelector('#origin-video');return v?{location:location.href,duration:Number.isFinite(v.duration)?v.duration:0,currentTime:v.currentTime,playbackRate:v.playbackRate,monotonicMilliseconds:performance.now(),ended:v.ended,paused:v.paused}:null})()`)
 	if err != nil || value == nil {
 		return dom, errors.New("public canary DOM probe unavailable")
 	}
@@ -46,55 +47,86 @@ func originPublicReadDOM(ctx context.Context, page *mygo.Page) (originPublicDOM,
 	return dom, nil
 }
 
+func originPublicOneXDOMContinues(previous, current originPublicDOM) bool {
+	for _, value := range []float64{previous.CurrentTime, current.CurrentTime, previous.MonotonicMilliseconds, current.MonotonicMilliseconds} {
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+			return false
+		}
+	}
+	seconds := (current.MonotonicMilliseconds - previous.MonotonicMilliseconds) / 1000
+	return previous.PlaybackRate == 1 && current.PlaybackRate == 1 &&
+		!previous.Paused && !current.Paused && !previous.Ended && !current.Ended && seconds > 0 &&
+		current.CurrentTime >= previous.CurrentTime-.1 && current.CurrentTime-previous.CurrentTime <= seconds*1.5+.75
+}
+
+func originPublicOneXComplete(wall time.Duration, start, current float64, firstFrames, currentFrames uint64) bool {
+	return wall >= 30*time.Second && !math.IsNaN(start) && !math.IsInf(start, 0) &&
+		!math.IsNaN(current) && !math.IsInf(current, 0) && current-start >= 30 && currentFrames > firstFrames
+}
+
 type originPublicSample struct {
-	Seconds          float64 `json:"seconds"`
-	State            string  `json:"state"`
-	CurrentTime      float64 `json:"currentTime"`
-	PresentedFrames  uint64  `json:"presentedFrames"`
-	FrameCountSource string  `json:"frameCountSource"`
-	Generation       uint64  `json:"generation"`
-	Loading          bool    `json:"loading"`
-	HasPlayback      bool    `json:"hasPlayback"`
-	HasStage         bool    `json:"hasStage"`
-	Ready            bool    `json:"ready"`
-	Mounted          bool    `json:"mounted"`
-	SelectedCanary   bool    `json:"selectedCanary"`
-	Diagnostic       string  `json:"diagnostic,omitempty"`
+	Seconds                float64 `json:"seconds"`
+	State                  string  `json:"state"`
+	CurrentTime            float64 `json:"currentTime"`
+	PresentedFrames        uint64  `json:"presentedFrames"`
+	FrameCountSource       string  `json:"frameCountSource"`
+	Generation             uint64  `json:"generation"`
+	Loading                bool    `json:"loading"`
+	HasPlayback            bool    `json:"hasPlayback"`
+	HasStage               bool    `json:"hasStage"`
+	Ready                  bool    `json:"ready"`
+	Mounted                bool    `json:"mounted"`
+	SelectedCanary         bool    `json:"selectedCanary"`
+	SelectedEpisodeMatches bool    `json:"selectedEpisodeMatches"`
+	SelectedDramaMatches   bool    `json:"selectedDramaMatches"`
+	AutoNextDisabled       bool    `json:"autoNextDisabled"`
+	Diagnostic             string  `json:"diagnostic,omitempty"`
+	Notice                 string  `json:"notice,omitempty"`
+}
+
+func (s *originPublicSample) recordSelection(episode, drama, expectedEpisode, expectedDrama string, autoNext bool) {
+	s.SelectedEpisodeMatches = episode == expectedEpisode
+	s.SelectedDramaMatches = drama == expectedDrama
+	s.AutoNextDisabled = !autoNext
+	s.SelectedCanary = s.SelectedEpisodeMatches && s.SelectedDramaMatches && s.AutoNextDisabled
 }
 
 type originPublicEvidence struct {
-	Protocol            string                   `json:"protocol"`
-	Accepted            bool                     `json:"accepted"`
-	Runtime             string                   `json:"runtime"`
-	StationOrigin       string                   `json:"stationOrigin"`
-	Document            string                   `json:"document"`
-	Delivery            string                   `json:"delivery"`
-	OperatorID          string                   `json:"operatorId"`
-	Drama               string                   `json:"cloudDramaId"`
-	Episode             string                   `json:"episodeId"`
-	TrustSHA256         string                   `json:"publicTrustSha256"`
-	InitialAction       string                   `json:"initialAction"`
-	ClickSucceeded      bool                     `json:"clickSucceeded"`
-	FreshDeviceProfile  bool                     `json:"freshDeviceProfile"`
-	ProductionAdmission bool                     `json:"productionAdmission"`
-	DeviceTraceScope    string                   `json:"deviceTraceScope"`
-	TraceScope          string                   `json:"traceScope"`
-	PayloadGuard        string                   `json:"payloadGuard"`
-	DOM                 *originPublicDOM         `json:"dom,omitempty"`
-	OneXWallSeconds     float64                  `json:"oneXWallSeconds"`
-	OneXMediaSeconds    float64                  `json:"oneXMediaSeconds"`
-	Controls            map[string]bool          `json:"controls"`
-	Duration            float64                  `json:"duration"`
-	NaturalEnd          bool                     `json:"naturalEnd"`
-	StageCeased         bool                     `json:"stageCeased"`
-	NoLateFrames        bool                     `json:"noLateFrames"`
-	CapabilityRetired   bool                     `json:"capabilityRetired"`
-	Captures            []string                 `json:"captures"`
-	CaptureSource       string                   `json:"captureSource"`
-	Samples             []originPublicSample     `json:"samples"`
-	Reports             []originAcceptanceReport `json:"reports"`
-	Routes              []originPublicRoute      `json:"routes"`
-	Blocker             string                   `json:"blocker,omitempty"`
+	Protocol                          string                   `json:"protocol"`
+	Accepted                          bool                     `json:"accepted"`
+	Runtime                           string                   `json:"runtime"`
+	StationOrigin                     string                   `json:"stationOrigin"`
+	Document                          string                   `json:"document"`
+	Delivery                          string                   `json:"delivery"`
+	OperatorID                        string                   `json:"operatorId"`
+	Drama                             string                   `json:"cloudDramaId"`
+	Episode                           string                   `json:"episodeId"`
+	TrustSHA256                       string                   `json:"publicTrustSha256"`
+	InitialAction                     string                   `json:"initialAction"`
+	ClickSucceeded                    bool                     `json:"clickSucceeded"`
+	FreshDeviceProfile                bool                     `json:"freshDeviceProfile"`
+	ProductionAdmission               bool                     `json:"productionAdmission"`
+	DeviceTraceScope                  string                   `json:"deviceTraceScope"`
+	TraceScope                        string                   `json:"traceScope"`
+	PayloadGuard                      string                   `json:"payloadGuard"`
+	DOM                               *originPublicDOM         `json:"dom,omitempty"`
+	OneXDOMSamples                    []originPublicDOM        `json:"oneXDomSamples,omitempty"`
+	OneXWallSeconds                   float64                  `json:"oneXWallSeconds"`
+	OneXMediaSeconds                  float64                  `json:"oneXMediaSeconds"`
+	Controls                          map[string]bool          `json:"controls"`
+	Duration                          float64                  `json:"duration"`
+	NaturalEnd                        bool                     `json:"naturalEnd"`
+	StageCeased                       bool                     `json:"stageCeased"`
+	NoLateFrames                      bool                     `json:"noLateFrames"`
+	CapabilityRetired                 bool                     `json:"capabilityRetired"`
+	Captures                          []string                 `json:"captures"`
+	CaptureSource                     string                   `json:"captureSource"`
+	Samples                           []originPublicSample     `json:"samples"`
+	Reports                           []originAcceptanceReport `json:"reports"`
+	Routes                            []originPublicRoute      `json:"routes"`
+	PageEvents                        []originPublicPageEvent  `json:"pageEvents"`
+	MountSessionRemainingMilliseconds *int64                   `json:"mountSessionRemainingMilliseconds,omitempty"`
+	Blocker                           string                   `json:"blocker,omitempty"`
 }
 
 // An explicitly authorized single public HTTPS episode must show real native frames,
@@ -133,13 +165,17 @@ func TestOriginPublicCanaryNative(t *testing.T) {
 		DeviceTraceScope: "production device client owns its system-TLS transport; statuses/CF-Ray are not intercepted; fresh DPAPI custody and successful verified admission are local evidence; server receipt is separate",
 		TraceScope:       "native station/media client route classes only; renderer document/static JS requests are outside this trace; cacheStatus is the actual CF-Cache-Status, never inferred from no-store or static JS",
 		PayloadGuard:     "typed allowlist plus recursive output guard; no credentials, keys, proofs, envelopes, bodies, raw descriptors or remote diagnostics are exported",
-		Controls:         map[string]bool{}, CaptureSource: "stationWeb.CapturePage for player evidence; appWindow.CapturePage only for absent-stage diagnostics",
+		Controls:         map[string]bool{}, CaptureSource: "stationWeb.CapturePage for player evidence; appWindow.CapturePage for native shell diagnostics only (may omit composed WebView content)",
 	}
 	trace := &originPublicTrace{}
+	pageTrace := &originPublicPageTrace{started: started}
+	var documentProbes sync.WaitGroup
 	var reportsMu sync.Mutex
 	var reports []originAcceptanceReport
 	defer func() {
+		documentProbes.Wait()
 		evidence.Routes = trace.snapshot()
+		evidence.PageEvents = pageTrace.snapshot()
 		reportsMu.Lock()
 		evidence.Reports = append([]originAcceptanceReport(nil), reports...)
 		reportsMu.Unlock()
@@ -172,6 +208,8 @@ func TestOriginPublicCanaryNative(t *testing.T) {
 		block("temporary native profile ownership was not established")
 	}
 	oldAdapter, oldConfig, oldMount := stationPlaybackAdapter, stationOriginNativeConfig, stationOriginMount
+	oldLoadDocument := stationOriginLoadDocument
+	var pageObservers []func()
 	nativeConfig, err := oldConfig()
 	expectedDeviceDir := filepath.Join(profile, "FlashMusic", "origin-devices")
 	if err != nil || nativeConfig.roots != nil || !strings.EqualFold(filepath.Clean(nativeConfig.deviceDir), filepath.Clean(expectedDeviceDir)) {
@@ -187,6 +225,7 @@ func TestOriginPublicCanaryNative(t *testing.T) {
 	}
 	stationClient, stationTransport := newClient()
 	mediaClient, mediaTransport := newClient()
+	mediaClient.Timeout = 0 // Match normal production media configuration; native applies its bounded budget.
 	defer stationTransport.CloseIdleConnections()
 	defer mediaTransport.CloseIdleConnections()
 	adapter, err := vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.OriginStationOrigin, TrustedOrigin: vcp.OriginStationOrigin, HTTPClient: stationClient})
@@ -202,8 +241,35 @@ func TestOriginPublicCanaryNative(t *testing.T) {
 		config.mediaClient = mediaClient
 		return config, nil
 	}
+	stationOriginLoadDocument = func(page *mygo.Page) error {
+		pageObservers = append(pageObservers,
+			page.OnWillNavigate(func(e *mygo.NavigateEvent) { pageTrace.record("will-navigate", e.URL, 0, "") }),
+			page.OnDidNavigate(func(address string) { pageTrace.record("did-navigate", address, 0, "") }),
+			page.OnDOMReady(func() {
+				address := page.URL()
+				pageTrace.record("dom-ready", address, 0, "")
+				documentProbes.Add(1)
+				go func() {
+					defer documentProbes.Done()
+					probeCtx, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+					defer stop()
+					pageTrace.recordDocument(address, originPublicReadDocumentSnapshot(probeCtx, page))
+				}()
+			}),
+			page.OnDidFinishLoad(func() { pageTrace.record("did-finish-load", page.URL(), 0, "") }),
+			page.OnDidFailLoad(func(e *mygo.LoadError) {
+				pageTrace.record("did-fail-load", e.URL, e.Code, originPublicLoadErrorKind(e.Description, e.Code))
+			}),
+			page.OnRenderProcessGone(func(reason string) { pageTrace.record("render-gone", page.URL(), 0, reason) }),
+		)
+		return oldLoadDocument(page)
+	}
 	defer func() {
 		stationPlaybackAdapter, stationOriginNativeConfig, stationOriginMount = oldAdapter, oldConfig, oldMount
+		stationOriginLoadDocument = oldLoadDocument
+		for _, remove := range pageObservers {
+			remove()
+		}
 	}()
 	var selected vcp.StationCatalogDramaItem
 	var items []vcp.StationCatalogDramaItem
@@ -242,6 +308,8 @@ func TestOriginPublicCanaryNative(t *testing.T) {
 	diagnostic := ""
 	stationOriginMount = func(mounted *app, playback *vcp.NativeOriginPlayback, generation uint64) error {
 		d := playback.Descriptor()
+		remaining := time.Until(d.Window.ExpiresAt).Milliseconds()
+		evidence.MountSessionRemainingMilliseconds = &remaining
 		if d.Environment != "production" || d.AuthorityDomainID != trust.Realm.AuthorityDomainID || d.Intent.OperatorID != m.OperatorID || d.Intent.CloudEpisodeID != m.Episode {
 			return errors.New("public native admission scope rejected")
 		}
@@ -289,7 +357,13 @@ func TestOriginPublicCanaryNative(t *testing.T) {
 			return adapter.FetchStationDramaEpisodes(ctx, operator, drama)
 		}
 		a.dramaAutoNext = false
-		a.win = mygo.NewWindow(mygo.WindowOptions{Title: "FlashMusic Public HTTPS Single-Episode Canary", Width: 1400, Height: 1000, Content: ui.View(func(c *ui.Context) { a.pal = paletteFor(c.Theme()); a.stationTheater(c) })})
+		a.win = mygo.NewWindow(mygo.WindowOptions{
+			Title: "FlashMusic Public HTTPS Single-Episode Canary", Width: 1400, Height: 1000,
+			TitleBarStyle:   mygo.TitleBarHidden,
+			Vibrancy:        mygo.VibrancySidebar,
+			BackgroundColor: "light-dark(#ffffff, #141416)",
+			Content:         ui.View(func(c *ui.Context) { a.pal = paletteFor(c.Theme()); a.stationTheater(c) }),
+		})
 		a.win.Show()
 		a.win.Focus()
 	})
@@ -316,6 +390,18 @@ func TestOriginPublicCanaryNative(t *testing.T) {
 		evidence.Captures = append(evidence.Captures, name)
 		return true
 	}
+	captureNativeShell := func(name string) {
+		var window *mygo.Window
+		mygo.RunOnMain(func() { window = a.win })
+		if window == nil {
+			return
+		}
+		png, captureErr := window.CapturePage()
+		if captureErr == nil && bytes.HasPrefix(png, []byte{137, 80, 78, 71, 13, 10, 26, 10}) &&
+			os.WriteFile(filepath.Join(m.OutputDirectory, name), png, 0600) == nil {
+			evidence.Captures = append(evidence.Captures, name)
+		}
+	}
 	var clickErr error
 	mygo.RunOnMain(func() {
 		tester := stationTheaterTester(a)
@@ -334,9 +420,10 @@ func TestOriginPublicCanaryNative(t *testing.T) {
 		mygo.RunOnMain(func() {
 			vm, metrics := a.stationCatalog, a.stationCatalog.playbackMetrics
 			s.State, s.CurrentTime, s.PresentedFrames, s.FrameCountSource = metrics.State, metrics.CurrentTime, metrics.PresentedFrames, metrics.FrameCountSource
+			s.Notice = originPublicNotice(vm.notice)
 			s.Generation, s.Loading, s.HasPlayback, s.HasStage, s.Ready = vm.playbackGeneration, vm.playbackLoading, vm.originPlayback != nil, a.stationWeb != nil, vm.playbackReady
 			s.Mounted = s.HasStage && s.HasPlayback && a.videoWeb == nil && a.stationWeb.Page().URL() == vcp.OriginPlayerDocument
-			s.SelectedCanary = vm.selectedEpisodeID == m.Episode && vm.selectedID == m.Drama && !a.dramaAutoNext
+			s.recordSelection(vm.selectedEpisodeID, vm.selectedID, m.Episode, m.Drama, a.dramaAutoNext)
 			diagnosticMu.Lock()
 			s.Diagnostic = diagnostic
 			diagnosticMu.Unlock()
@@ -411,27 +498,29 @@ func TestOriginPublicCanaryNative(t *testing.T) {
 	if !capture("public-native-presented-frame.png", true) {
 		block("native CapturePage frame PNG unavailable")
 	}
+	captureNativeShell("public-native-window-presented-frame.png")
 	// Align the timed baseline after native capture: capture may take longer
 	// than one telemetry interval and must not look like a forward seek.
 	dom = readDOM()
-	baseline := sample()
 	oneXStart, oneXMediaStart := time.Now(), dom.CurrentTime
-	lastTime, lastWall, lastProbe := baseline.CurrentTime, time.Now(), time.Now()
-	last := wait("30 seconds of true 1x progression before controls", func(s originPublicSample) bool {
-		now := time.Now()
-		if s.Generation != first.Generation || s.State != "playing" || s.FrameCountSource != "requestVideoFrameCallback" || s.CurrentTime < lastTime-.1 || s.CurrentTime-lastTime > now.Sub(lastWall).Seconds()*1.5+.75 {
-			block("1x phase generation, frame provenance, or continuous progression changed")
+	lastDOM, lastProbe := dom, oneXStart
+	evidence.OneXDOMSamples = append(evidence.OneXDOMSamples, dom)
+	wait("30 seconds of true 1x progression before controls", func(s originPublicSample) bool {
+		if s.Generation != first.Generation || s.State != "playing" || s.FrameCountSource != "requestVideoFrameCallback" {
+			block("1x phase generation or frame provenance changed")
 		}
-		lastTime, lastWall = s.CurrentTime, now
-		if now.Sub(lastProbe) >= time.Second {
-			if current := readDOM(); current.PlaybackRate != 1 || current.Paused {
-				block("1x DOM rate or playing state changed before controls")
-			}
-			lastProbe = now
+		if time.Since(lastProbe) < time.Second {
+			return false
 		}
-		return now.Sub(oneXStart) >= 30*time.Second && s.CurrentTime-oneXMediaStart >= 30 && s.PresentedFrames > first.PresentedFrames
+		current := readDOM()
+		if !originPublicOneXDOMContinues(lastDOM, current) {
+			block("1x renderer DOM rate, playing state, or continuous progression changed before controls")
+		}
+		lastDOM, lastProbe = current, time.Now()
+		evidence.OneXDOMSamples = append(evidence.OneXDOMSamples, current)
+		return originPublicOneXComplete(time.Since(oneXStart), oneXMediaStart, current.CurrentTime, first.PresentedFrames, s.PresentedFrames)
 	})
-	evidence.OneXWallSeconds, evidence.OneXMediaSeconds = time.Since(oneXStart).Seconds(), last.CurrentTime-oneXMediaStart
+	evidence.OneXWallSeconds, evidence.OneXMediaSeconds = time.Since(oneXStart).Seconds(), lastDOM.CurrentTime-oneXMediaStart
 	evidence.Controls["initial-30s-1x"] = true
 	mygo.RunOnMain(func() { a.stationMediaCommand("pause", 0) })
 	paused := wait("production pause", func(s originPublicSample) bool { return s.Mounted && s.State == "paused" })
