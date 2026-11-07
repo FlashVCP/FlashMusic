@@ -303,6 +303,14 @@ func (b *stationOriginBridge) retire() {
 	}
 }
 
+func stationOriginWebViewOptions() mygo.WebViewOptions {
+	return mygo.WebViewOptions{
+		Transparent:     false,
+		BackgroundColor: "#000000",
+		Page:            mygo.PageOptions{TrustedOrigins: []string{vcp.OriginMediaOrigin}},
+	}
+}
+
 func (a *app) mountStationOrigin(p *vcp.NativeOriginPlayback, generation uint64) error {
 	if a.win == nil || a.stationBridge == nil {
 		return vcp.ErrOriginPlaybackUnavailable
@@ -312,7 +320,7 @@ func (a *app) mountStationOrigin(p *vcp.NativeOriginPlayback, generation uint64)
 		a.stationWeb.Destroy()
 		a.stationWeb = nil
 	}
-	web, err := a.win.NewWebView(mygo.WebViewOptions{Transparent: true, Page: mygo.PageOptions{TrustedOrigins: []string{vcp.OriginMediaOrigin}}})
+	web, err := a.win.NewWebView(stationOriginWebViewOptions())
 	if err != nil {
 		return err
 	}
