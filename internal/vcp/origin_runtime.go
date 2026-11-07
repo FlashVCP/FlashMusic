@@ -30,6 +30,16 @@ func OriginPreparationPending(err error) bool { return errors.Is(err, errOriginP
 
 const OriginPlayerDocument = "https://origin.flashvcp.org/origin-player.html"
 const OriginMediaOrigin = "https://origin.flashvcp.org"
+
+const originMediaTimeout = 30 * time.Second
+
+func originMediaRequestTimeout(configured time.Duration) time.Duration {
+	if configured <= 0 || configured > originMediaTimeout {
+		return originMediaTimeout
+	}
+	return configured
+}
+
 const OriginStationOrigin = "https://open.flashvcp.org"
 
 // Raw documents are text, not nested objects. This mirrors the runtime wire DTO.
@@ -403,7 +413,7 @@ func (a *StationAdapter) AuthorizeOriginPlayback(ctx context.Context, token stri
 	}
 	life, cancel := context.WithDeadline(context.Background(), born.Window.ExpiresAt)
 	client := *mediaClient
-	client.Timeout = a.timeout
+	client.Timeout = originMediaRequestTimeout(client.Timeout)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	p := &NativeOriginPlayback{adapter: a, mediaClient: client, mediaOrigin: mediaOrigin, descriptor: born, mapping: mapping, expected: expected, opener: opener, device: device, lifetime: life, cancel: cancel, token: token, releaseDone: make(chan struct{})}
 	bornOK = true
@@ -433,12 +443,19 @@ func (p *NativeOriginPlayback) requestContext(ctx context.Context) (context.Cont
 	if p == nil || ctx == nil {
 		return nil, nil, "", ErrOriginPlaybackCurrent
 	}
+	return p.requestContextWithTimeout(ctx, p.adapter.timeout)
+}
+
+func (p *NativeOriginPlayback) requestContextWithTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc, string, error) {
+	if p == nil || ctx == nil {
+		return nil, nil, "", ErrOriginPlaybackCurrent
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.releaseStarted || p.lifetime.Err() != nil {
 		return nil, nil, "", ErrOriginPlaybackCurrent
 	}
-	linked, cancel := context.WithTimeout(ctx, p.adapter.timeout)
+	linked, cancel := context.WithTimeout(ctx, timeout)
 	stop := context.AfterFunc(p.lifetime, cancel)
 	return linked, func() { stop(); cancel() }, p.token, nil
 }
@@ -504,7 +521,7 @@ func (p *NativeOriginPlayback) fetch(ctx context.Context, suffix string, max int
 	if err := p.CheckCurrent(ctx); err != nil {
 		return bad, err
 	}
-	linked, cancel, token, err := p.requestContext(ctx)
+	linked, cancel, token, err := p.requestContextWithTimeout(ctx, originMediaRequestTimeout(p.mediaClient.Timeout))
 	if err != nil {
 		return bad, err
 	}
