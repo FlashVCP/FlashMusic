@@ -10,6 +10,15 @@ import (
 	"netease-music-mygo/internal/vcp"
 )
 
+const stationOriginTrustEnv = "FLASHMUSIC_ORIGIN_TRUST_FILE"
+
+func stationOriginTrustFile() string {
+	if path, present := os.LookupEnv(stationOriginTrustEnv); present {
+		return path
+	}
+	return stationOriginRegisteredTrustFile()
+}
+
 type stationOriginConfig struct {
 	trust       vcp.OriginPlaybackTrust
 	deviceDir   string
@@ -21,7 +30,7 @@ var stationPlaybackAdapter = func() (*vcp.StationAdapter, error) {
 	return vcp.NewStationAdapter(vcp.StationAdapterOptions{BaseURL: vcp.GetStationEndpoint(), TrustedOrigin: vcp.OriginStationOrigin})
 }
 var stationOriginNativeConfig = func() (stationOriginConfig, error) {
-	trust, err := vcp.LoadOriginPlaybackTrust(os.Getenv("FLASHMUSIC_ORIGIN_TRUST_FILE"))
+	trust, err := vcp.LoadOriginPlaybackTrust(stationOriginTrustFile())
 	if err != nil {
 		return stationOriginConfig{}, err
 	}
