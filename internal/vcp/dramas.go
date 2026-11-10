@@ -187,10 +187,30 @@ func FilterDramasBy(cat string, query string, origin string) []*DramaItem {
 	return res
 }
 
+// genreSynonyms maps cleaned category keys to rich synonyms for drama filtering.
+var genreSynonyms = map[string][]string{
+	"战神": {"战神", "战王", "兵王", "军帅", "铁血", "龙王", "镇国", "修罗"},
+	"逆袭": {"逆袭", "打脸", "爽剧逆袭", "暴富", "屌丝", "赘婿", "绝地反击", "重回巅峰"},
+	"都市": {"都市", "职场", "现代", "神医", "医圣", "鉴宝", "商业", "大亨"},
+	"爱情": {"爱情", "甜宠", "恋爱", "纯爱", "闪婚", "先婚后爱", "夫人", "团宠"},
+	"脑洞": {"脑洞", "反套路", "脑洞悬疑", "规则怪谈", "无厘头", "异想天开"},
+	"玄幻": {"玄幻", "修真", "仙侠", "飞升", "灵气复苏", "洪荒", "遮天", "道长"},
+	"豪门": {"豪门", "千金", "世家", "顶级财阀", "真假千金", "名门", "继承人"},
+	"奇幻": {"奇幻", "异能", "超能力", "魔法", "觉醒", "异界", "妖魔"},
+	"总裁": {"总裁", "霸总", "集团总裁", "高冷总裁", "千亿总裁", "娇妻"},
+	"系统": {"系统", "金手指", "绑定系统", "签到", "任务", "升级", "开局满级"},
+	"末世": {"末世", "废土", "丧尸", "囤货", "极寒", "生存", "避难所", "灾变"},
+	"搞笑": {"搞笑", "喜剧", "爆笑", "沙雕", "欢乐", "无厘头", "逗比"},
+	"古装": {"古装", "宫斗", "王爷", "皇妃", "皇后", "权谋", "天下", "王朝"},
+	"穿越": {"穿越", "重生", "穿书", "回到过去", "借尸还魂", "时空"},
+	"悬疑": {"悬疑", "探案", "侦探", "推理", "刑侦", "反转", "迷局", "惊悚"},
+}
+
 // FilterDramasTaxonomy filters and sorts dramas across the station master's types, rankings, and genres.
 func FilterDramasTaxonomy(dramaType, ranking, category, query string) []*DramaItem {
 	all := GetDramas()
 	q := strings.TrimSpace(strings.ToLower(query))
+	cleanCat := CleanTaxonomyGenre(category)
 
 	var list []*DramaItem
 	for _, d := range all {
@@ -198,31 +218,49 @@ func FilterDramasTaxonomy(dramaType, ranking, category, query string) []*DramaIt
 		if dramaType != "" && dramaType != "全部" {
 			switch dramaType {
 			case "漫剧":
-				if !strings.Contains(d.Category, "漫") {
+				isComic := strings.Contains(d.Category, "漫") || strings.Contains(d.Title, "漫") || strings.Contains(d.Title, "动画")
+				if !isComic {
 					continue
 				}
 			case "AI剧":
-				if !strings.Contains(d.Category, "AI") {
+				isAI := strings.Contains(d.Category, "AI") || strings.Contains(d.Title, "AI")
+				if !isAI {
 					continue
 				}
 			case "真人剧":
-				if strings.Contains(d.Category, "漫") || strings.Contains(d.Category, "AI") {
+				isComic := strings.Contains(d.Category, "漫") || strings.Contains(d.Title, "漫") || strings.Contains(d.Title, "动画")
+				isAI := strings.Contains(d.Category, "AI") || strings.Contains(d.Title, "AI")
+				if isComic || isAI {
 					continue
 				}
 			case "演员":
-				// featured actor showcase
+				// featured actor showcase: dramas with explicit actor tags or descriptions
+				if len(d.Tags) == 0 && len(d.Description) == 0 {
+					continue
+				}
 			}
 		}
 
-		// 2. Category / Genre filter
-		if category != "" && category != "全部" {
-			matchedCat := strings.Contains(d.Category, category)
-			if !matchedCat {
+		// 2. Category / Genre filter with synonyms expansion
+		if cleanCat != "" {
+			matchWords := genreSynonyms[cleanCat]
+			if len(matchWords) == 0 {
+				matchWords = []string{cleanCat}
+			}
+			matchedCat := false
+			for _, w := range matchWords {
+				if strings.Contains(d.Category, w) || strings.Contains(d.Title, w) || strings.Contains(d.Description, w) {
+					matchedCat = true
+					break
+				}
 				for _, t := range d.Tags {
-					if strings.Contains(t, category) || strings.Contains(category, t) {
+					if strings.Contains(t, w) || strings.Contains(w, t) {
 						matchedCat = true
 						break
 					}
+				}
+				if matchedCat {
+					break
 				}
 			}
 			if !matchedCat {
@@ -254,13 +292,17 @@ func FilterDramasTaxonomy(dramaType, ranking, category, query string) []*DramaIt
 	if ranking != "" && ranking != "推荐榜" {
 		sort.SliceStable(list, func(i, j int) bool {
 			switch ranking {
-			case "热播榜", "热搜榜":
+			case "热播榜":
 				return list[i].PlayCount > list[j].PlayCount
-			case "臻果榜", "必看榜":
+			case "热搜榜":
+				return (list[i].PlayCount + list[i].LikeCount) > (list[j].PlayCount + list[j].LikeCount)
+			case "必看榜", "臻果榜":
 				return list[i].LikeCount > list[j].LikeCount
 			case "新剧榜", "预约榜":
 				return list[i].ID > list[j].ID
-			case "追更榜", "收藏榜":
+			case "追更榜":
+				return list[i].EpisodeCount > list[j].EpisodeCount
+			case "收藏榜":
 				return list[i].FavoriteCount > list[j].FavoriteCount
 			default:
 				return list[i].PlayCount > list[j].PlayCount

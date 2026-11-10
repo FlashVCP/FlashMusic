@@ -210,32 +210,37 @@ func (a *app) dramasHall(c *ui.Context) {
 			}
 			totalFmt := formatNumber(totalCount)
 			countLabel := fmt.Sprintf("共 %s 部短剧", totalFmt)
-			if a.dramaQuery != "" || (a.dramaCategory != "" && a.dramaCategory != "全部") || (a.dramaType != "" && a.dramaType != "全部") {
+			if a.dramaQuery != "" || vcp.CleanTaxonomyGenre(a.dramaCategory) != "" || (a.dramaType != "" && a.dramaType != "全部") {
 				countLabel = fmt.Sprintf("呈现 %d / %s 部短剧", len(displayList), totalFmt)
 			}
 			ui.Text(c, countLabel).FontSize(12).TextColor(p.faint)
 		})
 
-		// Tier 3: Genre Pills (全部 | 都市 | 爽剧逆袭 | 战神 | 古装 | 甜宠 | 悬疑 | 穿越 | 奇幻)
-		ui.Row(c.Key("genre-pills")).AlignItems(ui.Center).Gap(6).Wrap().Children(func() {
+		// Tier 3: Genre Pills (热门题材：全部题材 | ⚔️ 战神 | 🚀 逆袭 | 🏙️ 都市 | ❤️ 爱情 | 💡 脑洞 | 🔮 玄幻 | 💎 豪门 | ✨ 奇幻 | 👑 总裁 | ⚙️ 系统 | ⛺ 末世 | 🤣 搞笑 | 🏮 古装 | ⏳ 穿越 | 🔍 悬疑)
+		ui.Row(c.Key("genre-pills")).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
+			ui.Text(c, "热门题材：").FontSize(12).FontWeight(600).TextColor(p.muted)
+			activeCleanCat := vcp.CleanTaxonomyGenre(a.dramaCategory)
+
 			for _, cat := range tax.Genres {
 				catName := cat
-				isActive := (a.dramaCategory == "" && catName == "全部") || a.dramaCategory == catName
-				btn := ui.ButtonBase(c.Key("cat-" + catName)).Height(26).PaddingX(11).Radius(999).
+				cleanCat := vcp.CleanTaxonomyGenre(catName)
+				isActive := (activeCleanCat == "" && cleanCat == "") || (cleanCat != "" && cleanCat == activeCleanCat)
+
+				btn := ui.ButtonBase(c.Key("cat-" + catName)).Height(28).PaddingX(12).Radius(999).
 					AlignItems(ui.Center).FocusRing(false).Label(catName)
 				if isActive {
 					btn.Background(p.accent).TextColor(p.onAccent)
 				} else {
-					btn.Background(p.card).TextColor(p.muted).Border(1, p.hairline)
+					btn.Background(p.card).TextColor(p.text.Alpha(0.88)).Border(1, p.hairline)
 					if btn.Hovered() {
 						btn.Background(p.hover).TextColor(p.text)
 					}
 				}
 				btn.Children(func() {
-					ui.Text(c, catName).FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[isActive])
+					ui.Text(c, catName).FontSize(12).FontWeight(map[bool]int{true: 700, false: 500}[isActive])
 				})
 				if btn.Clicked() {
-					if catName == "全部" {
+					if cleanCat == "" {
 						a.dramaCategory = ""
 					} else {
 						a.dramaCategory = catName
@@ -244,8 +249,16 @@ func (a *app) dramasHall(c *ui.Context) {
 			}
 		})
 
+		// Actor Special Banner (when on "演员" tab)
+		if a.dramaType == "演员" {
+			ui.Row(c.Key("actor-special-banner")).Fill().Padding(10, 14, 10, 14).Radius(8).
+				Background(p.accent.Alpha(0.08)).Border(1, p.accent.Alpha(0.25)).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "🎭 热门主演专区：汇聚全网顶流短剧男女主演领衔作品，点击剧集可一览演员全集系列").FontSize(12.5).TextColor(p.accent)
+			})
+		}
+
 		// Hero Featured Banner (when on "全部" and no search query)
-		if (a.dramaCategory == "" || a.dramaCategory == "全部") && a.dramaQuery == "" && (a.dramaType == "" || a.dramaType == "全部") && len(displayList) > 0 {
+		if vcp.CleanTaxonomyGenre(a.dramaCategory) == "" && a.dramaQuery == "" && (a.dramaType == "" || a.dramaType == "全部") && len(displayList) > 0 {
 			hero := displayList[0]
 			a.dramaHeroBanner(c, hero)
 		}

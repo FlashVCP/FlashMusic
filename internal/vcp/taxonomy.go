@@ -68,7 +68,11 @@ var (
 	dramaTaxonomy = &DramaTaxonomy{
 		Types:    []string{"全部", "漫剧", "真人剧", "AI剧", "演员"},
 		Rankings: []string{"推荐榜", "热播榜", "新剧榜", "热搜榜", "追更榜", "必看榜", "收藏榜"},
-		Genres:   []string{"全部", "都市", "爽剧逆袭", "战神", "古装", "甜宠", "悬疑", "穿越", "奇幻"},
+		Genres: []string{
+			"全部题材", "⚔️ 战神", "🚀 逆袭", "🏙️ 都市", "❤️ 爱情",
+			"💡 脑洞", "🔮 玄幻", "💎 豪门", "✨ 奇幻", "👑 总裁",
+			"⚙️ 系统", "⛺ 末世", "🤣 搞笑", "🏮 古装", "⏳ 穿越", "🔍 悬疑",
+		},
 	}
 
 	cinemaTaxonomy = &CinemaTaxonomy{
@@ -454,3 +458,24 @@ func FilterShortVideosAdvanced(category, tag, query, durationFilter, heatFilter,
 
 	return res
 }
+
+// CleanTaxonomyGenre removes emoji and non-alphanumeric/CJK characters from a category label.
+// Returns empty string if the input represents all categories ("全部", "全部题材", or empty).
+func CleanTaxonomyGenre(cat string) string {
+	cat = strings.TrimSpace(cat)
+	if cat == "全部" || cat == "全部题材" || cat == "" {
+		return ""
+	}
+	var sb strings.Builder
+	for _, r := range cat {
+		if (r >= 0x4e00 && r <= 0x9fa5) || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			sb.WriteRune(r)
+		}
+	}
+	res := strings.TrimSpace(sb.String())
+	if res == "全部" || res == "全部题材" {
+		return ""
+	}
+	return res
+}
+
