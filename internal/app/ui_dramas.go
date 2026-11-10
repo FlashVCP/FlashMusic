@@ -299,6 +299,17 @@ func (a *app) dramasHall(c *ui.Context) {
 	})
 }
 
+// resolveDramaCoverURL prioritizes the official CDN cover URL directly from metadata.
+func resolveDramaCoverURL(drama *vcp.DramaItem) string {
+	if drama == nil {
+		return ""
+	}
+	if drama.CoverURL != "" && (strings.HasPrefix(drama.CoverURL, "http://") || strings.HasPrefix(drama.CoverURL, "https://")) {
+		return drama.CoverURL
+	}
+	return fmt.Sprintf("flashmusic://drama-cover/%d", drama.ID)
+}
+
 // dramaHeroBanner renders a high-impact horizontal billboard for the top featured drama.
 func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
 	p := a.pal
@@ -307,8 +318,8 @@ func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
 
 	card.Children(func() {
 		ui.Row(c).Fill().AlignItems(ui.Center).Gap(20).Children(func() {
-			// Cover Poster (Vertical 3:4.2)
-			coverURL := fmt.Sprintf("flashmusic://drama-cover/%d", hero.ID)
+			// Cover Poster (Vertical 3:4.2) - 直接调用官方 CDN 高清封面
+			coverURL := resolveDramaCoverURL(hero)
 			a.coverPoster(c, coverURL, 130, 182, 10)
 
 			// Info
@@ -377,7 +388,8 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 		art.AnimatePose(lift, ui.Snappy)
 
 		art.Children(func() {
-			coverURL := fmt.Sprintf("flashmusic://drama-cover/%d", drama.ID)
+			// 直接调用官方 CDN 高清封面
+			coverURL := resolveDramaCoverURL(drama)
 			a.coverPosterFill(c, coverURL, 10)
 
 			// Top Badges
@@ -573,8 +585,8 @@ func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, curren
 					if a.dramaPlaying && a.videoWeb != nil {
 						ui.WebView(c, a.videoWeb).Fill()
 					} else {
-						// 1. Standby full-bleed cover backdrop (100% 铺满整个 16:9 舞台)
-						coverURL := fmt.Sprintf("flashmusic://drama-cover/%d", drama.ID)
+						// 1. Standby full-bleed cover backdrop (100% 铺满整个 16:9 舞台) - 优先官方封面
+						coverURL := resolveDramaCoverURL(drama)
 						a.coverBackdrop(c, coverURL)
 
 						// 2. Translucent dark overlay with floating glowing play button (浮在封面正中央)
@@ -681,7 +693,7 @@ func (a *app) dramaPortraitTheater(c *ui.Context, drama *vcp.DramaItem, currentE
 			if a.dramaPlaying && a.videoWeb != nil {
 				ui.WebView(c, a.videoWeb).Fill()
 				} else {
-					coverURL := fmt.Sprintf("flashmusic://drama-cover/%d", drama.ID)
+					coverURL := resolveDramaCoverURL(drama)
 					a.coverBackdrop(c, coverURL)
 
 					// Translucent overlay with centered floating play button

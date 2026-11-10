@@ -282,7 +282,14 @@ func getLocalAppCoversDir() string {
 }
 
 func saveDramaCoverToDisk(id int64, data []byte) {
-	if len(data) == 0 {
+	if len(data) < 1024 {
+		return
+	}
+	// 严格校验必须是合法图像二进制头 (JPEG / PNG / WebP)
+	isJPEG := len(data) >= 3 && data[0] == 0xFF && data[1] == 0xD8
+	isPNG := len(data) >= 4 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G'
+	isWebP := len(data) >= 4 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F'
+	if !isJPEG && !isPNG && !isWebP {
 		return
 	}
 	dir := getLocalAppCoversDir()
@@ -296,7 +303,7 @@ func saveDramaCoverToDisk(id int64, data []byte) {
 	}
 }
 
-// GetDramaCoverPath returns local file path of a drama cover if present.
+// GetDramaCoverPath returns local file path of a drama cover if present and valid.
 func GetDramaCoverPath(id int64) string {
 	candidatePaths := []string{
 		filepath.Join(getLocalAppCoversDir(), fmt.Sprintf("drama_%d.jpg", id)),
@@ -307,8 +314,12 @@ func GetDramaCoverPath(id int64) string {
 		fmt.Sprintf(`covers\%d.jpg`, id),
 	}
 	for _, p := range candidatePaths {
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Size() > 0 {
-			return p
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			if fi.Size() > 1024 {
+				return p
+			}
+			// 自动清理小于 1KB 的损坏占位文件
+			_ = os.Remove(p)
 		}
 	}
 	return ""
@@ -322,24 +333,26 @@ func GetDramaCoverBytes(id int64) ([]byte, error) {
 		return os.ReadFile(p)
 	}
 
-	// Fallback to CDN or Station Master API
-	ep := GetStationEndpoint()
-	candidateURLs := []string{
-		fmt.Sprintf("https://origin.flashvcp.org/api/admin/dramas/cover/%d.jpg", id),
-		fmt.Sprintf("%s/api/admin/dramas/cover/%d.jpg", strings.TrimRight(ep, "/"), id),
-	}
+	// 核心原则：优先直接调用官方 CDN 高清原图链接
+	var candidateURLs []string
 	if d := GetDrama(id); d != nil && d.CoverURL != "" {
 		if strings.HasPrefix(d.CoverURL, "http://") || strings.HasPrefix(d.CoverURL, "https://") {
-			candidateURLs = append([]string{d.CoverURL}, candidateURLs...)
+			candidateURLs = append(candidateURLs, d.CoverURL)
 		}
 	}
+
+	ep := GetStationEndpoint()
+	candidateURLs = append(candidateURLs,
+		fmt.Sprintf("https://origin.flashvcp.org/api/admin/dramas/cover/%d.jpg", id),
+		fmt.Sprintf("%s/api/admin/dramas/cover/%d.jpg", strings.TrimRight(ep, "/"), id),
+	)
 
 	for _, coverURL := range candidateURLs {
 		resp, err := httpClient.Get(coverURL)
 		if err == nil && resp.StatusCode == http.StatusOK {
 			defer resp.Body.Close()
 			data, err := io.ReadAll(resp.Body)
-			if err == nil && len(data) > 0 {
+			if err == nil && len(data) >= 1024 {
 				saveDramaCoverToDisk(id, data)
 				return data, nil
 			}
