@@ -140,6 +140,7 @@ type app struct {
 					dramaWidescreenMode bool      // 默认 true: PC 宽屏影院模式 (16:9 舞台 + 右侧抽屉); false: 9:16 竖屏模式
 					dramaTheaterExpanded bool     // 影院沉浸放大模式 (全宽大舞台，收起右侧选集抽屉)
 					dramaAutoNext       bool      // 自动连播开关 (默认 true)
+					dramaMiniPiP        bool      // 右下角迷你悬浮画中画 (PiP) 模式 (离开影院时无缝浮窗播放)
 				dramaDrawerScroll   ui.ScrollState
 				dramaHistory        []int64   // 追剧历史剧目 ID 列表
 			dramaLastEpisodeMap map[string]int // 记忆每部剧上次播放/选中的集数
@@ -345,6 +346,7 @@ func Run() error {
 			cacheUsed:           -1,
 			dramaWidescreenMode: true,
 			dramaAutoNext:       true,
+			dramaMiniPiP:        false,
 		dramaLastEpisodeMap: make(map[string]int),
 			nodeActive:          true,
 			nodeStatus:          "running",

@@ -80,6 +80,7 @@ func (a *app) view(c *ui.Context) {
 			})
 		})
 		a.nowPlayingLayer(c, npOpen, npSettled)
+		a.dramaFloatingMiniPlayer(c)
 	})
 	a.unifiedLoginModal(c)
 	a.closeAppConfirmModal(c)

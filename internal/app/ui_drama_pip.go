@@ -1,0 +1,70 @@
+package app
+
+import (
+	"fmt"
+
+	"github.com/egoist/mygo/ui"
+
+	"netease-music-mygo/internal/vcp"
+)
+
+// dramaFloatingMiniPlayer renders the floating Picture-in-Picture (PiP) mini player at the bottom right.
+// It activates when the user leaves the theater playback tab (e.g. returns to the hall to browse) while video is playing.
+func (a *app) dramaFloatingMiniPlayer(c *ui.Context) {
+	if !a.dramaMiniPiP || !a.dramaPlaying || a.videoWeb == nil || a.activeDramaTab == 1 {
+		return
+	}
+
+	p := a.pal
+	drama := vcp.GetDrama(a.activeDramaID)
+	dramaTitle := "微短剧"
+	if drama != nil && drama.Title != "" {
+		dramaTitle = drama.Title
+	}
+	currentEpNum := a.activeEpisodeIndex + 1
+
+	// 悬浮画中画卡片 (9:16 黄金微窗比例，宽 225，高 400)
+	pipBox := ui.Box(c.Key("drama-floating-pip")).Absolute().Right(24).Bottom(24).
+		Width(225).Height(400).Radius(12).Clip().
+		Background(ui.Hex("#0b0b0e")).Border(2, p.accent.Alpha(0.75)).
+		Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.75))
+
+	pipBox.Children(func() {
+		// 底层：承载 WebView2 视口，视频在画中画内无缝继续播放
+		ui.WebView(c, a.videoWeb).Fill()
+
+		// 顶部常驻/悬浮极简操作胶囊
+		ui.Row(c.Key("pip-top-bar")).Absolute().Top(0).Left(0).Right(0).Height(34).
+			Padding(2, 8, 2, 8).AlignItems(ui.Center).Gap(6).
+			Background(ui.RGBA(15, 23, 42, 0.88)).Children(func() {
+			// 左侧：剧名与集数微标
+			ui.Text(c, fmt.Sprintf("《%s》第%d集", dramaTitle, currentEpNum)).
+				FontSize(11).FontWeight(600).TextColor(white).MaxLines(1)
+
+			ui.Spacer(c)
+
+			// 还原回大屏影院
+			restoreBtn := ui.ButtonBase(c.Key("pip-restore-btn")).Height(24).PaddingX(8).Radius(12).
+				Background(p.accent).AlignItems(ui.Center).FocusRing(false)
+			restoreBtn.Children(func() {
+				ui.Text(c, "⛶ 还原").FontSize(11).FontWeight(700).TextColor(p.onAccent)
+			})
+			if restoreBtn.Clicked() {
+				a.dramaMiniPiP = false
+				a.activeDramaTab = 1
+				a.redraw()
+			}
+
+			// 关闭小窗彻底停播
+			closeBtn := ui.ButtonBase(c.Key("pip-close-btn")).Size(22, 22).Radius(11).
+				Background(ui.RGBA(255, 255, 255, 0.18)).Center().FocusRing(false)
+			closeBtn.Children(func() {
+				ui.Text(c, "✕").FontSize(11).FontWeight(700).TextColor(white)
+			})
+			if closeBtn.Clicked() {
+				a.dramaMiniPiP = false
+				a.stopVideo()
+			}
+		})
+	})
+}

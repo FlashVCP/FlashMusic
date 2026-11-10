@@ -509,8 +509,9 @@ func (a *app) dramaTheater(c *ui.Context) {
 				if backBtn.Clicked() {
 					a.activeDramaTab = 0
 					if a.dramaPlaying {
-						a.stopVideo()
+						a.dramaMiniPiP = true
 					}
+					a.redraw()
 				}
 
 			ui.Text(c, fmt.Sprintf("《%s》", drama.Title)).FontSize(17).FontWeight(700).TextColor(p.text)
@@ -520,6 +521,20 @@ func (a *app) dramaTheater(c *ui.Context) {
 			})
 
 			ui.Spacer(c)
+
+				// 悬浮画中画微窗按钮
+				pipBtn := ui.ButtonBase(c.Key("th-pip-btn")).Height(30).PaddingX(10).Radius(15).
+					Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(6).FocusRing(false)
+				pipBtn.Children(func() {
+					ui.Text(c, "🗗 悬浮微窗").FontSize(12).FontWeight(600).TextColor(p.text)
+				})
+				if pipBtn.Clicked() {
+					a.activeDramaTab = 0
+					if a.dramaPlaying {
+						a.dramaMiniPiP = true
+					}
+					a.redraw()
+				}
 
 				// 画幅分段切换按钮 (16:9 PC宽屏 vs 9:16 手机微窗)
 				ui.Row(c.Key("ratio-segmented-tabs")).Height(32).Radius(16).Background(p.press).
@@ -533,7 +548,7 @@ func (a *app) dramaTheater(c *ui.Context) {
 						wsTab.Background(ui.RGBA(0, 0, 0, 0)).TextColor(p.muted)
 					}
 					wsTab.Children(func() {
-						ui.Text(c, "🖥️ 16:9 宽屏影院").FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[a.dramaWidescreenMode])
+						ui.Text(c, "🖥️ 16:9 影院大屏").FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[a.dramaWidescreenMode])
 					})
 					if wsTab.Clicked() {
 						a.dramaWidescreenMode = true
@@ -556,7 +571,7 @@ func (a *app) dramaTheater(c *ui.Context) {
 				})
 
 				// 影院沉浸放大切换按钮 (放大 16:9 舞台并收起右侧抽屉，或还原双栏布局)
-				expandLabel := "⛶ 影院放大"
+				expandLabel := "⛶ 影院沉浸"
 				if a.dramaTheaterExpanded {
 					expandLabel = "🗗 还原双栏"
 				}
@@ -569,10 +584,18 @@ func (a *app) dramaTheater(c *ui.Context) {
 					a.dramaTheaterExpanded = !a.dramaTheaterExpanded
 				}
 
-				// 1080P Ultra-HD Tag
-				ui.Box(c).Padding(3, 8, 3, 8).Radius(6).Background(p.card).Border(1, p.hairline).Children(func() {
-					ui.Text(c, "1080P 超清").FontSize(11.5).FontWeight(600).TextColor(p.muted)
+				// 全屏影院大按钮 (直接放大至全屏真沉浸)
+				fsBtn := ui.ButtonBase(c.Key("th-fs-top")).Height(30).PaddingX(12).Radius(15).
+					Background(p.accent).AlignItems(ui.Center).Gap(6).FocusRing(false)
+				fsBtn.Children(func() {
+					ui.Text(c, "⛶ 全屏影院").FontSize(12).FontWeight(700).TextColor(p.onAccent)
 				})
+				if fsBtn.Clicked() {
+					if a.win != nil {
+						a.win.ToggleFullScreen()
+						a.redraw()
+					}
+				}
 			})
 
 			// Main Theater Body: Left Video Canvas + Right Episode Selector Drawer
@@ -1032,6 +1055,7 @@ func (a *app) startDramaEpisode(drama *vcp.DramaItem, epIndex int) {
 	a.dramaEpRangeStart = (epIndex / 80) * 80
 	a.activeDramaTab = 1
 	a.dramaPlaying = true
+	a.dramaMiniPiP = false
 	a.recordDramaHistory(drama.ID)
 	embedURL := vcp.GetDramaEpisodeEmbedURL(drama, epIndex)
 	a.playVideo(embedURL)
