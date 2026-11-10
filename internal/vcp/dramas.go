@@ -132,6 +132,22 @@ func GetDrama(id int64) *DramaItem {
 	return nil
 }
 
+// SaveDrama caches a drama item into memory so GetDrama can immediately find it.
+func SaveDrama(item *DramaItem) {
+	if item == nil || item.ID <= 0 {
+		return
+	}
+	dramasMu.Lock()
+	defer dramasMu.Unlock()
+	for i, d := range cachedDramas {
+		if d != nil && d.ID == item.ID {
+			cachedDramas[i] = item
+			return
+		}
+	}
+	cachedDramas = append(cachedDramas, item)
+}
+
 // GetCategories returns available drama categories for filtering.
 func GetCategories() []string {
 	dramasMu.Lock()

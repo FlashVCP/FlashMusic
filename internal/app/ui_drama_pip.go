@@ -4,8 +4,6 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
-
-	"netease-music-mygo/internal/vcp"
 )
 
 // dramaFloatingMiniPlayer renders the floating Picture-in-Picture (PiP) mini player at the bottom right.
@@ -16,7 +14,7 @@ func (a *app) dramaFloatingMiniPlayer(c *ui.Context) {
 	}
 
 	p := a.pal
-	drama := vcp.GetDrama(a.activeDramaID)
+	drama := a.getActiveDrama()
 	dramaTitle := "微短剧"
 	if drama != nil && drama.Title != "" {
 		dramaTitle = drama.Title

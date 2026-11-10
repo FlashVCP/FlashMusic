@@ -90,6 +90,7 @@ func (a *app) dramasHeaderBar(c *ui.Context) {
 					if tabIdx == 1 && a.pl != nil && a.pl.Playing() {
 						a.pl.TogglePlay()
 					}
+					a.redraw()
 				}
 			}
 		})
@@ -178,21 +179,22 @@ func (a *app) dramasHall(c *ui.Context) {
 			}
 		})
 
-		// Tier 2: Rankings & Badges Bar (推荐榜 | 热播榜 | 臻果榜 | 预约榜 | 新剧榜 | 追更榜 | 必看榜 | 收藏榜)
+		// Tier 2: Rankings & Badges Bar (推荐榜 | 热播榜 | 新剧榜 | 热搜榜 | 追更榜 | 必看榜 | 收藏榜)
 		ui.Row(c.Key("rankings-bar")).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
+			emeraldCol := ui.Hex("#10b981")
 			for _, rk := range tax.Rankings {
 				rkName := rk
 				active := a.dramaRanking == rkName
-				btn := ui.ButtonBase(c.Key("rk-" + rkName)).Height(28).PaddingX(12).Radius(14).
+				btn := ui.ButtonBase(c.Key("rk-" + rkName)).Height(28).PaddingX(14).Radius(14).
 					AlignItems(ui.Center).FocusRing(false).Label(rkName)
 
 				bg := p.card
 				border := p.hairline
 				fg := p.muted
 				if active {
-					bg = p.accent.Alpha(0.15)
-					border = p.accent.Alpha(0.4)
-					fg = p.accent
+					bg = emeraldCol.Alpha(0.12)
+					border = emeraldCol.Alpha(0.6)
+					fg = emeraldCol
 				} else if btn.Hovered() {
 					bg = p.hover
 					fg = p.text
@@ -222,9 +224,9 @@ func (a *app) dramasHall(c *ui.Context) {
 			ui.Text(c, countLabel).FontSize(12).TextColor(p.faint)
 		})
 
-		// Tier 3: Genre Pills (热门题材：全部题材 | ⚔️ 战神 | 🚀 逆袭 | 🏙️ 都市 | ❤️ 爱情 | 💡 脑洞 | 🔮 玄幻 | 💎 豪门 | ✨ 奇幻 | 👑 总裁 | ⚙️ 系统 | ⛺ 末世 | 🤣 搞笑 | 🏮 古装 | ⏳ 穿越 | 🔍 悬疑)
+		// Tier 3: Genre Pills (热门题材：全部题材 | ⚔️ 战神 | 🚀 逆袭 | 🏙️ 都市 | ❤️ 爱情 | 💡 脑洞 | 🔮 玄幻 | 💎 豪门 | ✨ 奇幻 | 👑 总裁 | ⚙️ 系统 | ⛺ 末世 | 🤣 搞笑)
 		ui.Row(c.Key("genre-pills")).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
-			ui.Text(c, "热门题材：").FontSize(12).FontWeight(600).TextColor(p.muted)
+			ui.Text(c, "热门题材:").FontSize(12).FontWeight(600).TextColor(p.muted)
 			activeCleanCat := vcp.CleanTaxonomyGenre(a.dramaCategory)
 
 			for _, cat := range tax.Genres {
@@ -232,7 +234,7 @@ func (a *app) dramasHall(c *ui.Context) {
 				cleanCat := vcp.CleanTaxonomyGenre(catName)
 				isActive := (activeCleanCat == "" && cleanCat == "") || (cleanCat != "" && cleanCat == activeCleanCat)
 
-				btn := ui.ButtonBase(c.Key("cat-" + catName)).Height(28).PaddingX(12).Radius(999).
+				btn := ui.ButtonBase(c.Key("cat-" + catName)).Height(28).PaddingX(12).Radius(14).
 					AlignItems(ui.Center).FocusRing(false).Label(catName)
 				if isActive {
 					btn.Background(p.accent).TextColor(p.onAccent)
@@ -375,6 +377,7 @@ func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
 					if playBtn.Clicked() {
 						a.dramaWidescreenMode = true
 						a.startDramaEpisode(hero, 0)
+						a.redraw()
 					}
 
 					p916Btn := pillButton(c.Key("hero-916"), iconAspectRatio, "📱 9:16 竖屏模式", p.hover, p.text).
@@ -382,6 +385,7 @@ func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
 					if p916Btn.Clicked() {
 						a.dramaWidescreenMode = false
 						a.startDramaEpisode(hero, 0)
+						a.redraw()
 					}
 				})
 			})
@@ -488,20 +492,14 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 
 	if card.Clicked() {
 		a.startDramaEpisode(drama, 0)
+		a.redraw()
 	}
 }
 
 // dramaTheater renders the PC Widescreen (16:9) or optional 9:16 portrait video theater.
 func (a *app) dramaTheater(c *ui.Context) {
 	p := a.pal
-	drama := vcp.GetDrama(a.activeDramaID)
-	if drama == nil {
-		all := vcp.GetDramas()
-		if len(all) > 0 {
-			drama = all[0]
-			a.activeDramaID = drama.ID
-		}
-	}
+	drama := a.getActiveDrama()
 	if drama == nil {
 		ui.Box(c).Height(200).Center().Children(func() {
 			ui.Text(c, "暂无可播剧目，请返回精选大厅选择").FontSize(14).TextColor(p.muted)
@@ -1071,11 +1069,34 @@ func formatViews(count int64) string {
 	return fmt.Sprintf("%d", count)
 }
 
+// getActiveDrama returns the active DramaItem by searching registered cache, loaded list, or fallback.
+func (a *app) getActiveDrama() *vcp.DramaItem {
+	drama := vcp.GetDrama(a.activeDramaID)
+	if drama == nil {
+		for _, it := range a.dramaLoadedItems {
+			if it != nil && it.ID == a.activeDramaID {
+				drama = it
+				vcp.SaveDrama(it)
+				break
+			}
+		}
+	}
+	if drama == nil {
+		all := vcp.GetDramas()
+		if len(all) > 0 {
+			drama = all[0]
+			a.activeDramaID = drama.ID
+		}
+	}
+	return drama
+}
+
 // startDramaEpisode initiates playback of the specified drama episode and triggers lookahead prefetch.
 func (a *app) startDramaEpisode(drama *vcp.DramaItem, epIndex int) {
 	if drama == nil {
 		return
 	}
+	vcp.SaveDrama(drama)
 	a.activeDramaID = drama.ID
 	a.dramaWidescreenMode = true
 	a.activeEpisodeIndex = epIndex
@@ -1087,11 +1108,12 @@ func (a *app) startDramaEpisode(drama *vcp.DramaItem, epIndex int) {
 	embedURL := vcp.GetDramaEpisodeEmbedURL(drama, epIndex)
 	a.playVideo(embedURL)
 	vcp.PrefetchDramaEpisodes(drama.ID, epIndex, 2)
+	a.redraw()
 }
 
 // playNextDramaEpisode advances playback to the next episode of the active drama and updates UI.
 func (a *app) playNextDramaEpisode() {
-	drama := vcp.GetDrama(a.activeDramaID)
+	drama := a.getActiveDrama()
 	if drama == nil {
 		return
 	}
@@ -1111,14 +1133,7 @@ func (a *app) toggleDramaPlay() {
 		a.stopVideo()
 		return
 	}
-	drama := vcp.GetDrama(a.activeDramaID)
-	if drama == nil {
-		all := vcp.GetDramas()
-		if len(all) > 0 {
-			drama = all[0]
-			a.activeDramaID = drama.ID
-		}
-	}
+	drama := a.getActiveDrama()
 	if drama != nil {
 		a.startDramaEpisode(drama, a.activeEpisodeIndex)
 	}
@@ -1177,7 +1192,7 @@ func (a *app) fetchDramaCatalog(dramaType, ranking, category, query string, page
 // dramaPrevEpisode switches to the previous episode via keyboard or controls.
 func (a *app) dramaPrevEpisode() {
 	if a.activeEpisodeIndex > 0 {
-		drama := vcp.GetDrama(a.activeDramaID)
+		drama := a.getActiveDrama()
 		if drama != nil {
 			a.startDramaEpisode(drama, a.activeEpisodeIndex-1)
 			a.toast = fmt.Sprintf("上一集：第 %d 集", a.activeEpisodeIndex+1)
@@ -1188,7 +1203,7 @@ func (a *app) dramaPrevEpisode() {
 
 // dramaNextEpisode switches to the next episode via keyboard or controls.
 func (a *app) dramaNextEpisode() {
-	drama := vcp.GetDrama(a.activeDramaID)
+	drama := a.getActiveDrama()
 	if drama != nil {
 		total := len(drama.Episodes)
 		if total == 0 {
