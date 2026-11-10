@@ -762,8 +762,8 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 				}
 			})
 
-			// 2. Single-Row Sliding Pagination Bar (严禁换行，固定单行 32px 高度)
-			const pageSize = 50
+			// 2. Single-Row Sliding Pagination Bar (大容量 80 集一组大分页)
+			const pageSize = 80
 			totalRanges := (totalEp + pageSize - 1) / pageSize
 			if a.dramaEpRangeStart < 0 || a.dramaEpRangeStart >= totalEp {
 				a.dramaEpRangeStart = (a.activeEpisodeIndex / pageSize) * pageSize
@@ -984,7 +984,7 @@ func (a *app) startDramaEpisode(drama *vcp.DramaItem, epIndex int) {
 	}
 	a.activeDramaID = drama.ID
 	a.activeEpisodeIndex = epIndex
-	a.dramaEpRangeStart = (epIndex / 50) * 50
+	a.dramaEpRangeStart = (epIndex / 80) * 80
 	a.activeDramaTab = 1
 	a.dramaPlaying = true
 	a.recordDramaHistory(drama.ID)

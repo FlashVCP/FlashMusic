@@ -136,7 +136,7 @@ type app struct {
 			dramaSearchBox      ui.Handle // 剧目搜索输入框句柄
 				activeDramaID       int64     // 当前选中的播放剧目 ID
 				activeEpisodeIndex  int       // 当前播放的分集索引 (0-based)
-					dramaEpRangeStart   int       // 选集分页分段起始集 (0: 1-50, 50: 51-100...)
+					dramaEpRangeStart   int       // 选集分页分段起始集 (0: 1-80, 80: 81-160...)
 					dramaWidescreenMode bool      // 默认 true: PC 宽屏影院模式 (16:9 舞台 + 右侧抽屉); false: 9:16 竖屏模式
 					dramaTheaterExpanded bool     // 影院沉浸放大模式 (全宽大舞台，收起右侧选集抽屉)
 					dramaAutoNext       bool      // 自动连播开关 (默认 true)
