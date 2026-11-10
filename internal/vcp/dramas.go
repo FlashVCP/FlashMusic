@@ -134,9 +134,14 @@ func GetDrama(id int64) *DramaItem {
 
 // GetCategories returns available drama categories for filtering.
 func GetCategories() []string {
-	GetDramas()
-	dramasMu.RLock()
-	defer dramasMu.RUnlock()
+	dramasMu.Lock()
+	defer dramasMu.Unlock()
+	if len(cachedDramas) == 0 {
+		loadDramasLocked()
+	}
+	if len(categories) == 0 {
+		extractCategoriesLocked()
+	}
 	return categories
 }
 
@@ -411,6 +416,9 @@ func extractCategoriesLocked() {
 	delete(catMap, "全部")
 	for c := range catMap {
 		categories = append(categories, c)
+	}
+	if len(categories) <= 1 {
+		categories = append(categories, priorityCats...)
 	}
 }
 

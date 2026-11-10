@@ -10,6 +10,7 @@ import (
 	"log"
 	"math/big"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -170,3 +171,70 @@ func PrefetchNextEpisodeSegment(targetURL string) {
 		log.Printf("⚡ [Dual-Buffer] Prefetched initial 1MB segment for next episode (HTTP %d)", resp.StatusCode)
 	}()
 }
+
+// SchemeAResolveResponse models the JSON returned by /api/v1/scheme-a/resolve.
+type SchemeAResolveResponse struct {
+	Code           int               `json:"code"`
+	Cached         bool              `json:"cached"`
+	SeriesID       string            `json:"series_id"`
+	Episode        int               `json:"episode"`
+	ItemID         string            `json:"item_id"`
+	DefaultQuality string            `json:"default_quality"`
+	Streams        map[string]string `json:"streams"`
+	PlayURL        string            `json:"playUrl"`
+	TTLSeconds     int               `json:"ttl_seconds"`
+}
+
+// ResolveLocalDramaStream queries the local Scheme-A engine for direct official CDN stream links.
+func ResolveLocalDramaStream(dramaID int64, epNum int, vid string) (*StreamResult, error) {
+	seriesIDStr := fmt.Sprintf("%d", dramaID)
+	// 护城河 1: 内存 TTL 缓存快速命中 (0ms)
+	if cached, ok := globalTTLCache.Get(seriesIDStr, epNum); ok && cached != nil {
+		return cached, nil
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	reqURL := fmt.Sprintf("http://127.0.0.1:8901/api/v1/scheme-a/resolve?drama_id=%d&ep=%d&vid=%s", dramaID, epNum, url.QueryEscape(vid))
+	resp, err := client.Get(reqURL)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("local scheme-a HTTP %d", resp.StatusCode)
+	}
+
+	var res SchemeAResolveResponse
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return nil, err
+	}
+	if res.Code != 0 || (res.PlayURL == "" && len(res.Streams) == 0) {
+		return nil, fmt.Errorf("empty streams returned from local engine")
+	}
+
+	streams := res.Streams
+	if streams == nil {
+		streams = make(map[string]string)
+	}
+	if streams["1080p"] == "" && res.PlayURL != "" {
+		streams["1080p"] = res.PlayURL
+	}
+
+	ttl := time.Duration(res.TTLSeconds) * time.Second
+	if ttl <= 0 {
+		ttl = 2 * time.Hour
+	}
+	globalTTLCache.Set(seriesIDStr, epNum, streams, ttl)
+
+	result := &StreamResult{
+		SeriesID:       seriesIDStr,
+		Episode:        epNum,
+		DefaultQuality: "1080p",
+		Streams:        streams,
+		ExpireAt:       time.Now().Add(ttl),
+		Source:         "SchemeALocal",
+	}
+	return result, nil
+}
+
