@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -161,31 +162,100 @@ type StationDramasResponse struct {
 	VideosDir  string       `json:"videosDir"`
 }
 
-// FetchDramasFromStation queries the Station Master API.
+// AudienceDramasResponse models the JSON returned by the Cloud Platform /api/v1/audience/dramas.
+type AudienceDramasResponse struct {
+	Code      int                  `json:"code"`
+	Total     int                  `json:"total"`
+	Items     []AudienceDramaItem  `json:"items"`
+}
+
+type AudienceDramaItem struct {
+	SeriesID             string   `json:"series_id"`
+	Title                string   `json:"title"`
+	Category             string   `json:"category"`
+	FormatType           string   `json:"format_type"`
+	CoverURL             string   `json:"cover_url"`
+	EpisodeCnt           int      `json:"episode_cnt"`
+	AccessibleEpisodeCnt int      `json:"accessible_episode_cnt"`
+	Intro                string   `json:"intro"`
+	Tags                 []string `json:"tags"`
+	HeatScore            int64    `json:"heat_score"`
+}
+
+// FetchDramasFromStation queries the Station Master API and merges cloud audience catalog.
 func FetchDramasFromStation(ep string) ([]*DramaItem, error) {
 	url := fmt.Sprintf("%s/api/admin/dramas", strings.TrimRight(ep, "/"))
+	var items []*DramaItem
+	seenIDs := make(map[int64]bool)
+
+	// 1. 从当前站长开放端拉取推荐/签约剧目
 	resp, err := httpClient.Get(url)
-	if err != nil {
+	if err == nil && resp.StatusCode == http.StatusOK {
+		var res StationDramasResponse
+		if err := json.NewDecoder(resp.Body).Decode(&res); err == nil {
+			for _, it := range res.Items {
+				if it != nil && it.ID > 0 && !seenIDs[it.ID] {
+					seenIDs[it.ID] = true
+					items = append(items, it)
+				}
+			}
+			stationMu.Lock()
+			stationStatus.Online = true
+			stationStatus.TotalDramas = res.Total
+			stationStatus.StorageDir = res.StorageDir
+			stationMu.Unlock()
+		}
+		_ = resp.Body.Close()
+	}
+
+	// 2. 向云端媒体源站 (/api/v1/audience/dramas) 增量拉取全量红果短剧目录 (前 200 热门剧)
+	cloudHost := resolveMediaHost()
+	audienceURL := fmt.Sprintf("%s/api/v1/audience/dramas?limit=200", cloudHost)
+	aResp, aErr := httpClient.Get(audienceURL)
+	if aErr == nil && aResp.StatusCode == http.StatusOK {
+		var aRes AudienceDramasResponse
+		if err := json.NewDecoder(aResp.Body).Decode(&aRes); err == nil {
+			for _, ai := range aRes.Items {
+				id, parseErr := strconv.ParseInt(ai.SeriesID, 10, 64)
+				if parseErr != nil || id <= 0 {
+					continue
+				}
+				if seenIDs[id] {
+					continue
+				}
+				seenIDs[id] = true
+				cleanTitle := strings.Trim(ai.Title, "[]")
+				cat := ai.Category
+				if cat == "" {
+					cat = "红果精选🔥"
+				}
+				items = append(items, &DramaItem{
+					ID:            id,
+					Title:         cleanTitle,
+					Category:      cat,
+					Tags:          ai.Tags,
+					PlayCount:     ai.HeatScore,
+					EpisodeCount:  ai.EpisodeCnt,
+					CoverURL:      ai.CoverURL,
+					Description:   ai.Intro,
+					Origin:        OriginCloud,
+					StreamMode:    "云端平台 L1/L2 门控直出",
+				})
+			}
+			if aRes.Total > 0 {
+				stationMu.Lock()
+				stationStatus.CloudDramas = aRes.Total
+				stationMu.Unlock()
+			}
+		}
+		_ = aResp.Body.Close()
+	}
+
+	if len(items) == 0 && err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("station api returned status %d", resp.StatusCode)
-	}
-
-	var res StationDramasResponse
-	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
-		return nil, err
-	}
-
-	stationMu.Lock()
-	stationStatus.Online = true
-	stationStatus.TotalDramas = res.Total
-	stationStatus.StorageDir = res.StorageDir
-	stationMu.Unlock()
-
-	return res.Items, nil
+	return items, nil
 }
 
 func extractEpisodeNumber(name string) int {

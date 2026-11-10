@@ -5,6 +5,7 @@ go 1.27.3
 tool github.com/egoist/mygo/cmd/mygo
 
 replace vcp => ./third_party/vcp-device
+replace github.com/egoist/mygo => ./third_party/mygo
 
 require (
 	github.com/ebitengine/purego v0.11.1

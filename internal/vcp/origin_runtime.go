@@ -25,6 +25,7 @@ import (
 var ErrOriginPlaybackUnavailable = errors.New("origin playback unavailable")
 var ErrOriginPlaybackCurrent = errors.New("origin playback is not current")
 var errOriginPreparationPending = errors.New("origin preparation pending")
+var ErrOriginPreparationPending = errOriginPreparationPending
 
 func OriginPreparationPending(err error) bool { return errors.Is(err, errOriginPreparationPending) }
 

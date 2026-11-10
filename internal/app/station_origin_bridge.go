@@ -5,8 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -453,4 +456,73 @@ func (a *app) stationMediaCommand(command string, value float64) {
 		defer cancel()
 		_, _ = page.EvalContext(ctx, code)
 	}()
+}
+
+func (a *app) mountStationDirectEmbed(title string, epNum int, generation uint64) error {
+	if a.win == nil {
+		return vcp.ErrOriginPlaybackUnavailable
+	}
+	if a.stationBridge != nil {
+		a.stationBridge.retire()
+	}
+	if a.stationWeb != nil {
+		a.stationWeb.Destroy()
+		a.stationWeb = nil
+	}
+	web, err := a.win.NewWebView(stationOriginWebViewOptions())
+	if err != nil {
+		return err
+	}
+	a.stationWeb = web
+
+	web.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) {
+		newTitle := e.Title
+		if strings.HasPrefix(newTitle, "mygo:play-next-episode:") {
+			e.PreventDefault()
+			a.post(func() {
+				if a.stationCatalog != nil && a.stationCatalog.playbackGeneration == generation {
+					a.stepStationEpisode(1)
+					a.startStationPlayback()
+				}
+			})
+		} else if strings.HasPrefix(newTitle, "mygo:toggle-fullscreen:") {
+			e.PreventDefault()
+			a.post(func() {
+				a.dramaTheaterExpanded = !a.dramaTheaterExpanded
+				a.redraw()
+			})
+		}
+	})
+
+	web.Page().OnDOMReady(func() {
+		a.post(func() {
+			if a.stationCatalog == nil || a.stationCatalog.playbackGeneration != generation {
+				return
+			}
+			a.stationCatalog.playbackReady = true
+			a.stationCatalog.playbackLoading = false
+			a.stationCatalog.playbackMetrics.State = "playing"
+			a.dramaPlaying = true
+			a.stationCatalog.notice = ""
+			a.redraw()
+		})
+	})
+
+	web.Page().OnDidFailLoad(func(*mygo.LoadError) {
+		a.post(func() {
+			if a.stationCatalog != nil && a.stationCatalog.playbackGeneration == generation {
+				a.cancelStationPlayback()
+				a.stationCatalog.notice = "播放器加载失败，请检查网络。"
+				a.redraw()
+			}
+		})
+	})
+
+	embedURL := fmt.Sprintf("%s/player/embed?drama=%s&ep=%d&title=%s",
+		vcp.OriginMediaOrigin,
+		url.QueryEscape(title),
+		epNum,
+		url.QueryEscape(fmt.Sprintf("%s - 第 %d 集", title, epNum)),
+	)
+	return web.Page().LoadURL(embedURL)
 }

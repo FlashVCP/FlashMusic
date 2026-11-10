@@ -27,6 +27,7 @@ if exist "netease-music-mygo.exe" del /f /q "netease-music-mygo.exe"
 if exist "bin\FlashMusic.exe" del /f /q "bin\FlashMusic.exe"
 for /d %%i in ("build\.old*") do rmdir /s /q "%%i" 2>nul
 for /d %%i in ("build\.staging*") do rmdir /s /q "%%i" 2>nul
+if exist "build\windows-amd64" rmdir /s /q "build\windows-amd64" 2>nul
 if exist "release" rmdir /s /q "release" 2>nul
 if exist "dist" rmdir /s /q "dist" 2>nul
 
@@ -44,14 +45,14 @@ if exist "build\windows-amd64\FlashMusic.exe" (
     echo ===================================================
     echo   [SUCCESS] Build completed successfully!
     echo   - Executable: build\windows-amd64\FlashMusic.exe
-    if exist "build\windows-amd64\flashmusic-setup-0.1.0-amd64.exe" (
-        echo   - Installer:  build\windows-amd64\flashmusic-setup-0.1.0-amd64.exe
+    for %%f in ("build\windows-amd64\flashmusic-setup-*-amd64.exe") do (
+        echo   - Installer:  %%f
     )
     if exist "build\windows-amd64\update-windows-amd64.json" (
         echo   - Update Feed: build\windows-amd64\update-windows-amd64.json
     )
-    if exist "build\windows-amd64\flashmusic-0.1.0-windows-amd64.tar.gz" (
-        echo   - Update Archive: build\windows-amd64\flashmusic-0.1.0-windows-amd64.tar.gz
+    for %%f in ("build\windows-amd64\flashmusic-*-windows-amd64.tar.gz") do (
+        echo   - Update Archive: %%f
     )
     echo ===================================================
 ) else (

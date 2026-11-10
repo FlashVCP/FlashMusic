@@ -28,6 +28,9 @@ type stationCatalogViewModel struct {
 	loader                                   stationCatalogLoader
 	queryLoader                              func(string, vcp.StationCatalogQuery) ([]vcp.StationCatalogDramaItem, int64, error)
 	category, tag, search, sort, searchDraft string
+
+	tagsExpanded                             bool
+
 	facets                                   vcp.StationCatalogFacets
 	facetsLoader                             func(string) (vcp.StationCatalogFacets, error)
 	facetsGeneration                         uint64
@@ -212,6 +215,20 @@ func (a *app) loadStationEpisodes() {
 				return
 			}
 			vm.episodes = items
+			if vm.selectedEpisodeID == "" && len(items) > 0 {
+				targetEp := a.getStationCurrentEpisodeNumber()
+				for i, ep := range items {
+					if ep.EpisodeNumber == targetEp {
+						vm.selectedEpisodeID = ep.EpisodeID
+						a.dramaEpRangeStart = (i / 80) * 80
+						break
+					}
+				}
+				if vm.selectedEpisodeID == "" {
+					vm.selectedEpisodeID = items[0].EpisodeID
+					a.dramaEpRangeStart = 0
+				}
+			}
 		})
 	}()
 }

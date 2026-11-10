@@ -141,6 +141,7 @@ type app struct {
 					dramaAutoNext       bool      // 自动连播开关 (默认 true)
 				dramaDrawerScroll   ui.ScrollState
 				dramaHistory        []int64   // 追剧历史剧目 ID 列表
+			dramaLastEpisodeMap map[string]int // 记忆每部剧上次播放/选中的集数
 			dramaPlaying        bool      // 是否正在播放短剧视频
 
 			// 院线影视 (Cinema) 状态
@@ -332,6 +333,7 @@ func Run() error {
 			cacheUsed:           -1,
 			dramaWidescreenMode: true,
 			dramaAutoNext:       true,
+		dramaLastEpisodeMap: make(map[string]int),
 			nodeActive:          true,
 			nodeStatus:          "running",
 			nodeCreditTier:      "AAA",
@@ -494,4 +496,35 @@ func Run() error {
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.OnActivate(func(bool) { a.showMain() })
 	return mygo.App.Run()
+}
+
+func (a *app) getStationCurrentEpisodeNumber() int {
+	vm := a.stationCatalog
+	if vm == nil || vm.selectedID == "" {
+		return 1
+	}
+	if vm.selectedEpisodeID != "" {
+		for _, ep := range vm.episodes {
+			if ep.EpisodeID == vm.selectedEpisodeID {
+				return ep.EpisodeNumber
+			}
+		}
+	}
+	if a.dramaLastEpisodeMap != nil {
+		if ep, ok := a.dramaLastEpisodeMap[vm.selectedID]; ok && ep > 0 {
+			return ep
+		}
+	}
+	return 1
+}
+
+func (a *app) setStationCurrentEpisodeNumber(epNum int) {
+	vm := a.stationCatalog
+	if vm == nil || vm.selectedID == "" || epNum < 1 {
+		return
+	}
+	if a.dramaLastEpisodeMap == nil {
+		a.dramaLastEpisodeMap = make(map[string]int)
+	}
+	a.dramaLastEpisodeMap[vm.selectedID] = epNum
 }

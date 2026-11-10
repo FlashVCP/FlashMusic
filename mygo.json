@@ -2,7 +2,7 @@
   "name": "FlashMusic",
   "identifier": "io.flashvcp.flashmusic",
   "slug": "flashmusic",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "publisher": "FlashMusic Community",
   "copyright": "Copyright © 2026 FlashMusic Community",
   "icon": "resources/icon.png",
@@ -13,7 +13,7 @@
     "github": "FlashVCP/FlashMusic",
     "tagPrefix": "v",
     "changelog": "CHANGELOG.md",
-    "deltas": 3
+    "deltas": 0
   },
   "windows": {
     "displayName": "FlashMusic 闪音"
