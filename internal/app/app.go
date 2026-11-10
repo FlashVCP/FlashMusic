@@ -421,7 +421,7 @@ func Run() error {
 				}
 
 				a.win = mygo.NewWindow(mygo.WindowOptions{
-					Title:         mygo.App.Name(),
+					Title:         "闪影",
 					Width:         initW,
 					Height:        initH,
 					MinWidth:      1280,

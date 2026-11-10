@@ -3,8 +3,8 @@
   "identifier": "io.flashvcp.flashmusic",
   "slug": "flashmusic",
   "version": "0.1.5",
-  "publisher": "FlashMusic Community",
-  "copyright": "Copyright © 2026 FlashMusic Community",
+  "publisher": "闪影 团队",
+  "copyright": "Copyright © 2026 闪影",
   "icon": "resources/icon.png",
   "out": "build",
   "updates": {
@@ -16,14 +16,14 @@
     "deltas": 0
   },
   "windows": {
-    "displayName": "FlashMusic 闪音"
+    "displayName": "闪影"
   },
   "macos": {
     "icon": "icon/AppIcon.icon",
     "minimumSystemVersion": "13.0"
   },
   "linux": {
-    "comment": "FlashMusic - 原生多源音乐播放器 (本地 / 云端 / 网易云)",
+    "comment": "闪影 - 原生多源影音播放器 (短剧 / 音乐 / 云端)",
     "categories": ["AudioVideo", "Audio", "Player"],
     "webview": false
   }

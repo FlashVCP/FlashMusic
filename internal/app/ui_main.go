@@ -224,9 +224,9 @@ func (a *app) sidebarBrandHeader(c *ui.Context) {
 		a.cover(c, "flashmusic://brand/icon", 64, 28, 8).Shadow(0, 2, 6, 0, p.cardShade)
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, "FlashMusic").FontSize(14.5).FontWeight(700).TextColor(p.text)
+				ui.Text(c, "闪影").FontSize(15).FontWeight(700).TextColor(p.text)
 			})
-			ui.Text(c, "闪音 · 原生高保真").FontSize(10).FontWeight(500).TextColor(p.muted)
+			ui.Text(c, "闪影 · 极速高清影音").FontSize(10).FontWeight(500).TextColor(p.muted)
 		})
 	})
 }
