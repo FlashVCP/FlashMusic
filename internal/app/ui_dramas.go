@@ -521,25 +521,39 @@ func (a *app) dramaTheater(c *ui.Context) {
 
 			ui.Spacer(c)
 
-				// 画幅切换按钮 (PC 宽屏影院 16:9 vs 9:16 沉浸竖屏)
-				modeLabel := "🖥️ PC 宽屏影院 (默认)"
-				modeBadge := "16:9"
-				if !a.dramaWidescreenMode {
-					modeLabel = "📱 9:16 沉浸竖屏"
-					modeBadge = "手机微窗"
-				}
-				ratioBtn := ui.ButtonBase(c.Key("toggle-aspect")).Height(30).PaddingX(10).Radius(15).
-					Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(6).FocusRing(false)
-				ratioBtn.Children(func() {
-					ui.Icon(c, iconAspectRatio).Size(14, 14).TextColor(p.accent)
-					ui.Text(c, modeLabel).FontSize(12).FontWeight(600).TextColor(p.text)
-					ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(p.press).Children(func() {
-						ui.Text(c, modeBadge).FontSize(10).TextColor(p.accent)
+				// 画幅分段切换按钮 (16:9 PC宽屏 vs 9:16 手机微窗)
+				ui.Row(c.Key("ratio-segmented-tabs")).Height(32).Radius(16).Background(p.press).
+					Padding(2, 2, 2, 2).Gap(2).Children(func() {
+					// 16:9 宽屏 Tab
+					wsTab := ui.ButtonBase(c.Key("tab-ratio-16-9")).Height(28).PaddingX(10).Radius(14).
+						AlignItems(ui.Center).Gap(4).FocusRing(false)
+					if a.dramaWidescreenMode {
+						wsTab.Background(p.card).TextColor(p.text).Shadow(0, 1, 4, 0, p.cardShade)
+					} else {
+						wsTab.Background(ui.RGBA(0, 0, 0, 0)).TextColor(p.muted)
+					}
+					wsTab.Children(func() {
+						ui.Text(c, "🖥️ 16:9 宽屏影院").FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[a.dramaWidescreenMode])
 					})
+					if wsTab.Clicked() {
+						a.dramaWidescreenMode = true
+					}
+
+					// 9:16 竖屏 Tab
+					ptTab := ui.ButtonBase(c.Key("tab-ratio-9-16")).Height(28).PaddingX(10).Radius(14).
+						AlignItems(ui.Center).Gap(4).FocusRing(false)
+					if !a.dramaWidescreenMode {
+						ptTab.Background(p.card).TextColor(p.text).Shadow(0, 1, 4, 0, p.cardShade)
+					} else {
+						ptTab.Background(ui.RGBA(0, 0, 0, 0)).TextColor(p.muted)
+					}
+					ptTab.Children(func() {
+						ui.Text(c, "📱 9:16 手机微窗").FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[!a.dramaWidescreenMode])
+					})
+					if ptTab.Clicked() {
+						a.dramaWidescreenMode = false
+					}
 				})
-				if ratioBtn.Clicked() {
-					a.dramaWidescreenMode = !a.dramaWidescreenMode
-				}
 
 				// 影院沉浸放大切换按钮 (放大 16:9 舞台并收起右侧抽屉，或还原双栏布局)
 				expandLabel := "⛶ 影院放大"
@@ -684,14 +698,15 @@ func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, curren
 func (a *app) dramaPortraitTheater(c *ui.Context, drama *vcp.DramaItem, currentEpNum, totalEp int) {
 	p := a.pal
 
-	ui.Row(c.Key("portrait-body")).Fill().AlignItems(ui.Start).Gap(24).Justify(ui.Center).Children(func() {
-		// Centered 9:16 Phone Canvas
-		phone := ui.Box(c.Key("phone-frame")).AspectRatio(9.0 / 16.0).Height(560).Radius(18).Clip().
-			Background(ui.Hex("#000")).Border(1.5, p.accent.Alpha(0.4))
+	ui.Row(c.Key("portrait-body")).Fill().AlignItems(ui.Start).Gap(24).Children(func() {
+		// Left: Centered Phone Stage (Grow(1) 占满剩余舞台，正中呈现精美 9:16 手机画框)
+		ui.Column(c.Key("p-left-stage")).Grow(1).AlignItems(ui.Center).Gap(14).Children(func() {
+			phone := ui.Box(c.Key("phone-frame")).Width(315).Height(560).Radius(18).Clip().
+				Background(ui.Hex("#000")).Border(2, p.accent.Alpha(0.6)).Shadow(0, 10, 36, 0, p.cardShade)
 
-		phone.Children(func() {
-			if a.dramaPlaying && a.videoWeb != nil {
-				ui.WebView(c, a.videoWeb).Fill()
+			phone.Children(func() {
+				if a.dramaPlaying && a.videoWeb != nil {
+					ui.WebView(c, a.videoWeb).Fill()
 				} else {
 					coverURL := resolveDramaCoverURL(drama)
 					a.coverBackdrop(c, coverURL)
@@ -714,6 +729,35 @@ func (a *app) dramaPortraitTheater(c *ui.Context, drama *vcp.DramaItem, currentE
 						a.startDramaEpisode(drama, a.activeEpisodeIndex)
 					}
 				}
+			})
+
+			// Controls Toolbar below phone frame
+			ui.Box(c.Key("p-control-bar")).Width(315).Height(40).Radius(8).Background(p.card).
+				Border(1, p.hairline).PaddingX(12).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+					prevBtn := pillButton(c.Key("p-bar-prev"), iconPrev, "上集", p.hover, p.text).Border(1, p.hairline)
+					if prevBtn.Clicked() && a.activeEpisodeIndex > 0 {
+						a.startDramaEpisode(drama, a.activeEpisodeIndex-1)
+					}
+
+					playLabel := "▶ 播放"
+					if a.dramaPlaying {
+						playLabel = "⏸ 暂停"
+					}
+					playBtn := pillButton(c.Key("p-bar-play"), nil, playLabel, p.accent, p.onAccent)
+					if playBtn.Clicked() {
+						a.toggleDramaPlay()
+					}
+
+					nextBtn := pillButton(c.Key("p-bar-next"), iconNext, "下集", p.hover, p.text).Border(1, p.hairline)
+					if nextBtn.Clicked() && a.activeEpisodeIndex < totalEp-1 {
+						a.startDramaEpisode(drama, a.activeEpisodeIndex+1)
+					}
+
+					ui.Spacer(c)
+					ui.Text(c, fmt.Sprintf("%d/%d 集", currentEpNum, totalEp)).FontSize(11.5).TextColor(p.muted)
+				})
+			})
 		})
 
 		// Right: Episode Selection Drawer (width 350)
@@ -983,6 +1027,7 @@ func (a *app) startDramaEpisode(drama *vcp.DramaItem, epIndex int) {
 		return
 	}
 	a.activeDramaID = drama.ID
+	a.dramaWidescreenMode = true
 	a.activeEpisodeIndex = epIndex
 	a.dramaEpRangeStart = (epIndex / 80) * 80
 	a.activeDramaTab = 1
