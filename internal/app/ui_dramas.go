@@ -171,6 +171,9 @@ func (a *app) dramasHall(c *ui.Context) {
 				})
 				if btn.Clicked() {
 					a.dramaType = typeName
+					a.dramaLoadedItems = vcp.FilterDramasTaxonomy(a.dramaType, a.dramaRanking, a.dramaCategory, a.dramaQuery)
+					a.dramaLastQueryKey = ""
+					a.redraw()
 				}
 			}
 		})
@@ -200,6 +203,9 @@ func (a *app) dramasHall(c *ui.Context) {
 				})
 				if btn.Clicked() {
 					a.dramaRanking = rkName
+					a.dramaLoadedItems = vcp.FilterDramasTaxonomy(a.dramaType, a.dramaRanking, a.dramaCategory, a.dramaQuery)
+					a.dramaLastQueryKey = ""
+					a.redraw()
 				}
 			}
 
@@ -245,6 +251,9 @@ func (a *app) dramasHall(c *ui.Context) {
 					} else {
 						a.dramaCategory = catName
 					}
+					a.dramaLoadedItems = vcp.FilterDramasTaxonomy(a.dramaType, a.dramaRanking, a.dramaCategory, a.dramaQuery)
+					a.dramaLastQueryKey = ""
+					a.redraw()
 				}
 			}
 		})
@@ -620,22 +629,28 @@ func (a *app) dramaTheater(c *ui.Context) {
 		})
 	}
 
-// dramaWidescreenTheater implements the default desktop PC 16:9 theater layout.
+// dramaWidescreenTheater implements the default desktop PC 16:9 theater layout with Cinema Glow ambiance.
 func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, currentEpNum, totalEp int) {
 	p := a.pal
 
 	ui.Row(c.Key("widescreen-body")).Fill().AlignItems(ui.Start).Gap(18).Children(func() {
 		// Left: 16:9 Stage Area (fills available width, or 100% full-width when expanded)
-		ui.Column(c.Key("ws-left-stage")).Grow(1).Gap(12).Children(func() {
-			// 16:9 Screen Box (严格锁定 16:9 物理黄金比例，告别拉伸变形)
-			screen := ui.Box(c.Key("screen-16-9")).AspectRatio(16.0 / 9.0).Radius(12).Clip().
-				Background(ui.Hex("#000")).Border(1, p.hairline)
+		ui.Column(c.Key("ws-left-stage")).Grow(1).Gap(14).Children(func() {
+			// Cinema Glow Ambilight Wrapper (暗黑影院背景氛围灯光底座，根据画面向外投射微弱呼吸流光光晕)
+			stageWrapper := ui.Box(c.Key("ws-stage-glow-box")).FillWidth().Radius(14).
+				Shadow(0, 0, 72, 16, p.accent.Alpha(0.24)).
+				Shadow(0, 8, 36, 0, p.cardShade)
+
+			stageWrapper.Children(func() {
+				// 16:9 Screen Box (严格锁定 16:9 物理黄金比例)
+				screen := ui.Box(c.Key("screen-16-9")).AspectRatio(16.0 / 9.0).Radius(12).Clip().
+					Background(ui.Hex("#000")).Border(1, p.hairline)
 
 				screen.Children(func() {
 					if a.dramaPlaying && a.videoWeb != nil {
 						ui.WebView(c, a.videoWeb).Fill()
 					} else {
-						// 1. Standby full-bleed cover backdrop (100% 铺满整个 16:9 舞台) - 优先官方封面
+						// 1. Standby full-bleed cover backdrop (100% 铺满整个 16:9 舞台)
 						coverURL := resolveDramaCoverURL(drama)
 						a.coverBackdrop(c, coverURL)
 
@@ -651,17 +666,18 @@ func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, curren
 									ui.Icon(c, iconPlay).Size(30, 30).TextColor(p.onAccent)
 								})
 
-									ui.Text(c, fmt.Sprintf("《%s》第 %d 集 · 待起播", drama.Title, currentEpNum)).
-										FontSize(17).FontWeight(700).TextColor(white)
-									ui.Text(c, "1080P 超清 · 点击立即播放").
-										FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.75))
-								})
+								ui.Text(c, fmt.Sprintf("《%s》第 %d 集 · 待起播", drama.Title, currentEpNum)).
+									FontSize(17).FontWeight(700).TextColor(white)
+								ui.Text(c, "1080P 超清 · 点击立即播放 (双击/F全屏 · 空格暂停 · 方向键快进切集)").
+									FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.75))
 							})
-							if overlay.Clicked() {
-								a.startDramaEpisode(drama, a.activeEpisodeIndex)
-							}
+						})
+						if overlay.Clicked() {
+							a.startDramaEpisode(drama, a.activeEpisodeIndex)
 						}
-					})
+					}
+				})
+			})
 
 				// Controls Toolbar below screen
 				ui.Box(c.Key("ws-control-bar")).Height(42).Radius(8).Background(p.card).
@@ -737,8 +753,11 @@ func (a *app) dramaPortraitTheater(c *ui.Context, drama *vcp.DramaItem, currentE
 	ui.Row(c.Key("portrait-body")).Fill().AlignItems(ui.Start).Gap(24).Children(func() {
 		// Left: Centered Phone Stage (Grow(1) 占满剩余舞台，正中呈现精美 9:16 手机画框)
 		ui.Column(c.Key("p-left-stage")).Grow(1).AlignItems(ui.Center).Gap(14).Children(func() {
+			// 9:16 Cinema Glow Phone Frame (暗黑影院竖屏环绕氛围灯光底座)
 			phone := ui.Box(c.Key("phone-frame")).Width(315).Height(560).Radius(18).Clip().
-				Background(ui.Hex("#000")).Border(2, p.accent.Alpha(0.6)).Shadow(0, 10, 36, 0, p.cardShade)
+				Background(ui.Hex("#000")).Border(2, p.accent.Alpha(0.6)).
+				Shadow(0, 0, 80, 20, p.accent.Alpha(0.25)).
+				Shadow(0, 10, 36, 0, p.cardShade)
 
 			phone.Children(func() {
 				if a.dramaPlaying && a.videoWeb != nil {
@@ -1159,3 +1178,51 @@ func (a *app) fetchDramaCatalog(dramaType, ranking, category, query string, page
 	a.dramaLoading = false
 	a.redraw()
 }
+
+// dramaPrevEpisode switches to the previous episode via keyboard or controls.
+func (a *app) dramaPrevEpisode() {
+	if a.activeEpisodeIndex > 0 {
+		drama := vcp.GetDrama(a.activeDramaID)
+		if drama != nil {
+			a.startDramaEpisode(drama, a.activeEpisodeIndex-1)
+			a.toast = fmt.Sprintf("上一集：第 %d 集", a.activeEpisodeIndex+1)
+			a.redraw()
+		}
+	}
+}
+
+// dramaNextEpisode switches to the next episode via keyboard or controls.
+func (a *app) dramaNextEpisode() {
+	drama := vcp.GetDrama(a.activeDramaID)
+	if drama != nil {
+		total := len(drama.Episodes)
+		if total == 0 {
+			total = drama.EpisodeCount
+		}
+		if a.activeEpisodeIndex < total-1 {
+			a.startDramaEpisode(drama, a.activeEpisodeIndex+1)
+			a.toast = fmt.Sprintf("下一集：第 %d 集", a.activeEpisodeIndex+1)
+			a.redraw()
+		}
+	}
+}
+
+// dramaSeekRel seeks relative seconds forward (+) or backward (-) in the current short drama.
+func (a *app) dramaSeekRel(deltaSec float64) {
+	if a.videoWeb != nil && a.videoWeb.Page() != nil {
+		script := fmt.Sprintf(`(function(){
+			var v = document.querySelector('video');
+			if(v){
+				v.currentTime = Math.max(0, Math.min(v.duration || 99999, v.currentTime + (%f)));
+			}
+		})()`, deltaSec)
+		_, _ = a.videoWeb.Page().Eval(script)
+		if deltaSec > 0 {
+			a.toast = fmt.Sprintf("快进 +%d 秒", int(deltaSec))
+		} else {
+			a.toast = fmt.Sprintf("快退 %d 秒", int(-deltaSec))
+		}
+		a.redraw()
+	}
+}
+

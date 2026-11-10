@@ -66,5 +66,44 @@ func (a *app) dramaFloatingMiniPlayer(c *ui.Context) {
 				a.stopVideo()
 			}
 		})
+
+		// 底部悬浮快捷播控条 (上一集 | 播放/暂停 | 下一集)
+		ui.Row(c.Key("pip-bottom-bar")).Absolute().Bottom(0).Left(0).Right(0).Height(38).
+			Padding(2, 10, 2, 10).AlignItems(ui.Center).Justify(ui.Center).Gap(12).
+			Background(ui.RGBA(15, 23, 42, 0.82)).Children(func() {
+			// 上一集
+			prevBtn := ui.ButtonBase(c.Key("pip-prev-btn")).Size(26, 26).Radius(13).
+				Background(ui.RGBA(255, 255, 255, 0.15)).Center().FocusRing(false)
+			prevBtn.Children(func() {
+				ui.Icon(c, iconPrev).Size(12, 12).TextColor(white)
+			})
+			if prevBtn.Clicked() {
+				a.dramaPrevEpisode()
+			}
+
+			// 播放 / 暂停
+			playIcon := iconPlay
+			if a.dramaPlaying {
+				playIcon = iconPause
+			}
+			playBtn := ui.ButtonBase(c.Key("pip-play-btn")).Size(30, 30).Radius(15).
+				Background(p.accent).Center().Shadow(0, 2, 8, 0, p.accent.Alpha(0.6)).FocusRing(false)
+			playBtn.Children(func() {
+				ui.Icon(c, playIcon).Size(14, 14).TextColor(p.onAccent)
+			})
+			if playBtn.Clicked() {
+				a.toggleDramaPlay()
+			}
+
+			// 下一集
+			nextBtn := ui.ButtonBase(c.Key("pip-next-btn")).Size(26, 26).Radius(13).
+				Background(ui.RGBA(255, 255, 255, 0.15)).Center().FocusRing(false)
+			nextBtn.Children(func() {
+				ui.Icon(c, iconNext).Size(12, 12).TextColor(white)
+			})
+			if nextBtn.Clicked() {
+				a.dramaNextEpisode()
+			}
+		})
 	})
 }

@@ -95,7 +95,20 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
-	if a.route.page == pageDramas && a.stationCatalog != nil && a.stationCatalog.playbackReady {
+	// 短剧影院专属盲切快捷键 (Space暂停/播放, ←/→快退快进5秒, ↑/↓切集, F/双击全屏)
+	if a.dramaPlaying || (a.route.page == pageDramas && a.activeDramaTab == 1) {
+		c.OnShortcut(0, ui.KeySpace, a.toggleDramaPlay)
+		c.OnShortcut(0, ui.KeyLeft, func() { a.dramaSeekRel(-5) })
+		c.OnShortcut(0, ui.KeyRight, func() { a.dramaSeekRel(5) })
+		c.OnShortcut(0, ui.KeyUp, a.dramaPrevEpisode)
+		c.OnShortcut(0, ui.KeyDown, a.dramaNextEpisode)
+		c.OnShortcut(0, ui.KeyF, func() {
+			if a.win != nil {
+				a.win.ToggleFullScreen()
+				a.redraw()
+			}
+		})
+	} else if a.route.page == pageDramas && a.stationCatalog != nil && a.stationCatalog.playbackReady {
 		c.OnShortcut(0, ui.KeySpace, a.stationPauseResume)
 		c.OnShortcut(0, ui.KeyLeft, func() { a.stationMediaCommand("seek", a.stationCatalog.playbackMetrics.CurrentTime-5) })
 		c.OnShortcut(0, ui.KeyRight, func() { a.stationMediaCommand("seek", a.stationCatalog.playbackMetrics.CurrentTime+5) })
@@ -134,7 +147,10 @@ func (a *app) open(r route) {
 	if r == a.route {
 		return
 	}
-	if a.svPlaying || a.dramaPlaying {
+	// 多任务协同：离开剧场切到音乐、搜索、歌单页面时，短剧不杀进程，无缝自动降级为右下角画中画 (PiP) 模式
+	if a.dramaPlaying {
+		a.dramaMiniPiP = true
+	} else if a.svPlaying {
 		a.stopVideo()
 	}
 	a.history, a.forward = append(a.history, a.route), nil
@@ -143,7 +159,7 @@ func (a *app) open(r route) {
 
 // show shows the page of r.
 func (a *app) show(r route) {
-	if a.route.page == pageDramas && r.page != pageDramas {
+	if a.route.page == pageDramas && r.page != pageDramas && !a.dramaPlaying {
 		a.cancelStationPlayback()
 	}
 	a.route = r
