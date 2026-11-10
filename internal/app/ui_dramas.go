@@ -635,48 +635,43 @@ func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, curren
 
 	ui.Row(c.Key("widescreen-body")).Fill().AlignItems(ui.Start).Gap(18).Children(func() {
 		// Left: 16:9 Stage Area (fills available width, or 100% full-width when expanded)
-		ui.Column(c.Key("ws-left-stage")).Grow(1).Gap(14).Children(func() {
-			// Cinema Glow Ambilight Wrapper (暗黑影院背景氛围灯光底座，根据画面向外投射微弱呼吸流光光晕)
-			stageWrapper := ui.Box(c.Key("ws-stage-glow-box")).FillWidth().Radius(14).
+		ui.Column(c.Key("ws-left-stage")).Grow(1).Gap(12).Children(func() {
+			// 16:9 Screen Box (严格锁定 16:9 物理黄金比例，带 Cinema Glow 氛围灯光晕)
+			screen := ui.Box(c.Key("screen-16-9")).AspectRatio(16.0 / 9.0).Radius(12).Clip().
+				Background(ui.Hex("#000")).Border(1, p.hairline).
 				Shadow(0, 0, 72, 16, p.accent.Alpha(0.24)).
 				Shadow(0, 8, 36, 0, p.cardShade)
 
-			stageWrapper.Children(func() {
-				// 16:9 Screen Box (严格锁定 16:9 物理黄金比例)
-				screen := ui.Box(c.Key("screen-16-9")).AspectRatio(16.0 / 9.0).Radius(12).Clip().
-					Background(ui.Hex("#000")).Border(1, p.hairline)
+			screen.Children(func() {
+				if a.dramaPlaying && a.videoWeb != nil {
+					ui.WebView(c, a.videoWeb).Fill()
+				} else {
+					// 1. Standby full-bleed cover backdrop (100% 铺满整个 16:9 舞台) - 优先官方封面
+					coverURL := resolveDramaCoverURL(drama)
+					a.coverBackdrop(c, coverURL)
 
-				screen.Children(func() {
-					if a.dramaPlaying && a.videoWeb != nil {
-						ui.WebView(c, a.videoWeb).Fill()
-					} else {
-						// 1. Standby full-bleed cover backdrop (100% 铺满整个 16:9 舞台)
-						coverURL := resolveDramaCoverURL(drama)
-						a.coverBackdrop(c, coverURL)
-
-						// 2. Translucent dark overlay with floating glowing play button (浮在封面正中央)
-						overlay := ui.ButtonBase(c.Key("stage-overlay-btn")).Absolute().Fill().
-							Background(ui.RGBA(0, 0, 0, 0.42)).Center().FocusRing(false)
-						overlay.Children(func() {
-							ui.Column(c).Center().Gap(14).Children(func() {
-								// Center Glowing Play Circle (大号发光播放按钮)
-								playCircle := ui.Box(c).Size(72, 72).Radius(36).
-									Background(p.accent).Center().Shadow(0, 6, 24, 0, p.accent.Alpha(0.65))
-								playCircle.Children(func() {
-									ui.Icon(c, iconPlay).Size(30, 30).TextColor(p.onAccent)
-								})
-
-								ui.Text(c, fmt.Sprintf("《%s》第 %d 集 · 待起播", drama.Title, currentEpNum)).
-									FontSize(17).FontWeight(700).TextColor(white)
-								ui.Text(c, "1080P 超清 · 点击立即播放 (双击/F全屏 · 空格暂停 · 方向键快进切集)").
-									FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.75))
+					// 2. Translucent dark overlay with floating glowing play button (浮在封面正中央)
+					overlay := ui.ButtonBase(c.Key("stage-overlay-btn")).Absolute().Fill().
+						Background(ui.RGBA(0, 0, 0, 0.42)).Center().FocusRing(false)
+					overlay.Children(func() {
+						ui.Column(c).Center().Gap(14).Children(func() {
+							// Center Glowing Play Circle (大号发光播放按钮)
+							playCircle := ui.Box(c).Size(72, 72).Radius(36).
+								Background(p.accent).Center().Shadow(0, 6, 24, 0, p.accent.Alpha(0.65))
+							playCircle.Children(func() {
+								ui.Icon(c, iconPlay).Size(30, 30).TextColor(p.onAccent)
 							})
+
+							ui.Text(c, fmt.Sprintf("《%s》第 %d 集 · 待起播", drama.Title, currentEpNum)).
+								FontSize(17).FontWeight(700).TextColor(white)
+							ui.Text(c, "1080P 超清 · 点击立即播放 (双击/F全屏 · 空格暂停 · 方向键快进切集)").
+								FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.75))
 						})
-						if overlay.Clicked() {
-							a.startDramaEpisode(drama, a.activeEpisodeIndex)
-						}
+					})
+					if overlay.Clicked() {
+						a.startDramaEpisode(drama, a.activeEpisodeIndex)
 					}
-				})
+				}
 			})
 
 				// Controls Toolbar below screen
