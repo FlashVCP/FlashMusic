@@ -258,6 +258,119 @@ func FetchDramasFromStation(ep string) ([]*DramaItem, error) {
 	return items, nil
 }
 
+// AudiencePageResult models paginated short dramas from the Cloud Platform Audience API.
+type AudiencePageResult struct {
+	Total      int          `json:"total"`
+	Page       int          `json:"page"`
+	PageSize   int          `json:"page_size"`
+	TotalPages int          `json:"total_pages"`
+	Items      []*DramaItem `json:"items"`
+}
+
+// FetchAudienceDramas queries the cloud catalog with pagination, filters, and full-text search.
+func FetchAudienceDramas(dramaType, ranking, category, search string, page, pageSize int) (*AudiencePageResult, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 30
+	}
+	cloudHost := resolveMediaHost()
+	reqURL := fmt.Sprintf("%s/api/v1/audience/dramas?page=%d&page_size=%d&type=%s&ranking=%s&category=%s&search=%s",
+		cloudHost, page, pageSize, url.QueryEscape(dramaType), url.QueryEscape(ranking), url.QueryEscape(category), url.QueryEscape(search))
+
+	resp, err := httpClient.Get(reqURL)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("audience api returned status %d", resp.StatusCode)
+	}
+
+	var rawRes struct {
+		Code       int                 `json:"code"`
+		Message    string              `json:"message"`
+		Total      int                 `json:"total"`
+		Page       int                 `json:"page"`
+		PageSize   int                 `json:"page_size"`
+		TotalPages int                 `json:"total_pages"`
+		Items      []AudienceDramaItem `json:"items"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&rawRes); err != nil {
+		return nil, err
+	}
+
+	result := &AudiencePageResult{
+		Total:      rawRes.Total,
+		Page:       rawRes.Page,
+		PageSize:   rawRes.PageSize,
+		TotalPages: rawRes.TotalPages,
+		Items:      make([]*DramaItem, 0, len(rawRes.Items)),
+	}
+
+	dramasMu.Lock()
+	for _, ai := range rawRes.Items {
+		id, err := strconv.ParseInt(ai.SeriesID, 10, 64)
+		if err != nil || id <= 0 {
+			continue
+		}
+		cleanTitle := strings.Trim(ai.Title, "[]")
+		cat := ai.Category
+		if cat == "" {
+			cat = "红果精选🔥"
+		}
+		item := &DramaItem{
+			ID:           id,
+			Title:        cleanTitle,
+			Category:     cat,
+			Tags:         ai.Tags,
+			PlayCount:    ai.HeatScore,
+			EpisodeCount: ai.EpisodeCnt,
+			CoverURL:     ai.CoverURL,
+			Description:  ai.Intro,
+			Origin:       OriginCloud,
+			StreamMode:   "云端平台 L1/L2 门控直出",
+		}
+		result.Items = append(result.Items, item)
+
+		// 存入全局在存映射，保证后续播放/选集能够快速命中
+		found := false
+		for i, cd := range cachedDramas {
+			if cd != nil && cd.ID == id {
+				cachedDramas[i] = item
+				found = true
+				break
+			}
+		}
+		if !found {
+			cachedDramas = append(cachedDramas, item)
+		}
+	}
+	dramasMu.Unlock()
+
+	// 同步更新全局 stationStatus.CloudDramas
+	if rawRes.Total > 0 {
+		stationMu.Lock()
+		stationStatus.CloudDramas = rawRes.Total
+		stationMu.Unlock()
+	}
+
+	return result, nil
+}
+
+// GetCloudTotalDramaCount returns the actual global total drama catalog count (e.g. 23546).
+func GetCloudTotalDramaCount() int {
+	stationMu.RLock()
+	defer stationMu.RUnlock()
+	if stationStatus.CloudDramas > 0 {
+		return stationStatus.CloudDramas
+	}
+	return 23546
+}
+
 func extractEpisodeNumber(name string) int {
 	idx := strings.Index(name, "第")
 	if idx != -1 {

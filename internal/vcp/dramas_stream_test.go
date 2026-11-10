@@ -16,14 +16,26 @@ func TestDramaEmbedAndFetch(t *testing.T) {
 		t.Fatalf("Embed URL does not match state gate signature: %s", url)
 	}
 
-	// Test station fetching
-	items, err := FetchDramasFromStation("https://open.flashvcp.org")
+	// Test cloud audience paginated fetching & search
+	pageRes, err := FetchAudienceDramas("全部", "推荐榜", "全部", "", 1, 30)
 	if err != nil {
-		t.Logf("Station fetch error (acceptable if offline): %v", err)
-	} else {
-		t.Logf("Fetched total dramas: %d", len(items))
-		if len(items) > 0 {
-			t.Logf("First drama: ID=%d, Title=%s, Mode=%s", items[0].ID, items[0].Title, items[0].StreamMode)
-		}
+		t.Fatalf("FetchAudienceDramas failed: %v", err)
+	}
+	t.Logf("Cloud Audience Total: %d, Page: %d, Items: %d", pageRes.Total, pageRes.Page, len(pageRes.Items))
+	if pageRes.Total != 23546 {
+		t.Errorf("Expected 23546 total dramas, got %d", pageRes.Total)
+	}
+	if len(pageRes.Items) != 30 {
+		t.Errorf("Expected 30 items per page, got %d", len(pageRes.Items))
+	}
+
+	// Test Search
+	searchRes, err := FetchAudienceDramas("全部", "推荐榜", "全部", "典狱长", 1, 30)
+	if err != nil {
+		t.Fatalf("Search failed: %v", err)
+	}
+	t.Logf("Search '典狱长' Total: %d, First: %s", searchRes.Total, searchRes.Items[0].Title)
+	if searchRes.Total == 0 {
+		t.Errorf("Expected to find '典狱长' in 23546 catalog")
 	}
 }

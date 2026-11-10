@@ -1,7 +1,9 @@
-﻿package app
+package app
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -123,7 +125,20 @@ func (a *app) dramasHall(c *ui.Context) {
 		a.dramaRanking = "推荐榜"
 	}
 
-	filtered := vcp.FilterDramasTaxonomy(a.dramaType, a.dramaRanking, a.dramaCategory, a.dramaQuery)
+	// 状态驱动：当分类、榜单、题材标签或搜索词变化时，向云端拉取第 1 页
+	currentKey := fmt.Sprintf("%s|%s|%s|%s", a.dramaType, a.dramaRanking, a.dramaCategory, strings.TrimSpace(a.dramaQuery))
+	if a.dramaLastQueryKey != currentKey || (len(a.dramaLoadedItems) == 0 && !a.dramaLoading) {
+		a.dramaLastQueryKey = currentKey
+		a.dramaPage = 1
+		a.dramaLoading = true
+		go a.fetchDramaCatalog(a.dramaType, a.dramaRanking, a.dramaCategory, a.dramaQuery, 1, false)
+	}
+
+	// 优先呈现云端流式已加载剧目，初次载入时以本地种子秒开呈现
+	displayList := a.dramaLoadedItems
+	if len(displayList) == 0 {
+		displayList = vcp.FilterDramasTaxonomy(a.dramaType, a.dramaRanking, a.dramaCategory, a.dramaQuery)
+	}
 
 	ui.Column(c.Key("hall-view")).Gap(14).Children(func() {
 		// Tier 1: Main Type Tabs (全部 | 漫剧 | 真人剧 | AI剧 | 演员) - 对齐站长端默认栏目
@@ -189,9 +204,14 @@ func (a *app) dramasHall(c *ui.Context) {
 			}
 
 			ui.Spacer(c)
-			countLabel := fmt.Sprintf("共 %d 部精选短剧", len(filtered))
+			totalCount := a.dramaTotalCount
+			if totalCount <= 0 {
+				totalCount = vcp.GetCloudTotalDramaCount()
+			}
+			totalFmt := formatNumber(totalCount)
+			countLabel := fmt.Sprintf("共 %s 部短剧", totalFmt)
 			if a.dramaQuery != "" || (a.dramaCategory != "" && a.dramaCategory != "全部") || (a.dramaType != "" && a.dramaType != "全部") {
-				countLabel = fmt.Sprintf("过滤呈现 %d 部短剧", len(filtered))
+				countLabel = fmt.Sprintf("呈现 %d / %s 部短剧", len(displayList), totalFmt)
 			}
 			ui.Text(c, countLabel).FontSize(12).TextColor(p.faint)
 		})
@@ -225,26 +245,57 @@ func (a *app) dramasHall(c *ui.Context) {
 		})
 
 		// Hero Featured Banner (when on "全部" and no search query)
-		if (a.dramaCategory == "" || a.dramaCategory == "全部") && a.dramaQuery == "" && (a.dramaType == "" || a.dramaType == "全部") && len(filtered) > 0 {
-			hero := filtered[0]
+		if (a.dramaCategory == "" || a.dramaCategory == "全部") && a.dramaQuery == "" && (a.dramaType == "" || a.dramaType == "全部") && len(displayList) > 0 {
+			hero := displayList[0]
 			a.dramaHeroBanner(c, hero)
 		}
 
 		// Drama Cards Grid (Responsive multi-column standard grid)
-		if len(filtered) == 0 {
+		if len(displayList) == 0 {
 			ui.Box(c).Height(180).Center().Children(func() {
-				ui.Text(c, "未找到符合条件的剧目，换个分类或榜单试试吧").FontSize(14).TextColor(p.muted)
+				if a.dramaLoading {
+					ui.Text(c, "正在从云端检索海量剧目...").FontSize(14).TextColor(p.muted)
+				} else {
+					ui.Text(c, "未找到符合条件的剧目，换个关键词或分类试试吧").FontSize(14).TextColor(p.muted)
+				}
 			})
 			return
 		}
 
 		cols := a.columns(c, 190)
 		ui.Grid(c.Key("drama-grid")).Columns(cols).GapX(18).GapY(28).Children(func() {
-			for _, item := range filtered {
+			for _, item := range displayList {
 				drama := item
 				a.dramaCard(c, drama)
 			}
 		})
+
+		// Infinite Pagination / Load More Bar
+		if len(displayList) < a.dramaTotalCount && a.dramaTotalCount > len(displayList) {
+			ui.Row(c.Key("load-more-row")).Fill().Center().Padding(18, 0, 30, 0).Children(func() {
+				btnText := fmt.Sprintf("加载更多短剧 (已载入 %d / 共 %s 部)", len(displayList), formatNumber(a.dramaTotalCount))
+				if a.dramaLoading {
+					btnText = "正在从云端货架加载中..."
+				}
+				btn := ui.ButtonBase(c.Key("btn-load-more")).Height(38).PaddingX(24).Radius(999).
+					Background(p.card).Border(1, p.hairline).FocusRing(false).Label("加载更多")
+				if btn.Hovered() {
+					btn.Background(p.hover)
+				}
+				btn.Children(func() {
+					ui.Text(c, btnText).FontSize(13).FontWeight(600).TextColor(p.text)
+				})
+				if btn.Clicked() && !a.dramaLoading {
+					a.dramaLoading = true
+					nextPage := a.dramaPage + 1
+					go a.fetchDramaCatalog(a.dramaType, a.dramaRanking, a.dramaCategory, a.dramaQuery, nextPage, true)
+				}
+			})
+		} else if len(displayList) > 0 {
+			ui.Row(c.Key("all-loaded-row")).Fill().Center().Padding(18, 0, 30, 0).Children(func() {
+				ui.Text(c, fmt.Sprintf("已全部呈现 %s 部短剧", formatNumber(a.dramaTotalCount))).FontSize(12).TextColor(p.faint)
+			})
+		}
 	})
 }
 
@@ -963,4 +1014,54 @@ func (a *app) toggleDramaPlay() {
 	if drama != nil {
 		a.startDramaEpisode(drama, a.activeEpisodeIndex)
 	}
+}
+
+// formatNumber formats an integer with comma thousands separators (e.g. 23546 -> "23,546").
+func formatNumber(n int) string {
+	if n < 1000 {
+		return strconv.Itoa(n)
+	}
+	s := strconv.Itoa(n)
+	var res []byte
+	l := len(s)
+	for i := 0; i < l; i++ {
+		if i > 0 && (l-i)%3 == 0 {
+			res = append(res, ',')
+		}
+		res = append(res, s[i])
+	}
+	return string(res)
+}
+
+// fetchDramaCatalog asynchronously queries the Cloud Platform Audience API for paginated/searched dramas.
+func (a *app) fetchDramaCatalog(dramaType, ranking, category, query string, page int, appendMode bool) {
+	res, err := vcp.FetchAudienceDramas(dramaType, ranking, category, query, page, 30)
+	if err == nil && res != nil {
+		a.dramaTotalCount = res.Total
+		a.dramaPage = res.Page
+		a.dramaTotalPages = res.TotalPages
+		if appendMode {
+			seen := make(map[int64]bool)
+			for _, it := range a.dramaLoadedItems {
+				if it != nil {
+					seen[it.ID] = true
+				}
+			}
+			for _, it := range res.Items {
+				if it != nil && !seen[it.ID] {
+					seen[it.ID] = true
+					a.dramaLoadedItems = append(a.dramaLoadedItems, it)
+				}
+			}
+		} else {
+			a.dramaLoadedItems = res.Items
+		}
+	} else if !appendMode && len(a.dramaLoadedItems) == 0 {
+		// Fallback to local taxonomy filter if network error
+		filtered := vcp.FilterDramasTaxonomy(dramaType, ranking, category, query)
+		a.dramaLoadedItems = filtered
+		a.dramaTotalCount = len(filtered)
+	}
+	a.dramaLoading = false
+	a.redraw()
 }

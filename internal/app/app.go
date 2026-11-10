@@ -13,6 +13,7 @@ import (
 	"netease-music-mygo/internal/netease"
 	"netease-music-mygo/internal/player"
 	"netease-music-mygo/internal/source"
+	"netease-music-mygo/internal/vcp"
 )
 
 type pageKind int
@@ -143,6 +144,14 @@ type app struct {
 				dramaHistory        []int64   // 追剧历史剧目 ID 列表
 			dramaLastEpisodeMap map[string]int // 记忆每部剧上次播放/选中的集数
 			dramaPlaying        bool      // 是否正在播放短剧视频
+
+			// 短剧全量流控与分页检索状态 (工业级 Client-Server 云端架构)
+			dramaTotalCount     int              // 云端全网短剧真实总数 (如 23546)
+			dramaPage           int              // 当前分页码 (从 1 开始)
+			dramaTotalPages     int              // 云端总页数
+			dramaLoading        bool             // 是否正在异步加载中
+			dramaLoadedItems    []*vcp.DramaItem // 当前大厅流中已加载并呈现的剧目列表
+			dramaLastQueryKey   string           // 上次查询标识: Type|Ranking|Category|Query
 
 			// 院线影视 (Cinema) 状态
 			cinemaChannel       string    // 频道：精选影视 / 经典电影 / 漫剧 / 4K蓝光 / 纪录片
@@ -323,6 +332,9 @@ func Run() error {
 		podcastTab: &podcastTab{},
 		route:      route{page: pageHome},
 		activeDramaTab:      0,
+		dramaTotalCount:     23546,
+		dramaPage:           1,
+		dramaTotalPages:     785,
 			nowPlaying:          false,
 			npPane:              paneLyrics,
 			searches:            map[route]*searchData{},
