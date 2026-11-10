@@ -58,37 +58,8 @@ func GetDramaEpisodeEmbedURL(drama *DramaItem, epIndex int) string {
 	cleanTitle := strings.Trim(drama.Title, "[]")
 	title := fmt.Sprintf("%s - 第%d集", cleanTitle, epNum)
 
-	// 1. 方案 A 客户端分布式直拉管线 (官方 1080P CDN 直连，免疫风控)
+	// 1. 方案 A 客户端分布式直拉管线 (官方 1080P CDN 直连与即时解密通道)
 	if drama.ID > 0 {
-		seriesIDStr := fmt.Sprintf("%d", drama.ID)
-		// 护城河 1: 内存 TTL 缓存快速命中 (0ms 秒开)
-		if cached, ok := globalTTLCache.Get(seriesIDStr, epNum); ok && cached != nil {
-			if playURL := cached.Streams["1080p"]; playURL != "" {
-				// 异步触发下一集首包 1MB 预取
-				if nextCached, okNext := globalTTLCache.Get(seriesIDStr, epNum+1); okNext && nextCached != nil {
-					PrefetchNextEpisodeSegment(nextCached.Streams["1080p"])
-				}
-				return fmt.Sprintf("%s/player/embed?src=%s&title=%s&type=mp4&autoplay=1&drama_id=%d&ep=%d",
-					playerHost, url.QueryEscape(playURL), url.QueryEscape(title), drama.ID, epNum)
-			}
-		}
-
-		// 护城河 2: 本地分布式取流调度
-		streamRes, err := ResolveLocalDramaStream(drama.ID, epNum, "")
-		if err == nil && streamRes != nil && streamRes.Streams["1080p"] != "" {
-			playURL := streamRes.Streams["1080p"]
-			// 护城河 3: 双缓冲静默预取下一集首包 1MB
-			go func() {
-				nextRes, nextErr := ResolveLocalDramaStream(drama.ID, epNum+1, "")
-				if nextErr == nil && nextRes != nil && nextRes.Streams["1080p"] != "" {
-					PrefetchNextEpisodeSegment(nextRes.Streams["1080p"])
-				}
-			}()
-			return fmt.Sprintf("%s/player/embed?src=%s&title=%s&type=mp4&autoplay=1&drama_id=%d&ep=%d",
-				playerHost, url.QueryEscape(playURL), url.QueryEscape(title), drama.ID, epNum)
-		}
-
-		// 3. 兜底传入 drama_id 和 ep 给内嵌播放内核
 		return fmt.Sprintf("%s/player/embed?drama_id=%d&ep=%d&title=%s&autoplay=1",
 			playerHost, drama.ID, epNum, url.QueryEscape(title))
 	}
