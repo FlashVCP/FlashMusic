@@ -10,6 +10,89 @@ import (
 	"time"
 )
 
+// A recovered media application must never activate the cache runtime for a cache start.
+func TestCacheStartRejectsRecoveredMediaBinding(t *testing.T) {
+	c, a := testController(t, "APPROVED")
+	a.capability = "MEDIA_LIVEKIT"
+	if err := c.Start(t.Context()); err == nil || a.starts != 0 || c.Status().LeaseID != "" || c.Status().Stage == "APPROVED" {
+		t.Fatalf("started cache for a media application: %v %+v", err, c.Status())
+	}
+}
+
+// The desktop can submit a media request even when Cloud reports the node ineligible for the workload.
+func TestMediaApplyAndReadCloudDecision(t *testing.T) {
+	c, a := testController(t, "IDENTITY_VERIFIED")
+	a.unbound = true
+	if err := c.ApplyFor(t.Context(), "someone", "example-password", LiveKit); err != nil {
+		t.Fatal(err)
+	}
+	got := c.Status()
+	if !a.submitted || got.Workload != LiveKit || got.Capabilities != LiveKit || got.Eligibility != "INELIGIBLE" || got.Reasons != "MEDIA_CERTIFICATION_REQUIRED" || got.Stage != "SUBMITTED" || got.Transport != "TCP_TLS" || a.claimMode != "" {
+		t.Fatalf("lost requested media admission or cloud decision: %+v", got)
+	}
+	a.state = "PROBING"
+	if err := c.CheckLiveKit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got = c.Status()
+	if got.ProofID != "proof1" || got.ProfileID != "profile1" || got.Mode != "ICE_P2P" || got.Transport != "UDP_ICE" ||
+		got.Eligibility != "INELIGIBLE" || got.Stage != "PROBING" || !a.closed || a.starts != 0 {
+		t.Fatalf("misrepresented media evidence or leaked child: %+v", got)
+	}
+}
+
+// A refused ICE command or unexpected TCP result must never fall back to cache or display ICE eligibility.
+func TestCheckLiveKitNoFallback(t *testing.T) {
+	for _, mismatch := range []string{"ice-refused", "ice-returned-tls"} {
+		t.Run(mismatch, func(t *testing.T) {
+			c, a := testController(t, "PROBING")
+			a.capability, a.invalid = LiveKit, mismatch
+			err := c.CheckLiveKit(t.Context())
+			st := c.Status()
+			if err == nil || st.Stage != "PROBING" || st.Eligibility != "" || st.LeaseID != "" || a.starts != 0 || !a.closed {
+				t.Fatalf("unsupported ICE check became media eligibility: %v %+v", err, st)
+			}
+			if mismatch == "ice-refused" && !strings.Contains(st.Error, "CONNECTIVITY_ICE_CHECK_FAILED") {
+				t.Fatalf("lost actual check failure: %v", err)
+			}
+			if mismatch == "ice-returned-tls" && (st.Mode != "IPV6_DIRECT" || st.Transport != "TCP_TLS") {
+				t.Fatalf("lost actual transport: %+v", st)
+			}
+		})
+	}
+}
+
+// A failed or stale media check cannot retain a previously displayed positive decision or acquire a lease.
+func TestMediaCheckFencesStaleOrForeignDecision(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a := testController(t, "APPROVED")
+		a.capability = LiveKit
+		a.invalid = "eligible-short"
+		if err := c.CheckLiveKit(t.Context()); err != nil || c.Status().Eligibility != "ELIGIBLE" || a.starts != 0 {
+			t.Fatalf("failed to expose fresh capacity decision: %v %+v", err, c.Status())
+		}
+		time.Sleep(time.Second)
+		if c.Status().Eligibility != "EXPIRED" {
+			t.Fatal("retained expired workload judgement")
+		}
+		a.invalid = "foreign-profile"
+		if err := c.CheckLiveKit(t.Context()); err == nil || c.Status().Eligibility != "" || a.starts != 0 {
+			t.Fatalf("displayed unrelated capacity profile: %v %+v", err, c.Status())
+		}
+	})
+}
+
+// Retrying with another workload leaves the original binding intact and never silently submits it.
+func TestApplyRejectsMismatchingExistingCache(t *testing.T) {
+	c, a := testController(t, "IDENTITY_VERIFIED")
+	if err := c.ApplyFor(t.Context(), "someone", "example-password", LiveKit); err == nil || a.created || a.submitted || a.registered || a.reads != 0 {
+		t.Fatal("retried unrelated cache application as live media")
+	}
+	if st := c.Status(); st.Capabilities != SegmentCache || st.Workload != LiveKit {
+		t.Fatalf("operator cannot identify the binding: %+v", st)
+	}
+}
+
 // Concurrent first use and later retries must select the same complete key.
 func TestApplicationKeyFirstPublication(t *testing.T) {
 	root := t.TempDir()
@@ -160,6 +243,7 @@ func TestFirstAdmissionProofMismatch(t *testing.T) {
 }
 
 type fixtureAgent struct {
+	capability, claimMode                                                         string
 	reads                                                                         int
 	state, invalid                                                                string
 	started, closed, badPreflight, login, submitted, created, registered, unbound bool
@@ -182,7 +266,20 @@ func (a *fixtureAgent) call(ctx context.Context, op string, p params) (reply, er
 	if a.closed {
 		return reply{}, errors.New("CLOSED")
 	}
-	application := &application{ApplicationID: "app1", NodeID: "node1", SubjectID: "owner1", TenantID: "tenant1", State: a.state, Version: "1", EcosystemSourceID: "flashmusic", ChannelID: "desktop"}
+	if op == "create" {
+		a.capability = p.workload
+	}
+	if op == "claim" {
+		a.claimMode = p.mode
+		if p.mode == "ICE_P2P" && a.invalid == "ice-refused" {
+			return reply{}, errors.New("CONNECTIVITY_ICE_CHECK_FAILED")
+		}
+	}
+	capability := a.capability
+	if capability == "" {
+		capability = "MEDIA_SEGMENT_CACHE"
+	}
+	application := &application{ApplicationID: "app1", NodeID: "node1", SubjectID: "owner1", TenantID: "tenant1", State: a.state, AdmissionState: a.state, Capabilities: []string{capability}, Version: "1", EcosystemSourceID: "flashmusic", ChannelID: "desktop"}
 	b := &binding{ApplicationID: "app1", NodeID: "node1", KeyID: "key1"}
 	e := &environment{Scope: "LOCAL_PREFLIGHT", ObservedAt: time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano), ValidUntil: time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano), Checks: map[string]check{}}
 	for _, k := range []string{"network", "configuration", "cpu", "disk", "directory", "power", "version", "sleep"} {
@@ -192,13 +289,28 @@ func (a *fixtureAgent) call(ctx context.Context, op string, p params) (reply, er
 		delete(e.Checks, "disk")
 	}
 	until := time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano)
-	proof := &connectivity{Status: "VERIFIED", NodeID: "node1", BootID: "boot1", KeyID: "key1", ChallengeID: "challenge1", ControlSessionID: "session1", ProofID: "proof1", ProfileID: "profile1", Profile: map[string]any{"profileId": "profile1"}, ValidUntil: until}
+	profile := &capabilityProfile{NodeID: "node1", BootID: "boot1", ProfileID: "profile1", ValidUntil: until}
+	profile.Connectivity.ProofID, profile.Connectivity.Mode = "proof1", "IPV6_DIRECT"
+	profile.Control.State, profile.Control.ObservedUntil = "CONNECTED", until
+	profile.Workloads = map[string]workloadEligibility{LiveKit: {ReasonCodes: []string{"MEDIA_CERTIFICATION_REQUIRED"}}}
+	proof := &connectivity{Status: "VERIFIED", NodeID: "node1", BootID: "boot1", KeyID: "key1", ChallengeID: "challenge1", ControlSessionID: "session1", ProofID: "proof1", ProfileID: "profile1", Profile: profile, ValidUntil: until}
+	proof.Proof = &connectivityProof{ProofID: "proof1", NodeID: "node1", BootID: "boot1", KeyID: "key1", ChallengeID: "challenge1", Mode: "IPV6_DIRECT", Transport: "TCP_TLS", VerificationState: "VERIFIED", ValidUntil: until}
+	if a.claimMode == "ICE_P2P" && a.invalid != "ice-returned-tls" {
+		proof.Proof.Mode, proof.Proof.Transport, profile.Connectivity.Mode = "ICE_P2P", "UDP_ICE", "ICE_P2P"
+	}
+	if a.invalid == "eligible-short" {
+		profile.Workloads[LiveKit] = workloadEligibility{Eligible: true}
+		profile.Control.ObservedUntil = time.Now().Add(500 * time.Millisecond).Format(time.RFC3339Nano)
+	}
+	if a.invalid == "foreign-profile" {
+		profile.BootID = "other-boot"
+	}
 	if a.invalid == "wrong-key" {
 		proof.KeyID = "key2"
 	}
 	if a.invalid == "refreshed" && a.started {
 		proof.ProfileID = "profile2"
-		proof.Profile["profileId"] = "profile2"
+		proof.Profile.ProfileID = "profile2"
 	}
 	r := reply{Runtime: &runtimeSnapshot{OwnerID: "owner1", NodeID: "node1", BootID: "boot1", Available: true, Admitted: true, State: "IDLE", Environment: e, Connectivity: proof}, Snapshot: snapshot{NodeID: "node1", State: "CONNECTED", Transport: "flashvcp-cloud", ObservedUntil: until}}
 	switch op {

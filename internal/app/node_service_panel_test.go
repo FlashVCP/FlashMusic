@@ -10,6 +10,32 @@ import (
 	"netease-music-mygo/internal/nodesession"
 )
 
+// Selecting real-time media dispatches a Cloud decision check and disables cache sharing.
+func TestNodeServiceMediaSelection(t *testing.T) {
+	if !nodesession.Available {
+		t.Skip("node operations require the local SDK")
+	}
+	a := newTestApp()
+	t.Setenv("FLASHMUSIC_NODE_AGENT_EXE", "")
+	defer a.closeNodeService()
+	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
+	if err := view.Click("实时媒体"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click("检查审核并启动"); err != nil {
+		t.Fatal(err)
+	}
+	if a.nodeService.message != "" {
+		t.Fatal("media selection dispatched cache startup")
+	}
+	if err := view.Click("读取云端判定"); err != nil {
+		t.Fatal(err)
+	}
+	if a.nodeService.message == "" {
+		t.Fatal("media decision check was disabled")
+	}
+}
+
 // An ordinary build exposes the SDK availability notice and cannot dispatch an agent operation.
 func TestNodeServiceUnavailableBuild(t *testing.T) {
 	if nodesession.Available {

@@ -5,21 +5,34 @@ package nodesession
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 )
 
+const (
+	SegmentCache = "MEDIA_SEGMENT_CACHE"
+	LiveKit      = "MEDIA_LIVEKIT"
+)
+
 type Status struct {
-	Stage, NodeID, ApplicationID, SessionID, LeaseID, Error string
-	validUntil                                              time.Time
+	Stage, NodeID, ApplicationID, SessionID, LeaseID, Error   string
+	Workload, Capabilities, AdmissionState                    string
+	Eligibility, Reasons, Mode, Transport, ProofID, ProfileID string
+	evidenceUntil                                             time.Time
+	validUntil                                                time.Time
 }
 
 type agent interface {
 	call(context.Context, string, params) (reply, error)
 	close(context.Context) error
 }
-type params struct{ username, password, id, version, key string }
+type params struct{ username, password, id, version, key, workload, mode string }
 type binding struct{ ApplicationID, NodeID, KeyID string }
-type application struct{ ApplicationID, NodeID, SubjectID, TenantID, EcosystemSourceID, ChannelID, State, Version string }
+type application struct {
+	ApplicationID, NodeID, SubjectID, TenantID, EcosystemSourceID, ChannelID, State, AdmissionState, Version string
+	Capabilities                                                                                             []string
+}
 type portal struct {
 	Authenticated       bool
 	SubjectID, TenantID string
@@ -31,8 +44,55 @@ type environment struct {
 }
 type connectivity struct {
 	Status, NodeID, BootID, KeyID, ChallengeID, ControlSessionID, ProofID, ProfileID, ValidUntil string
-	Profile                                                                                      map[string]any
+	Proof                                                                                        *connectivityProof
+	Profile                                                                                      *capabilityProfile
 }
+type connectivityProof struct{ ProofID, ChallengeID, NodeID, BootID, KeyID, VerificationState, Mode, Transport, ValidUntil string }
+type workloadEligibility struct {
+	Eligible    bool
+	ReasonCodes []string
+}
+type capabilityProfile struct {
+	NodeID, BootID, ProfileID, ValidUntil string
+	Control                               struct{ State, ObservedUntil string }
+	Connectivity                          struct{ ProofID, Mode string }
+	Workloads                             map[string]workloadEligibility
+}
+
+// The workload row is a Cloud capacity decision. A runtime lease and an actual room are separate evidence.
+func (s *Status) observeLiveKit(p *connectivity) error {
+	profile, proof := p.Profile, p.Proof
+	if profile == nil || proof == nil || p.Status != "VERIFIED" || proof.VerificationState != "VERIFIED" ||
+		profile.NodeID != p.NodeID || profile.BootID != p.BootID || profile.ProfileID != p.ProfileID ||
+		proof.ProofID != p.ProofID || profile.Connectivity.ProofID != p.ProofID ||
+		proof.ChallengeID != p.ChallengeID || proof.NodeID != p.NodeID || proof.BootID != p.BootID || proof.KeyID != p.KeyID ||
+		profile.Control.State != "CONNECTED" || profile.Connectivity.Mode != proof.Mode {
+		return errors.New("NODE_LIVEKIT_EVIDENCE_MISMATCH")
+	}
+	row, ok := profile.Workloads[LiveKit]
+	if !ok {
+		return errors.New("NODE_LIVEKIT_DECISION_MISSING")
+	}
+	var until time.Time
+	for _, value := range []string{p.ValidUntil, profile.ValidUntil, proof.ValidUntil, profile.Control.ObservedUntil} {
+		d, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil || !d.After(time.Now()) {
+			return errors.New("NODE_LIVEKIT_EVIDENCE_EXPIRED")
+		}
+		if until.IsZero() || d.Before(until) {
+			until = d
+		}
+	}
+	s.Eligibility = "INELIGIBLE"
+	if row.Eligible {
+		s.Eligibility = "ELIGIBLE"
+	}
+	s.Reasons = strings.Join(row.ReasonCodes, "、")
+	s.Mode, s.Transport, s.ProofID, s.ProfileID = proof.Mode, proof.Transport, p.ProofID, p.ProfileID
+	s.evidenceUntil = until
+	return nil
+}
+
 type grant struct{ NodeID, OwnerID, BootID, LeaseID, ProofID, ProfileID, Workload, CapabilityGrantID, ExpiresAt string }
 type runtimeSnapshot struct {
 	OwnerID, NodeID, BootID, State string
@@ -76,13 +136,20 @@ func boundRuntime(r reply) bool {
 	return v != nil && v.Available && v.OwnerID != "" && v.OwnerID != "local-preflight" && v.BootID != "" && v.NodeID != "" && s.State == "CONNECTED" && s.Transport == "flashvcp-cloud" && s.NodeID == v.NodeID && future(s.ObservedUntil)
 }
 func verifyApplication(app *application, b *binding, owner, tenant string) error {
-	if app == nil || b == nil || b.ApplicationID == "" || b.NodeID == "" || b.KeyID == "" || app.ApplicationID != b.ApplicationID || app.NodeID != b.NodeID || app.SubjectID != owner || app.TenantID == "" || tenant != "" && app.TenantID != tenant || app.EcosystemSourceID != "flashmusic" || app.ChannelID != "desktop" || app.State == "" || app.Version == "" {
+	if app == nil || b == nil || b.ApplicationID == "" || b.NodeID == "" || app.ApplicationID != b.ApplicationID || app.NodeID != b.NodeID || app.SubjectID != owner || app.TenantID == "" || tenant != "" && app.TenantID != tenant || app.EcosystemSourceID != "flashmusic" || app.ChannelID != "desktop" || app.State == "" || app.Version == "" {
 		return errors.New("NODE_APPLICATION_BINDING_MISMATCH")
 	}
 	return nil
 }
-func verifyProof(ctx context.Context, a agent, b *binding, boot string) (*connectivity, error) {
-	r, err := a.call(ctx, "claim", params{})
+
+func (a *application) checkWorkload(workload string) error {
+	if !slices.Contains(a.Capabilities, workload) {
+		return errors.New("云端当前申请未包含 " + workload + "；请选回原申请业务，或使用独立状态目录申请")
+	}
+	return nil
+}
+func verifyProof(ctx context.Context, a agent, b *binding, boot, mode string) (*connectivity, error) {
+	r, err := a.call(ctx, "claim", params{mode: mode})
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +195,7 @@ func (s *session) live(ctx context.Context, a agent, r reply) (Status, error) {
 		return Status{}, errors.New("NODE_RUNTIME_NOT_SHARING")
 	}
 	g := r.Runtime.Grant
-	if g != nil && (g.Workload != "MEDIA_SEGMENT_CACHE" || g.CapabilityGrantID == "") {
+	if g != nil && (g.Workload != SegmentCache || g.CapabilityGrantID == "") {
 		return Status{}, errors.New("NODE_RUNTIME_WORKLOAD_DENIED")
 	}
 	if g == nil || g.OwnerID != s.owner || g.NodeID != s.node || g.BootID != s.boot || g.LeaseID == "" || (s.lease != "" && s.lease != g.LeaseID) || !future(g.ExpiresAt) || g.ProofID != s.proof.ProofID || g.ProfileID == "" {
@@ -154,5 +221,5 @@ func (s *session) live(ctx context.Context, a agent, r reply) (Status, error) {
 			deadline = v
 		}
 	}
-	return Status{Stage: "SHARING", ApplicationID: s.app, NodeID: s.node, SessionID: s.proof.ControlSessionID, LeaseID: g.LeaseID, validUntil: deadline}, nil
+	return Status{Stage: "SHARING", ApplicationID: s.app, NodeID: s.node, Workload: g.Workload, SessionID: s.proof.ControlSessionID, LeaseID: g.LeaseID, validUntil: deadline}, nil
 }

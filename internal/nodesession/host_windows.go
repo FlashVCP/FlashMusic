@@ -14,8 +14,8 @@ import (
 )
 
 const Available = true
-const manifestSHA = "1593e0c036db6ce9cb430ef8a0cff99962f971985fe048138c96bf4fe9f7d3b9"
-const sourceCommit = "53ffe81c6431ed0c62f9abd973d4154dbe7864a1"
+const manifestSHA = "572dd3233c65decc044d94cdebe70697df72a67e37d4b4d96b030d142cdc5678"
+const sourceCommit = "f3db4d2a362e5e6b30b988dd450e5e9d8d1455bd"
 
 type sdkAgent struct{ client *host.Client }
 
@@ -49,7 +49,7 @@ func (a *sdkAgent) call(ctx context.Context, op string, p params) (reply, error)
 	case "login":
 		d, err = c.LoginPortal(ctx, p.username, p.password)
 	case "create":
-		d, err = c.CreateApplication(ctx, "HOUSEHOLD", []v2.CapabilityWorkload{"MEDIA_SEGMENT_CACHE"}, p.key)
+		d, err = c.CreateApplication(ctx, "HOUSEHOLD", []v2.CapabilityWorkload{v2.CapabilityWorkload(p.workload)}, p.key)
 	case "register":
 		d, err = c.RegisterIdentity(ctx, p.id)
 	case "binding":
@@ -61,7 +61,11 @@ func (a *sdkAgent) call(ctx context.Context, op string, p params) (reply, error)
 	case "submit":
 		d, err = c.SubmitApplication(ctx, p.id, v2.NodeAgentHostApplicationSubmitInput{ActionId: p.key, ExpectedVersion: p.version})
 	case "claim":
-		d, err = c.ConnectivityClaim(ctx)
+		if p.mode == "" {
+			d, err = c.ConnectivityClaim(ctx)
+		} else {
+			d, err = c.ConnectivityClaimFor(ctx, v2.ConnectivityMode(p.mode))
+		}
 	case "proof":
 		d, err = c.ConnectivityStatus(ctx, p.id)
 	case "start":

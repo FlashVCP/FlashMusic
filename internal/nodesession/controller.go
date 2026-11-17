@@ -35,6 +35,10 @@ func (c *Controller) Status() Status {
 	c.mu.RLock()
 	s := c.st
 	c.mu.RUnlock()
+	if s.Eligibility != "" && !s.evidenceUntil.After(time.Now()) {
+		s.Eligibility = "EXPIRED"
+		s.Reasons = ""
+	}
 	if s.Stage == "SHARING" && !s.validUntil.After(time.Now()) {
 		s.Stage = "DISCONNECTED"
 		s.LeaseID = ""
@@ -126,17 +130,29 @@ func (c *Controller) preflight(ctx context.Context, anonymous bool) error {
 	}
 	return checkPreflight(r)
 }
-func (c *Controller) read(ctx context.Context, b *binding, owner, tenant string) (*application, error) {
+func (c *Controller) read(ctx context.Context, b *binding, owner, tenant, workload string) (*application, error) {
 	r, err := c.command(ctx, "read", params{id: b.ApplicationID})
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyApplication(r.Application, b, owner, tenant); err != nil {
-		return nil, err
-	}
 	a := r.Application
-	c.publish(Status{Stage: a.State, ApplicationID: a.ApplicationID, NodeID: a.NodeID})
-	return a, nil
+	return a, c.confirmApplication(a, b, owner, tenant, workload)
+}
+
+func (c *Controller) confirmApplication(a *application, b *binding, owner, tenant, workload string) error {
+	if err := verifyApplication(a, b, owner, tenant); err != nil {
+		return err
+	}
+	st := c.Status()
+	st.Stage = a.State
+	err := a.checkWorkload(workload)
+	if err != nil {
+		st = Status{Stage: "WORKLOAD_MISMATCH"}
+	}
+	st.ApplicationID, st.NodeID = a.ApplicationID, a.NodeID
+	st.Workload, st.Capabilities, st.AdmissionState = workload, strings.Join(a.Capabilities, "、"), a.AdmissionState
+	c.publish(st)
+	return err
 }
 
 // The Agent owns the encrypted binding and identity. This random, nonsecret create key
@@ -187,18 +203,25 @@ func applicationKey(root string) (string, error) {
 }
 
 func (c *Controller) Apply(ctx context.Context, username, password string) error {
+	return c.ApplyFor(ctx, username, password, SegmentCache)
+}
+
+func (c *Controller) ApplyFor(ctx context.Context, username, password, workload string) error {
 	return c.operation(ctx, func(ctx context.Context) (err error) {
+		if workload != SegmentCache && workload != LiveKit {
+			return errors.New("NODE_APPLICATION_WORKLOAD_UNSUPPORTED")
+		}
 		if c.sharing != nil {
 			return errors.New("请先停止共享，再重新申请")
 		}
 		if strings.TrimSpace(username) == "" || password == "" {
 			return errors.New("请输入节点账户和密码")
 		}
+		c.publish(Status{Stage: "IDLE", Workload: workload})
 		if err = c.fresh(ctx); err != nil {
 			return err
 		}
 		defer func() { err = errors.Join(err, c.retire()) }()
-		c.publish(Status{Stage: "IDLE"})
 		if err = c.step(ctx, "initialize"); err != nil {
 			return err
 		}
@@ -224,7 +247,7 @@ func (c *Controller) Apply(ctx context.Context, username, password string) error
 			if e != nil {
 				return e
 			}
-			r, err = c.command(ctx, "create", params{key: key})
+			r, err = c.command(ctx, "create", params{key: key, workload: workload})
 			if err != nil {
 				return err
 			}
@@ -233,6 +256,13 @@ func (c *Controller) Apply(ctx context.Context, username, password string) error
 				return errors.New("NODE_APPLICATION_OWNER_MISMATCH")
 			}
 			b = &binding{ApplicationID: a.ApplicationID, NodeID: a.NodeID}
+			if err := c.confirmApplication(a, b, p.SubjectID, p.TenantID, workload); err != nil {
+				return err
+			}
+		} else if b.KeyID == "" {
+			if _, err := c.read(ctx, b, p.SubjectID, p.TenantID, workload); err != nil {
+				return err
+			}
 		}
 		if b.ApplicationID == "" || b.NodeID == "" {
 			return errors.New("NODE_BINDING_INCOMPLETE")
@@ -255,20 +285,28 @@ func (c *Controller) Apply(ctx context.Context, username, password string) error
 			return errors.New("NODE_BOUND_SESSION_MISMATCH")
 		}
 		boot := r.Runtime.BootID
-		a, err := c.read(ctx, b, p.SubjectID, p.TenantID)
+		a, err := c.read(ctx, b, p.SubjectID, p.TenantID, workload)
 		if err != nil {
 			return err
 		}
 		if a.State != "IDENTITY_VERIFIED" {
 			return admissionResult(a.State)
 		}
-		if _, err = verifyProof(ctx, c.active, b, boot); err != nil {
+		proof, err := verifyProof(ctx, c.active, b, boot, "")
+		if err != nil {
 			return err
+		}
+		if workload == LiveKit {
+			st := c.Status()
+			if err = st.observeLiveKit(proof); err != nil {
+				return err
+			}
+			c.publish(st)
 		}
 		if err = c.preflight(ctx, false); err != nil {
 			return err
 		}
-		a, err = c.read(ctx, b, p.SubjectID, p.TenantID)
+		a, err = c.read(ctx, b, p.SubjectID, p.TenantID, workload)
 		if err != nil {
 			return err
 		}
@@ -280,10 +318,9 @@ func (c *Controller) Apply(ctx context.Context, username, password string) error
 		if err != nil {
 			return err
 		}
-		if err = verifyApplication(r.Application, b, p.SubjectID, p.TenantID); err != nil {
+		if err = c.confirmApplication(r.Application, b, p.SubjectID, p.TenantID, workload); err != nil {
 			return err
 		}
-		c.publish(Status{Stage: r.Application.State, ApplicationID: b.ApplicationID, NodeID: b.NodeID})
 		return admissionResult(r.Application.State)
 	})
 }
@@ -296,19 +333,32 @@ func admissionResult(state string) error {
 }
 
 func (c *Controller) Start(ctx context.Context) error {
+	return c.checkBound(ctx, SegmentCache)
+}
+
+// CheckLiveKit reads Cloud evidence through the bound Agent. The pinned runtime only starts segment cache.
+func (c *Controller) CheckLiveKit(ctx context.Context) error {
+	return c.checkBound(ctx, LiveKit)
+}
+
+func (c *Controller) checkBound(ctx context.Context, workload string) error {
 	return c.operation(ctx, func(ctx context.Context) (err error) {
 		if c.sharing != nil {
+			if workload != SegmentCache {
+				return errors.New("请先停止当前缓存共享")
+			}
 			if err := c.refresh(ctx); err != nil {
 				return c.disconnect(err)
 			}
 			return nil
 		}
 		// Attach a new generation: an existing ADMISSION connection cannot issue a runtime grant.
+		c.publish(Status{Stage: "IDLE", Workload: workload})
 		if err = c.fresh(ctx); err != nil {
 			return err
 		}
 		defer func() {
-			if err != nil {
+			if err != nil || workload == LiveKit {
 				err = errors.Join(err, c.retire())
 			}
 		}()
@@ -328,16 +378,33 @@ func (c *Controller) Start(ctx context.Context) error {
 		if b == nil || b.NodeID != v.NodeID || b.KeyID == "" || b.ApplicationID == "" {
 			return errors.New("NODE_BINDING_INCOMPLETE")
 		}
-		a, err := c.read(ctx, b, v.OwnerID, "")
+		a, err := c.read(ctx, b, v.OwnerID, "", workload)
 		if err != nil {
 			return err
 		}
-		if a.State != "APPROVED" {
+		if workload == SegmentCache && a.State != "APPROVED" {
 			return fmt.Errorf("申请尚未获准共享：%s", a.State)
 		}
-		proof, err := verifyProof(ctx, c.active, b, v.BootID)
+		mode := ""
+		if workload == LiveKit {
+			mode = "ICE_P2P"
+		}
+		proof, err := verifyProof(ctx, c.active, b, v.BootID, mode)
 		if err != nil {
 			return err
+		}
+		if workload == LiveKit {
+			st := c.Status()
+			if err := st.observeLiveKit(proof); err != nil {
+				return err
+			}
+			if st.Mode != mode || st.Transport != "UDP_ICE" {
+				st.Eligibility, st.Reasons = "", ""
+				c.publish(st)
+				return fmt.Errorf("已请求 ICE_P2P / UDP_ICE，云端回读 %s / %s", st.Mode, st.Transport)
+			}
+			c.publish(st)
+			return nil
 		}
 		if err = c.preflight(ctx, false); err != nil {
 			return err
