@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -27,7 +26,7 @@ func (a *app) nodeCenterView(c *ui.Context) {
 	top, bottom := a.insets(c)
 	p := a.pal
 
-	ui.Column(c.Key("node-center-container")).Fill().Padding(top+pageGap, pagePad-8, bottom+32, pagePad-8).Gap(14).Children(func() {
+	ui.Scroll(c.Key("node-center-container")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad-8, bottom+32, pagePad-8).Gap(14).Children(func() {
 		a.startMark(c)
 		defer a.endMark(c)
 
@@ -38,43 +37,8 @@ func (a *app) nodeCenterView(c *ui.Context) {
 				ui.Text(c, "边缘节点中心").FontSize(20).FontWeight(700).TextColor(p.text)
 			})
 
-			// FlashMate Device & Credit Tier Badge
-			ui.Row(c.Key("nc-badges")).AlignItems(ui.Center).Gap(6).Children(func() {
-				// AAA Credit Badge
-				ui.Box(c).Padding(2, 8, 2, 8).Radius(5).
-					Background(ui.RGBA(16, 185, 129, 0.15)).Border(0.5, ui.RGBA(16, 185, 129, 0.4)).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-						ui.Icon(c, iconShield).Size(12, 12).TextColor(ui.Hex("#10b981"))
-						ui.Text(c, fmt.Sprintf("%s 级高信用节点", a.nodeCreditTier)).FontSize(11).FontWeight(700).TextColor(ui.Hex("#10b981"))
-					})
-				})
-
-				// Status Badge
-				statusColor := ui.Hex("#10b981")
-				statusText := "运行就绪 · 高速分发"
-				if a.nodeStatus == "paused" {
-					statusColor = ui.Hex("#f59e0b")
-					statusText = "已暂停共享"
-				}
-				ui.Box(c).Padding(2, 7, 2, 7).Radius(5).
-					Background(p.press).Border(1, p.hairline).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(statusColor)
-						ui.Text(c, statusText).FontSize(11).TextColor(p.muted)
-					})
-				})
-			})
-
-			ui.Spacer(c)
-
-			// Refresh State Button
-			refreshBtn := pillButton(c.Key("nc-refresh"), iconReload, "刷新探针", p.hover, p.text).
-				Border(1, p.hairline)
-			if refreshBtn.Clicked() {
-				if a.nodeStatus == "running" {
-					a.nodeUploadSpeed = 4.85 + (float64(time.Now().Unix()%10) * 0.11)
-					a.nodeDownloadSpeed = 18.2 + (float64(time.Now().Unix()%8) * 0.15)
-				}
+			if a.nodeTab != 0 {
+				ui.Text(c, "演示数据 · 与当前节点会话无关").FontSize(12).TextColor(p.muted)
 			}
 		})
 
@@ -122,120 +86,9 @@ func (a *app) nodeCenterView(c *ui.Context) {
 	})
 }
 
-// nodeOverviewTab renders Tab 0: Overview (matching FlashMate Overview.tsx).
 func (a *app) nodeOverviewTab(c *ui.Context) {
-	p := a.pal
-
-	ui.Column(c.Key("tab-overview")).Gap(14).Children(func() {
-		// Device Service Card with Action Controls
-		ui.Box(c.Key("device-service-card")).Radius(12).Background(p.card).
-			Border(1, p.hairline).Padding(18, 20, 18, 20).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(18).Children(func() {
-				// State Ring Icon
-				ringBg := ui.RGBA(16, 185, 129, 0.12)
-				ringBorder := ui.Hex("#10b981")
-				ringIcon := iconBolt
-				if a.nodeStatus == "paused" {
-					ringBg = ui.RGBA(245, 158, 11, 0.12)
-					ringBorder = ui.Hex("#f59e0b")
-					ringIcon = iconPause
-				}
-				ui.Box(c).Size(54, 54).Radius(27).Background(ringBg).
-					Border(1.5, ringBorder).Center().Children(func() {
-					ui.Icon(c, ringIcon).Size(26, 26).TextColor(ringBorder)
-				})
-
-				// Description
-				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					titleText := "边缘节点服务运行中"
-					hintText := "本节点正通过 FlashMate P2P 协议向同城对等节点高速分发微短剧切片，上行通道通畅。"
-					if a.nodeStatus == "paused" {
-						titleText = "边缘节点服务已挂起暂停"
-						hintText = "共享分发已暂停，本地播放不受影响，随时点击开始共享恢复带宽贡献与收益积累。"
-					}
-					ui.Text(c, titleText).FontSize(16).FontWeight(700).TextColor(p.text)
-					ui.Text(c, hintText).FontSize(12.5).TextColor(p.muted)
-					ui.Text(c, fmt.Sprintf("设备 ID: %s · 会话在线持续: %s · 准入协议: EdgeMesh v1.0.4",
-						a.nodeID, formatDurationSince(a.nodeSessionStart))).FontSize(11.5).TextColor(p.faint)
-				})
-
-				// Start / Pause Control
-				if a.nodeStatus == "running" {
-					pauseBtn := pillButton(c.Key("btn-pause-node"), iconPause, "暂停共享", p.hover, p.text).
-						Border(1, p.hairline)
-					if pauseBtn.Clicked() {
-						a.nodeStatus = "paused"
-						a.nodeUploadSpeed = 0.0
-					}
-				} else {
-					startBtn := pillButton(c.Key("btn-start-node"), iconPlay, "开始共享", p.accent, p.onAccent)
-					if startBtn.Clicked() {
-						a.nodeStatus = "running"
-						a.nodeUploadSpeed = 4.85
-					}
-				}
-			})
-		})
-
-		// 4 Performance Metrics Cards Grid
-		ui.Row(c.Key("metrics-grid")).Gap(12).Children(func() {
-			a.nodeMetricCard(c, "实时上行带宽", fmt.Sprintf("%.2f MB/s", a.nodeUploadSpeed),
-				fmt.Sprintf("配额限额 %d Mbps", a.nodeUploadCapMbps), iconBolt, p.accent)
-
-			a.nodeMetricCard(c, "实时下行拉取", fmt.Sprintf("%.2f MB/s", a.nodeDownloadSpeed),
-				"热点分片智能预热", iconNetwork, ui.Hex("#3b82f6"))
-
-			a.nodeMetricCard(c, "今日贡献流量", fmt.Sprintf("%.1f GB", a.nodeTodayTrafficGB),
-				"较昨日环比 +18%", iconServer, ui.Hex("#10b981"))
-
-			a.nodeMetricCard(c, "累计收益折算", fmt.Sprintf("¥%.1f 元", a.nodeOffsetRMB),
-				fmt.Sprintf("折合 %.1f XFB 资产", a.nodeEarnedXFB), iconCoins, ui.Hex("#f59e0b"))
-		})
-
-		// Recent Cloud Task Execution Preview
-		ui.Box(c.Key("cloud-tasks-card")).Radius(12).Background(p.card).
-			Border(1, p.hairline).Padding(16, 20, 16, 20).Children(func() {
-			ui.Column(c).Gap(10).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconNetwork).Size(16, 16).TextColor(p.accent).Margin(0, 6, 0, 0)
-					ui.Text(c, "近期云端调度与切片分发任务 (Cloud Task Feed)").FontSize(14).FontWeight(700).TextColor(p.text)
-					ui.Spacer(c)
-					moreBtn := pillButton(c.Key("view-all-tasks"), iconMore, "查看全部记录", p.hover, p.muted).
-						Border(1, p.hairline)
-					if moreBtn.Clicked() {
-						a.nodeTab = 4
-					}
-				})
-
-				// Mini Task Rows
-				tasks := []struct {
-					id    string
-					typ   string
-					size  string
-					state string
-					time  string
-				}{
-					{"task-9021-fca", "MEDIA_SEGMENT_CACHE", "14.2 MB", "SUCCEEDED", "1分钟前"},
-					{"task-9020-e81", "MEDIA_SEGMENT_CACHE", "28.5 MB", "SUCCEEDED", "3分钟前"},
-					{"task-9019-d74", "PROOF_OF_DELIVERY", "4.1 MB", "SUCCEEDED", "6分钟前"},
-				}
-
-					for _, t := range tasks {
-						ui.Row(c.Key("task-mini-"+t.id)).AlignItems(ui.Center).Padding(6, 4, 6, 4).Children(func() {
-							ui.Box(c).Size(6, 6).Radius(3).Background(ui.Hex("#10b981")).Margin(0, 8, 0, 0)
-							ui.Text(c, t.id).FontSize(12).FontWeight(600).TextColor(p.text)
-							ui.Box(c).Padding(1, 5, 1, 5).Radius(3).Background(p.press).Margin(0, 8, 0, 8).Children(func() {
-								ui.Text(c, t.typ).FontSize(10).TextColor(p.accent)
-							})
-							ui.Text(c, t.size).FontSize(12).TextColor(p.muted)
-							ui.Spacer(c)
-							ui.Text(c, t.time).FontSize(11.5).TextColor(p.faint)
-						})
-					}
-				})
-			})
-		})
-	}
+	a.nodeServiceView(c)
+}
 
 func (a *app) nodeMetricCard(c *ui.Context, label, val, sub string, icon *ui.SVG, iconColor ui.Color) {
 	p := a.pal
@@ -598,16 +451,6 @@ func (a *app) nodeTaskHistoryTab(c *ui.Context) {
 			})
 		})
 	})
-}
-
-func formatDurationSince(t time.Time) string {
-	dur := time.Since(t)
-	hours := int(dur.Hours())
-	mins := int(dur.Minutes()) % 60
-	if hours > 0 {
-		return fmt.Sprintf("%d小时%d分", hours, mins)
-	}
-	return fmt.Sprintf("%d分钟", mins)
 }
 
 // -------------------------------------------------------------

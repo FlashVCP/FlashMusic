@@ -28,7 +28,7 @@ func (a *app) view(c *ui.Context) {
 		c.Root().Background(ui.Transparent)
 	}
 	root := ui.Box(c).Fill()
-	if !c.Focused(a.searchBox) {
+	if !c.Focused(a.searchBox) && !a.showingNodeService() {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -287,7 +287,7 @@ func (a *app) sidebar(c *ui.Context) {
 			a.myPlaylists(c, "收藏的歌单", a.saved, false, &a.savedCollapsed)
 
 			// 专区 3: 边缘节点 (Cloud Node)
-			a.navSectionHeader(c, "边缘节点", "ONLINE")
+			a.navSectionHeader(c, "边缘节点", "")
 			a.navItem(c, iconServer, "节点看板", route{page: pageNodeBoard})
 			a.navItem(c, iconFolder, "缓存空间", route{page: pageNodeStorage})
 			a.navItem(c, iconCoins, "收益中心", route{page: pageNodeEarnings})

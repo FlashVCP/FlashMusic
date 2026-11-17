@@ -55,6 +55,7 @@ type route struct {
 // app is the state both windows show. Everything in it is read and changed
 // on the main thread: by the views, and by goroutines through post.
 type app struct {
+	nodeService    *nodeServicePanel
 	stationCatalog *stationCatalogViewModel
 	postUI         func(func()) // optional UI dispatcher; nil uses the desktop window
 	win   *mygo.Window
@@ -491,6 +492,7 @@ func Run() error {
 			})
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		a.closeNodeService()
 		a.cancelStationPlayback()
 		a.quitting = true
 		a.settings.Volume = a.volume
