@@ -19,18 +19,20 @@ func TestCacheStartRejectsRecoveredMediaBinding(t *testing.T) {
 	}
 }
 
-// The desktop can submit a media request even when Cloud reports the node ineligible for the workload.
+// A missing default connectivity proof cannot block media submission or manufacture an eligibility decision.
 func TestMediaApplyAndReadCloudDecision(t *testing.T) {
 	c, a := testController(t, "IDENTITY_VERIFIED")
 	a.unbound = true
+	a.invalid = "wrong-key"
 	if err := c.ApplyFor(t.Context(), "someone", "example-password", LiveKit); err != nil {
 		t.Fatal(err)
 	}
 	got := c.Status()
-	if !a.submitted || got.Workload != LiveKit || got.Capabilities != LiveKit || got.Eligibility != "INELIGIBLE" || got.Reasons != "MEDIA_CERTIFICATION_REQUIRED" || got.Stage != "SUBMITTED" || got.Transport != "TCP_TLS" || a.claimMode != "" {
+	if !a.submitted || got.Workload != LiveKit || got.Capabilities != LiveKit || got.Eligibility != "" || got.Reasons != "" || got.Stage != "SUBMITTED" || got.ProofID != "" || got.Transport != "" {
 		t.Fatalf("lost requested media admission or cloud decision: %+v", got)
 	}
 	a.state = "PROBING"
+	a.invalid = ""
 	if err := c.CheckLiveKit(t.Context()); err != nil {
 		t.Fatal(err)
 	}

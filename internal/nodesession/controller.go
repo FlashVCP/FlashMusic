@@ -292,16 +292,11 @@ func (c *Controller) ApplyFor(ctx context.Context, username, password, workload 
 		if a.State != "IDENTITY_VERIFIED" {
 			return admissionResult(a.State)
 		}
-		proof, err := verifyProof(ctx, c.active, b, boot, "")
-		if err != nil {
-			return err
-		}
-		if workload == LiveKit {
-			st := c.Status()
-			if err = st.observeLiveKit(proof); err != nil {
+		// Media qualification uses the bound ICE check after the signed application is submitted.
+		if workload == SegmentCache {
+			if _, err = verifyProof(ctx, c.active, b, boot, ""); err != nil {
 				return err
 			}
-			c.publish(st)
 		}
 		if err = c.preflight(ctx, false); err != nil {
 			return err

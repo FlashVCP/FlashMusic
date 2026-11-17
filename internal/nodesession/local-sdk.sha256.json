@@ -5,7 +5,7 @@
   "host/errors.go": "d5c9930574f420015c48af99dfdaca79f0f893395e08d09ee0db2f39c500f0f5",
   "host/facade.go": "550b7c81292ccd81689714536926d7e36ec17f6b1eaa36b082f3793ad353d3d9",
   "host/framing.go": "969c72363bae3f870027a0cc4d4273c10b40f28d1e83846df3e6b2a4a5ad007c",
-  "host/release-binding.json": "aa142cfc5e54b58ac28e5a08dde4fe64fe2ee4a1b4952ecbed0b44c3e8623ffc",
+  "host/release-binding.json": "e4ca9a1f3f9586d2dad850a01fa846496b0619d809a8d3e8404c656c579003f7",
   "host/release-manifest.schema.json": "b57b575c31f4e533ca8fed367b980113ff6e91862497ec2831c8ec61ff3e1f7b",
   "host/release.go": "4797e4709fb59db8950e6b7e39f838e4bfb553d184dfa7e5856a9cdbc73759e9",
   "host/windows_process.go": "9bcfcd23263dfc57d7486c171c494620662cbde402fc9d5043e88c260848b1ee",

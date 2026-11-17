@@ -14,8 +14,8 @@ import (
 )
 
 const Available = true
-const manifestSHA = "572dd3233c65decc044d94cdebe70697df72a67e37d4b4d96b030d142cdc5678"
-const sourceCommit = "f3db4d2a362e5e6b30b988dd450e5e9d8d1455bd"
+const manifestSHA = "85a27c575fa7555eeda39840242d58ad5f5fcf9f453bed68f6950c871ad10f0f"
+const sourceCommit = "291aefd9708c2d4f35f2c3b8af39a6bdc229cc2d"
 
 type sdkAgent struct{ client *host.Client }
 
