@@ -157,14 +157,21 @@ func verifyProof(ctx context.Context, a agent, b *binding, boot, mode string) (*
 	if p == nil || p.ChallengeID == "" || p.ControlSessionID == "" || p.NodeID != b.NodeID || p.BootID != boot || p.KeyID != b.KeyID {
 		return nil, errors.New("NODE_CLAIM_BINDING_MISMATCH")
 	}
-	challenge, sessionID := p.ChallengeID, p.ControlSessionID
+	return pollProof(ctx, a, b, boot, p.ChallengeID, p.ControlSessionID)
+}
+
+func verifyChallengeProof(ctx context.Context, a agent, b *binding, boot, challenge string) (*connectivity, error) {
+	return pollProof(ctx, a, b, boot, challenge, "")
+}
+
+func pollProof(ctx context.Context, a agent, b *binding, boot, challenge, sessionID string) (*connectivity, error) {
 	for {
-		r, err = a.call(ctx, "proof", params{id: challenge})
+		r, err := a.call(ctx, "proof", params{id: challenge})
 		if err != nil {
 			return nil, err
 		}
-		p = r.Connectivity
-		if p == nil || p.ChallengeID != challenge || p.ControlSessionID != sessionID || p.NodeID != b.NodeID || p.BootID != boot || p.KeyID != b.KeyID {
+		p := r.Connectivity
+		if p == nil || p.ChallengeID != challenge || p.ControlSessionID == "" || (sessionID != "" && p.ControlSessionID != sessionID) || p.NodeID != b.NodeID || p.BootID != boot || p.KeyID != b.KeyID {
 			return nil, errors.New("NODE_PROOF_BINDING_MISMATCH")
 		}
 		switch p.Status {
@@ -186,16 +193,20 @@ func verifyProof(ctx context.Context, a agent, b *binding, boot, mode string) (*
 }
 
 type session struct {
-	app, node, owner, boot, lease string
-	proof                         *connectivity
+	app, node, owner, boot, lease, workload string
+	proof                                   *connectivity
 }
 
 func (s *session) live(ctx context.Context, a agent, r reply) (Status, error) {
 	if s == nil || s.proof == nil || !boundRuntime(r) || r.Runtime.OwnerID != s.owner || r.Runtime.NodeID != s.node || r.Runtime.BootID != s.boot || (r.Runtime.State != "WAITING" && r.Runtime.State != "RUNNING") {
 		return Status{}, errors.New("NODE_RUNTIME_NOT_SHARING")
 	}
+	expectedWorkload := s.workload
+	if expectedWorkload == "" {
+		expectedWorkload = SegmentCache
+	}
 	g := r.Runtime.Grant
-	if g != nil && (g.Workload != SegmentCache || g.CapabilityGrantID == "") {
+	if g != nil && (g.Workload != expectedWorkload || g.CapabilityGrantID == "") {
 		return Status{}, errors.New("NODE_RUNTIME_WORKLOAD_DENIED")
 	}
 	if g == nil || g.OwnerID != s.owner || g.NodeID != s.node || g.BootID != s.boot || g.LeaseID == "" || (s.lease != "" && s.lease != g.LeaseID) || !future(g.ExpiresAt) || g.ProofID != s.proof.ProofID || g.ProfileID == "" {

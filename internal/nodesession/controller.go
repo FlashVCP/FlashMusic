@@ -22,9 +22,10 @@ type Controller struct {
 	op        sync.Mutex   // serializes ownership transfers, including the health reader
 	mu        sync.RWMutex // only the public projection
 	st        Status
-	active    agent
-	sharing   *session
-	stopWatch context.CancelFunc
+	active             agent
+	sharing            *session
+	stopWatch          context.CancelFunc
+	liveKitChallengeID string
 }
 
 func New(exe, root string) *Controller {
@@ -328,15 +329,23 @@ func admissionResult(state string) error {
 }
 
 func (c *Controller) Start(ctx context.Context) error {
-	return c.checkBound(ctx, SegmentCache)
+	return c.checkBound(ctx, SegmentCache, true)
 }
 
-// CheckLiveKit reads Cloud evidence through the bound Agent. The pinned runtime only starts segment cache.
+// StartFor checks Cloud approval and proof for the requested workload and starts sharing.
+func (c *Controller) StartFor(ctx context.Context, workload string) error {
+	if workload != SegmentCache && workload != LiveKit {
+		return errors.New("NODE_WORKLOAD_UNSUPPORTED")
+	}
+	return c.checkBound(ctx, workload, true)
+}
+
+// CheckLiveKit reads Cloud evidence through the bound Agent without starting sharing.
 func (c *Controller) CheckLiveKit(ctx context.Context) error {
-	return c.checkBound(ctx, LiveKit)
+	return c.checkBound(ctx, LiveKit, false)
 }
 
-func (c *Controller) checkBound(ctx context.Context, workload string) error {
+func (c *Controller) checkBound(ctx context.Context, workload string, startSharing bool) error {
 	return c.operation(ctx, func(ctx context.Context) (err error) {
 		if c.sharing != nil {
 			if workload != SegmentCache {
@@ -347,17 +356,25 @@ func (c *Controller) checkBound(ctx context.Context, workload string) error {
 			}
 			return nil
 		}
-		// Attach a new generation: an existing ADMISSION connection cannot issue a runtime grant.
-		c.publish(Status{Stage: "IDLE", Workload: workload})
-		if err = c.fresh(ctx); err != nil {
-			return err
+		reusingLiveKit := workload == LiveKit && startSharing && c.liveKitChallengeID != "" && c.active != nil
+		if !reusingLiveKit {
+			// Attach a new generation: an existing ADMISSION connection cannot issue a runtime grant.
+			c.publish(Status{Stage: "IDLE", Workload: workload})
+			if err = c.fresh(ctx); err != nil {
+				return err
+			}
 		}
 		defer func() {
-			if err != nil || workload == LiveKit {
+			if err != nil || (!startSharing && c.Status().Eligibility != "ELIGIBLE") {
+				c.liveKitChallengeID = ""
 				err = errors.Join(err, c.retire())
 			}
 		}()
-		r, err := c.command(ctx, "attach", params{})
+		op := "attach"
+		if reusingLiveKit {
+			op = "snapshot"
+		}
+		r, err := c.command(ctx, op, params{})
 		if err != nil {
 			return err
 		}
@@ -377,18 +394,24 @@ func (c *Controller) checkBound(ctx context.Context, workload string) error {
 		if err != nil {
 			return err
 		}
-		if workload == SegmentCache && a.State != "APPROVED" {
+		if startSharing && a.State != "APPROVED" {
 			return fmt.Errorf("申请尚未获准共享：%s", a.State)
 		}
 		mode := ""
 		if workload == LiveKit {
 			mode = "ICE_P2P"
 		}
-		proof, err := verifyProof(ctx, c.active, b, v.BootID, mode)
+		var proof *connectivity
+		if workload == LiveKit && startSharing && c.liveKitChallengeID != "" {
+			proof, err = verifyChallengeProof(ctx, c.active, b, v.BootID, c.liveKitChallengeID)
+		} else {
+			proof, err = verifyProof(ctx, c.active, b, v.BootID, mode)
+		}
 		if err != nil {
 			return err
 		}
 		if workload == LiveKit {
+			c.liveKitChallengeID = proof.ChallengeID
 			st := c.Status()
 			if err := st.observeLiveKit(proof); err != nil {
 				return err
@@ -399,12 +422,14 @@ func (c *Controller) checkBound(ctx context.Context, workload string) error {
 				return fmt.Errorf("已请求 ICE_P2P / UDP_ICE，云端回读 %s / %s", st.Mode, st.Transport)
 			}
 			c.publish(st)
-			return nil
+			if !startSharing {
+				return nil
+			}
 		}
 		if err = c.preflight(ctx, false); err != nil {
 			return err
 		}
-		s := &session{app: b.ApplicationID, node: b.NodeID, owner: v.OwnerID, boot: v.BootID, proof: proof}
+		s := &session{app: b.ApplicationID, node: b.NodeID, owner: v.OwnerID, boot: v.BootID, workload: workload, proof: proof}
 		r, err = c.command(ctx, "start", params{})
 		if err != nil {
 			return err

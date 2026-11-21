@@ -10,7 +10,7 @@ import (
 	"netease-music-mygo/internal/nodesession"
 )
 
-// Selecting real-time media dispatches a Cloud decision check and disables cache sharing.
+// Selecting real-time media allows both Cloud decision checks and LiveKit sharing startup.
 func TestNodeServiceMediaSelection(t *testing.T) {
 	if !nodesession.Available {
 		t.Skip("node operations require the local SDK")
@@ -25,9 +25,10 @@ func TestNodeServiceMediaSelection(t *testing.T) {
 	if err := view.Click("检查审核并启动"); err != nil {
 		t.Fatal(err)
 	}
-	if a.nodeService.message != "" {
-		t.Fatal("media selection dispatched cache startup")
+	if a.nodeService.message == "" {
+		t.Fatal("media selection did not dispatch startup validation")
 	}
+	a.nodeService.message = ""
 	if err := view.Click("读取云端判定"); err != nil {
 		t.Fatal(err)
 	}

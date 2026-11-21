@@ -131,7 +131,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 				}
 			})
 			if media {
-				ui.Text(c, "读取云端判定会请求 ICE_P2P / UDP_ICE 探测。当前 Agent 尚未接入实时房间，共享启动暂不可用。").FontSize(12).TextColor(pal.muted)
+				ui.Text(c, "读取云端判定会请求 ICE_P2P / UDP_ICE 探测；审核通过后可点击「检查审核并启动」加入节点池。").FontSize(12).TextColor(pal.muted)
 			}
 			field("账号", "节点账号", "首次申请使用的节点账号", &p.username, false, disabled || submitted)
 			field("密码", "节点密码", "节点账号密码", &p.password, true, disabled || submitted)
@@ -142,7 +142,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 					ui.PrimaryButton(c.Key("media-check"), "读取云端判定").Disabled(disabled).
 						OnClick(func() { a.runNodeAction("media-check") })
 				}
-				ui.PrimaryButton(c.Key("start"), "检查审核并启动").Disabled(disabled || sharing || media).
+				ui.PrimaryButton(c.Key("start"), "检查审核并启动").Disabled(disabled || sharing).
 					OnClick(func() { a.runNodeAction("start") })
 				ui.Button(c.Key("stop"), "停止节点").Disabled(disabled || !sharing).
 					OnClick(func() { a.runNodeAction("stop") })
@@ -258,12 +258,9 @@ func (a *app) runNodeAction(action string) {
 		p.busy = "正在读取云端实时媒体判定…"
 		run = ctrl.CheckLiveKit
 	case "start":
-		if p.workload != nodesession.SegmentCache {
-			p.message = "当前 Agent 尚未接入实时房间。"
-			return
-		}
+		workload := p.workload
 		p.busy = "正在读取云端审核结果并尝试启动…"
-		run = ctrl.Start
+		run = func(ctx context.Context) error { return ctrl.StartFor(ctx, workload) }
 	case "stop":
 		p.busy = "正在停止节点…"
 		run = ctrl.Stop
