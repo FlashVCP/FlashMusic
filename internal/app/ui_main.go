@@ -192,10 +192,19 @@ func (a *app) load(r route) {
 		if len(a.localTracks) == 0 && !a.localScanning {
 			a.scanLocalDirs()
 		}
-	case pageDramas:
-		a.ensureStationCatalog()
-		if a.stationCatalog.lastReqGeneration == 0 {
-			a.loadStationCatalog(1)
+	case pageMusicSwipe:
+		a.loadMusicSwipe()
+	case pageMusicMtv:
+		if len(a.mtvList) == 0 && !a.mtvLoading {
+			a.loadMusicMtv()
+		}
+	case pageAudiobook:
+		if len(a.audiobookItems) == 0 && !a.audiobookLoading {
+			a.loadAudiobook()
+		}
+	case pageNovel:
+		if len(a.novelItems) == 0 && !a.novelLoading {
+			a.loadNovel()
 		}
 	case pageNodeBoard:
 		a.nodeTab = 0
@@ -235,19 +244,6 @@ func (a *app) goForward() {
 	a.show(r)
 }
 
-func (a *app) sidebarBrandHeader(c *ui.Context) {
-	p := a.pal
-	ui.Row(c.Key("sidebar-brand-header")).Height(38).Padding(2, 6, 2, 6).AlignItems(ui.Center).Gap(10).Margin(0, 0, 4, 0).Children(func() {
-		a.cover(c, "flashmusic://brand/icon", 64, 28, 8).Shadow(0, 2, 6, 0, p.cardShade)
-		ui.Column(c).Grow(1).Gap(1).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, "闪影").FontSize(15).FontWeight(700).TextColor(p.text)
-			})
-			ui.Text(c, "闪影 · 极速高清影音").FontSize(10).FontWeight(500).TextColor(p.muted)
-		})
-	})
-}
-
 func (a *app) sidebar(c *ui.Context) {
 	// Under the window buttons where they sit over the sidebar, as the
 	// traffic lights do; elsewhere, as close to the top as to the sides.
@@ -258,13 +254,35 @@ func (a *app) sidebar(c *ui.Context) {
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
 	ui.Column(c).Fill().Padding(top, 14, 14, 14).Gap(4).DragWindow().Children(func() {
-		// 品牌 LOGO 与产品标头
-		a.sidebarBrandHeader(c)
 		// 用户头像与登录入口
 		a.sidebarUserHeader(c)
 
 		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(3).Children(func() {
-			// 专区 1: 视界中心 (Video & Live)
+			// 专区 1: 音乐视界 (MUSIC) - 全面深度对齐手机端 5 大频道
+			a.navSectionHeader(c, "音乐视界", "MUSIC")
+			a.navItem(c, iconHome, "音乐大馆", route{page: pageHome})
+			a.navItem(c, iconMusicWave, "沉浸刷歌", route{page: pageMusicSwipe})
+			a.navItem(c, iconFilm, "音乐 MTV", route{page: pageMusicMtv})
+			a.navItem(c, iconHeadset, "智能听书", route{page: pageAudiobook})
+			a.navItem(c, iconBookOpen, "随心小说", route{page: pageNovel})
+			if a.searched.query != "" {
+				a.navItem(c, iconSearch, "搜索："+a.searched.query, a.searched)
+			}
+
+			// 专区 2: 我的资产 (MY LIBRARY) - 云端与本地资产统一归集
+			a.navSectionHeader(c, "我的资产", "MY LIBRARY")
+			favID := a.myFavoritesId()
+			if favID != 0 {
+				a.navItem(c, iconHeartFill, "我喜欢的音乐", route{page: pagePlaylist, id: favID})
+			} else {
+				a.navItem(c, iconHeartFill, "我喜欢的音乐", route{page: pageHome})
+			}
+			a.navItem(c, iconClock, "最近播放 / 最近阅读", route{page: pageHistory})
+			a.localNavGroup(c)
+			a.myPlaylists(c, "自建歌单", a.mine, true, &a.mineCollapsed)
+			a.myPlaylists(c, "收藏歌单", a.saved, false, &a.savedCollapsed)
+
+			// 专区 3: 视界中心 (Video & Live)
 			a.navSectionHeader(c, "视界中心", "VOD·LIVE")
 			a.navItem(c, iconClapperboard, "微短剧场", route{page: pageDramas})
 			a.navItem(c, iconSparkle, "潮流短视频", route{page: pageShortVideos})
@@ -272,21 +290,7 @@ func (a *app) sidebar(c *ui.Context) {
 			a.navItem(c, iconMic, "语音空间", route{page: pageVoiceRoom})
 			a.navItem(c, iconTv, "院线影视", route{page: pageCinema})
 
-			// 专区 2: 音乐世界 (Music World)
-			a.navSectionHeader(c, "音乐世界", "MUSIC")
-			a.localNavGroup(c)
-			a.navItem(c, iconHome, "为你推荐", route{page: pageHome})
-			a.navItem(c, iconSearch, "搜索与发现", route{page: pageSearch})
-			a.navItem(c, iconCharts, "排行榜", route{page: pageCharts})
-			a.navItem(c, iconPodcast, "电台主播", route{page: pagePodcasts})
-			a.navItem(c, iconRadio, "私人 FM", route{page: pageFM})
-			if a.searched.query != "" {
-				a.navItem(c, iconSearch, "搜索："+a.searched.query, a.searched)
-			}
-			a.myPlaylists(c, "我的歌单", a.mine, true, &a.mineCollapsed)
-			a.myPlaylists(c, "收藏的歌单", a.saved, false, &a.savedCollapsed)
-
-			// 专区 3: 边缘节点 (Cloud Node)
+			// 专区 4: 边缘节点 (Cloud Node)
 			a.navSectionHeader(c, "边缘节点", "")
 			a.navItem(c, iconServer, "节点看板", route{page: pageNodeBoard})
 			a.navItem(c, iconFolder, "缓存空间", route{page: pageNodeStorage})
@@ -458,7 +462,7 @@ const (
 
 func (a *app) isMusicPage() bool {
 	switch a.route.page {
-	case pageHome, pageDaily, pageCharts, pagePlaylist, pageSearch, pageFM, pageArtist, pageAlbum, pageUser, pagePodcast, pagePodcasts, pageLocal:
+	case pageHome, pageDaily, pageCharts, pagePlaylist, pageSearch, pageFM, pageArtist, pageAlbum, pageUser, pagePodcast, pagePodcasts, pageLocal, pageMusicSwipe, pageMusicMtv, pageHistory, pageAudiobook, pageNovel:
 		return true
 	default:
 		return false
@@ -486,10 +490,10 @@ func (a *app) insets(c *ui.Context) (top, bottom float32) {
 // e.g., when the user is inside the Short Drama theater or playing video content,
 // preventing visual clutter and confusion between music and video controls.
 func (a *app) hidePlayerBar() bool {
-	if a.route.page == pageShortVideos {
+	if a.route.page == pageShortVideos || a.route.page == pageDramas || a.route.page == pageMusicMtv || a.route.page == pageMusicSwipe {
 		return true
 	}
-	if a.dramaPlaying || a.svPlaying {
+	if a.dramaPlaying || a.svPlaying || a.mtvPlaying {
 		return true
 	}
 	return false
@@ -497,6 +501,10 @@ func (a *app) hidePlayerBar() bool {
 
 // handleSpace toggles play/pause for the active media context (drama video in theater mode, or music).
 func (a *app) handleSpace() {
+	if a.route.page == pageDramas && (a.activeDramaTab == 1 || a.dramaPlaying) {
+		a.toggleDramaPlay()
+		return
+	}
 	if a.route.page == pageDramas {
 		if a.stationCatalog != nil && a.stationCatalog.playbackReady {
 			a.startStationPlayback()
@@ -689,6 +697,16 @@ func (a *app) content(c *ui.Context) {
 		a.podcastsPage(c)
 	case pageLocal:
 		a.localPage(c)
+	case pageMusicSwipe:
+		a.musicSwipePage(c)
+	case pageMusicMtv:
+		a.musicMtvPage(c)
+	case pageAudiobook:
+		a.audiobookPage(c)
+	case pageNovel:
+		a.novelPage(c)
+	case pageHistory:
+		a.historyPage(c)
 	// 视界中心 (Video & Live)
 	case pageDramas:
 		a.dramasPage(c)

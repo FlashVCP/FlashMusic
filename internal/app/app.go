@@ -1,16 +1,20 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
+	"netease-music-mygo/internal/nodeagent"
 	"netease-music-mygo/internal/player"
 	"netease-music-mygo/internal/source"
 	"netease-music-mygo/internal/vcp"
@@ -31,6 +35,12 @@ const (
 	pagePodcast
 	pagePodcasts
 	pageLocal
+	// 音乐视界 5 大频道 (对齐手机端)
+	pageMusicSwipe // 沉浸刷歌 (类 AlgerMusicPlayer 全屏沉浸歌词流 · 大屏挂机神器)
+	pageMusicMtv   // 音乐 MTV (超清 MV · 原声大碟舞台 · 演唱会现场)
+	pageAudiobook  // 智能听书 (有声小说 · 相声评书 · 经典广播剧 · 智能书架)
+	pageNovel      // 随心小说 (网文电子书 · 追更书架 · 最近阅读)
+	pageHistory    // 最近播放 / 最近阅读 (与手机端云端资产完全同步)
 	// 视界中心 (Video & Live)
 	pageDramas      // 微短剧场
 	pageShortVideos // 潮流短视频
@@ -42,6 +52,56 @@ const (
 	pageNodeStorage  // 缓存空间
 	pageNodeEarnings // 收益中心
 )
+
+// MTVItem represents an MTV / Music Video item.
+type MTVItem struct {
+	MvID       string `json:"mvId"`
+	Title      string `json:"title"`
+	Artist     string `json:"artist"`
+	Area       string `json:"area"`
+	CoverURL   string `json:"coverUrl"`
+	DurationMs int64  `json:"durationMs"`
+	PlayCount  int64  `json:"playCount"`
+}
+
+// AudiobookItem represents an audiobook or audio novel.
+type AudiobookItem struct {
+	BookID      string   `json:"bookId"`
+	Title       string   `json:"title"`
+	Author      string   `json:"author"`
+	Category    string   `json:"category"`
+	Score       string   `json:"score"`
+	Abstract    string   `json:"abstract"`
+	CoverURL    string   `json:"coverUrl"`
+	ReadCount   int64    `json:"readCount"`
+	ListenCount int64    `json:"listenCount"`
+	WordCount   int64    `json:"wordCount"`
+	IsFinished  bool     `json:"isFinished"`
+	Tags        []string `json:"tags"`
+	Kind        string   `json:"kind"`
+}
+
+// AudiobookChapter represents a chapter in audiobook/novel.
+type AudiobookChapter struct {
+	ItemID   string `json:"itemId"`
+	Title    string `json:"title"`
+	Index    int    `json:"index"`
+	Duration int    `json:"duration"`
+}
+
+// NovelItem represents an ebook / web novel item.
+type NovelItem struct {
+	BookID     string   `json:"bookId"`
+	Title      string   `json:"title"`
+	Author     string   `json:"author"`
+	Category   string   `json:"category"`
+	Score      string   `json:"score"`
+	Abstract   string   `json:"abstract"`
+	CoverURL   string   `json:"coverUrl"`
+	WordCount  int64    `json:"wordCount"`
+	IsFinished bool     `json:"isFinished"`
+	Tags       []string `json:"tags"`
+}
 
 type route struct {
 	page pageKind
@@ -131,9 +191,10 @@ type app struct {
 		// 视界中心 (Video & Live) 状态 - 对齐站长端默认栏目标签与分类
 		activeDramaTab      int       // 0: 精选大厅, 1: 剧场播放, 2: 追剧历史
 		dramaType           string    // 漫剧 / 真人剧 / AI剧 / 演员
-		dramaRanking        string    // 推荐榜 / 热播榜 / 新剧榜 / 追更榜 / 必看榜...
+		dramaBoard          string    // Station 榜单 ID，空值表示剧库
 		dramaCategory       string    // 题材分类：都市 / 爽剧逆袭 / 战神 / 古装 / 甜宠 / 悬疑...
 			dramaQuery          string    // 剧目搜索关键词
+			dramaExtendedSearch bool
 			dramaSearchBox      ui.Handle // 剧目搜索输入框句柄
 				activeDramaID       int64     // 当前选中的播放剧目 ID
 				activeEpisodeIndex  int       // 当前播放的分集索引 (0-based)
@@ -145,15 +206,20 @@ type app struct {
 				dramaDrawerScroll   ui.ScrollState
 				dramaHistory        []int64   // 追剧历史剧目 ID 列表
 			dramaLastEpisodeMap map[string]int // 记忆每部剧上次播放/选中的集数
+			dramaWatchedEps     map[string]map[int]bool // 已看过的短剧集数记录
 			dramaPlaying        bool      // 是否正在播放短剧视频
 
 			// 短剧全量流控与分页检索状态 (工业级 Client-Server 云端架构)
-			dramaTotalCount     int              // 云端全网短剧真实总数 (如 23546)
-			dramaPage           int              // 当前分页码 (从 1 开始)
-			dramaTotalPages     int              // 云端总页数
-			dramaLoading        bool             // 是否正在异步加载中
-			dramaLoadedItems    []*vcp.DramaItem // 当前大厅流中已加载并呈现的剧目列表
-			dramaLastQueryKey   string           // 上次查询标识: Type|Ranking|Category|Query
+			dramaMu               sync.Mutex
+			dramaTotalCount       int              // 云端全网短剧真实总数
+			dramaPage             int              // 当前分页码 (从 1 开始)
+			dramaLoading          bool             // 是否正在异步加载中
+			dramaLoadedItems      []*vcp.DramaItem // 当前大厅流中已加载并呈现的剧目列表
+			dramaHallRequest      dramaHallQuery
+			dramaSearchCancel     context.CancelFunc
+			dramaLoadFailed       bool
+			dramaQuerySeq         uint64           // 单调递增检索序号，丢弃过期响应
+			dramaSearchTimer      *time.Timer      // 搜索输入防抖定时器
 
 			// 院线影视 (Cinema) 状态
 			cinemaChannel       string    // 频道：精选影视 / 经典电影 / 漫剧 / 4K蓝光 / 纪录片
@@ -173,12 +239,19 @@ type app struct {
 			svPresetOpen bool   // 是否展开预设组面板
 
 			// 全局视频播放 WebView 组件
-			videoWeb     *mygo.WebView // 内嵌 WebView2 播放器视口
-			videoWebURL  string        // 当前 WebView 加载的 URL
-			stationWeb *mygo.WebView // Dedicated fixed-origin Station page; never generic videoWeb.
-			stationBridge *stationOriginBridge
+			videoWeb             *mygo.WebView // 内嵌 WebView2 播放器视口
+			videoWebURL          string        // 当前 WebView 加载的 URL
+			searchWeb            *mygo.WebView // 隐藏的全网规则检索 / 预热 WebView2 通道
+			searchWebMu          sync.Mutex
+			dramaPrewarmStarted  atomic.Bool
+			dramaHoverTimer      *time.Timer
+			dramaHoverID         int64
+			dramaHeroPrewarmedID int64
+			stationWeb           *mygo.WebView // Dedicated fixed-origin Station page; never generic videoWeb.
+			stationBridge        *stationOriginBridge
 
 		// 边缘节点 (Cloud Node) 状态 - 对齐 FlashMate 桌面端与 FlashVCP Cloud 模型
+		nodeAgentMgr        *nodeagent.Manager
 		nodeActive          bool      // 边缘节点运行状态: running / paused
 		nodeStatus          string    // "running", "waiting", "draining", "paused", "offline"
 		nodeCreditTier      string    // AAA / AA / B / probation
@@ -198,6 +271,45 @@ type app struct {
 		nodeWakeOnShare     bool      // 共享时阻止系统休眠
 		nodePauseOnBattery  bool      // 电池供电时自动暂停
 		nodeTab             int       // 0: 概览, 1: 环境检测, 2: 共享配置, 3: 收益与优惠券, 4: 任务记录
+
+		// 音乐视界 5 大频道 (对齐手机端)
+		swipeSpin              spinState
+		swipeAutoplayNext      bool
+
+		// 音乐 MTV
+		mtvArea                string
+		mtvList                []MTVItem
+		mtvActiveIndex         int
+		mtvPlaying             bool
+		mtvLoading             bool
+		mtvQuery               string
+		mtvCurrentMv           *MTVItem
+
+		// 智能听书 (Audiobook)
+		audiobookCategory      string
+		audiobookItems         []AudiobookItem
+		audiobookLoading       bool
+		audiobookActiveBook    *AudiobookItem
+		audiobookChapters      []AudiobookChapter
+		audiobookActiveChapter *AudiobookChapter
+		audiobookPlaying       bool
+		audiobookQuery         string
+
+		// 随心小说 (Novel)
+		novelCategory          string
+		novelItems             []NovelItem
+		novelLoading           bool
+		novelActiveBook        *NovelItem
+		novelChapters          []AudiobookChapter
+		novelActiveChapter     *AudiobookChapter
+		novelReaderContent     string
+		novelQuery             string
+		novelReaderOpen        bool
+
+		// 最近播放 / 最近阅读 (History)
+		historyTab             int // 0: 音乐播放历史, 1: 听书/小说阅读历史
+		recentPlayHistory      []netease.Track
+		recentReadingHistory   []AudiobookItem
 
 		trackList  ui.ListState
 	// Where the page and the sidebar are scrolled, kept while Now Playing
@@ -336,7 +448,6 @@ func Run() error {
 		activeDramaTab:      0,
 		dramaTotalCount:     23546,
 		dramaPage:           1,
-		dramaTotalPages:     785,
 			nowPlaying:          false,
 			npPane:              paneLyrics,
 			searches:            map[route]*searchData{},
@@ -349,21 +460,21 @@ func Run() error {
 			dramaAutoNext:       true,
 			dramaMiniPiP:        false,
 		dramaLastEpisodeMap: make(map[string]int),
-			nodeActive:          true,
-			nodeStatus:          "running",
-			nodeCreditTier:      "AAA",
-			nodeID:              "fm-node-cn-east-8f4b",
-			nodeSessionStart:    time.Now().Add(-3*time.Hour - 24*time.Minute),
-			nodeUploadSpeed:     4.85,
-			nodeDownloadSpeed:   18.20,
+			nodeActive:          false,
+			nodeStatus:          "paused",
+			nodeCreditTier:      "待评估",
+			nodeID:              "未连接节点",
+			nodeSessionStart:    time.Now(),
+			nodeUploadSpeed:     0.0,
+			nodeDownloadSpeed:   0.0,
 			nodeUploadCapMbps:   35,
-			nodeTodayTrafficGB:  12.4,
-			nodeCachedBytes:     28 * 1024 * 1024 * 1024,
+			nodeTodayTrafficGB:  0.0,
+			nodeCachedBytes:     0,
 			nodeTotalQuotaBytes: 100 * 1024 * 1024 * 1024,
-			nodeEarnedXFB:       68.5,
-			nodeOffsetRMB:       137.0,
-			nodeStandbyMinor:    "12.80",
-			nodeBusinessMinor:   "124.20",
+			nodeEarnedXFB:       0.0,
+			nodeOffsetRMB:       0.0,
+			nodeStandbyMinor:    "0.00",
+			nodeBusinessMinor:   "0.00",
 			nodeScheduleMode:    "continuous",
 			nodeWakeOnShare:     true,
 			nodePauseOnBattery:  true,
@@ -441,6 +552,12 @@ func Run() error {
 					Content:              ui.View(a.view),
 				})
 
+				if len(brandIconPNG) > 0 {
+					_ = mygo.App.Dock.SetIcon(brandIconPNG)
+					_ = a.win.SetIcon(brandIconPNG)
+				}
+				a.loadWatchedDramaEpisodes()
+
 				// Ensure stale legacy window state (<= 1366 or <= 800) is upgraded to match AlgerMusicPlayer's spacious layout
 				if curW, curH := a.win.Size(); curW <= 1366 || curH <= 800 {
 					a.win.SetSize(initW, initH)
@@ -461,6 +578,7 @@ func Run() error {
 		// Shown or switched to the morning after, it shows the new day's.
 		a.win.OnFocus(a.freshenHome)
 		a.applyTray()
+		go a.refreshAppIconsAfterUpgrade()
 		if shotHook != nil {
 			shotHook(a)
 		}
@@ -498,6 +616,7 @@ func Run() error {
 		a.settings.Volume = a.volume
 		a.settings.save()
 		a.saveSession()
+		a.saveWatchedDramaEpisodes()
 		if write := a.transcriptWrite(); write != nil {
 			write()
 		}
@@ -543,4 +662,46 @@ func (a *app) setStationCurrentEpisodeNumber(epNum int) {
 		a.dramaLastEpisodeMap = make(map[string]int)
 	}
 	a.dramaLastEpisodeMap[vm.selectedID] = epNum
+}
+
+// myFavoritesId returns the ID of the user's "I Like" playlist, or 0 if none found.
+func (a *app) myFavoritesId() int64 {
+	if len(a.mine) > 0 {
+		return a.mine[0].ID
+	}
+	return 0
+}
+
+// recordTrackHistory appends or moves a track to the front of recentPlayHistory.
+func (a *app) recordTrackHistory(tr netease.Track) {
+	if tr.ID == 0 {
+		return
+	}
+	for i, t := range a.recentPlayHistory {
+		if t.ID == tr.ID {
+			a.recentPlayHistory = append(a.recentPlayHistory[:i], a.recentPlayHistory[i+1:]...)
+			break
+		}
+	}
+	a.recentPlayHistory = append([]netease.Track{tr}, a.recentPlayHistory...)
+	if len(a.recentPlayHistory) > 100 {
+		a.recentPlayHistory = a.recentPlayHistory[:100]
+	}
+}
+
+// recordReadingHistory appends or moves an audiobook/novel to the front of reading history.
+func (a *app) recordReadingHistory(item AudiobookItem) {
+	if item.BookID == "" {
+		return
+	}
+	for i, b := range a.recentReadingHistory {
+		if b.BookID == item.BookID {
+			a.recentReadingHistory = append(a.recentReadingHistory[:i], a.recentReadingHistory[i+1:]...)
+			break
+		}
+	}
+	a.recentReadingHistory = append([]AudiobookItem{item}, a.recentReadingHistory...)
+	if len(a.recentReadingHistory) > 100 {
+		a.recentReadingHistory = a.recentReadingHistory[:100]
+	}
 }
