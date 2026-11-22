@@ -14,6 +14,7 @@ import (
 	"netease-music-mygo/internal/lyrics"
 	"netease-music-mygo/internal/netease"
 	"netease-music-mygo/internal/source"
+	"netease-music-mygo/internal/vcp"
 )
 
 type RepeatMode int
@@ -713,10 +714,19 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 					return
 				}
 			}
-			lrc, trans, yrc, err := netease.Lyrics(t.ID)
+			// 优先向服务端 FlashVCP 统一网关拉取歌词
 			var lines []lyrics.Line
-			if err == nil {
-				lines = lyrics.Build(lrc, trans, yrc)
+			trackIDStr := ""
+			if t.ID > 0 {
+				trackIDStr = fmt.Sprint(t.ID)
+			}
+			if sLrc, sErr := vcp.FetchLyrics(trackIDStr); sErr == nil && sLrc != "" {
+				lines = lyrics.Build(sLrc, "", "")
+			} else {
+				lrc, trans, yrc, err := netease.Lyrics(t.ID)
+				if err == nil {
+					lines = lyrics.Build(lrc, trans, yrc)
+				}
 			}
 			p.post(func() {
 				if gen == p.gen {
@@ -836,10 +846,45 @@ func (p *Player) open(t netease.Track, level string) (*netease.Stream, stream, e
 
 	dl, info, ok := p.Cache.lookup(t.ID, level)
 	if !ok {
-		var err error
-		info, err = netease.SongURLForTrack(t, level)
-		if err != nil {
-			return nil, nil, err
+		// 核心对齐：优先向 FlashVCP 统一网关请求专线路由 play-intent！
+		// 自动调度 4000万冷库倒排引擎、一号专线 (VIP 母带直通)、二号专线 (VIP 母带直通)、边缘高速缓存
+		var intent *vcp.MusicPlayIntentResult
+		var intentErr error
+		trackIDStr := ""
+		if t.ID > 0 {
+			trackIDStr = fmt.Sprint(t.ID)
+		}
+		intent, intentErr = vcp.ResolvePlayIntent(trackIDStr, t.Name, t.ArtistNames(), level)
+		if intentErr != nil || intent == nil || intent.URL == "" {
+			// 若直接以 ID 取流失败，通过 title+artist 进行服务端统一搜索匹配
+			if t.Name != "" {
+				q := t.Name
+				if artists := t.ArtistNames(); artists != "" {
+					q += " " + artists
+				}
+				if sRes, sErr := vcp.SearchMusic(q, 1, 1); sErr == nil && len(sRes) > 0 {
+					intent, _ = vcp.ResolvePlayIntent(sRes[0].TrackID, sRes[0].Title, sRes[0].Artist, level)
+				}
+			}
+		}
+
+		if intent != nil && intent.URL != "" {
+			format := intent.Format
+			if format == "" {
+				format = "mp3"
+			}
+			info = &netease.Stream{
+				URL:    intent.URL,
+				Level:  level,
+				Type:   format,
+				Source: intent.Source,
+			}
+		} else {
+			var err error
+			info, err = netease.SongURLForTrack(t, level)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 		dl = p.Cache.download(t.ID, info)
 	}

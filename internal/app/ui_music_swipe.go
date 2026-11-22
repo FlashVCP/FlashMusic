@@ -204,10 +204,26 @@ func (a *app) musicSwipePage(c *ui.Context) {
 
 // renderLineBadge displays the exclusive VIP line branding on the swipe screen.
 func (a *app) renderLineBadge(c *ui.Context, tr *netease.Track) {
-	// 默认展现一号专线高光徽章
 	tag := "⚡ 一号专线 · FLAC"
 	bg := ui.RGB(230, 160, 20).Alpha(0.18)
 	fg := ui.RGB(245, 180, 30)
+
+	if st := a.pl.Stream(); st != nil {
+		switch {
+		case st.Source == "go-qq":
+			tag = "⚡ 二号专线 · FLAC"
+			bg = ui.RGB(230, 160, 20).Alpha(0.18)
+			fg = ui.RGB(245, 180, 30)
+		case st.Source == "edge-cache":
+			tag = "🚀 极速专线 · SQ"
+			bg = ui.RGB(16, 185, 129).Alpha(0.18)
+			fg = ui.RGB(52, 211, 153)
+		case st.Source == "go-migu" || st.Source == "cold" || st.Source == "catalog":
+			tag = "❄ 4000万库 · SQ"
+			bg = ui.RGB(14, 165, 233).Alpha(0.18)
+			fg = ui.RGB(56, 189, 248)
+		}
+	}
 
 	ui.Box(c.Key("line-badge")).Padding(3, 8, 3, 8).Radius(6).Background(bg).Border(1, fg.Alpha(0.4)).Children(func() {
 		ui.Text(c, tag).FontSize(11).FontWeight(700).TextColor(fg)

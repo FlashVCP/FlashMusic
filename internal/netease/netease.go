@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"netease-music-mygo/internal/vcp"
 )
 
 // The public NetEase Cloud Music API, as the web player calls it, without
@@ -435,6 +437,8 @@ type Stream struct {
 	// unknown.
 	Gain float64 `json:"gain"`
 	Peak float64 `json:"peak"`
+	// Source indicates the dedicated server line (e.g. "go-netease", "go-qq", "go-migu", "cold", "edge-cache").
+	Source string `json:"source,omitempty"`
 }
 
 // Levels are the stream levels, from the lowest.
@@ -493,6 +497,39 @@ func unblockSong(id int64, name, artist, album, level string) (*Stream, error) {
 // SongURLForTrack resolves the stream for a track, trying official eapi first
 // and falling back to multi-source unblocking for VIP/restricted tracks.
 func SongURLForTrack(t Track, level string) (*Stream, error) {
+	// 1. 核心对齐：优先向 FlashVCP 统一专线网关请求 play-intent！
+	// 调度 4000万冷库倒排引擎、一号专线 (VIP 母带直通)、二号专线 (VIP 母带直通)、边缘高速缓存
+	trackIDStr := ""
+	if t.ID > 0 {
+		trackIDStr = fmt.Sprint(t.ID)
+	}
+	intent, err := vcp.ResolvePlayIntent(trackIDStr, t.Name, t.ArtistNames(), level)
+	if err != nil || intent == nil || intent.URL == "" {
+		if t.Name != "" {
+			q := t.Name
+			if artists := t.ArtistNames(); artists != "" {
+				q += " " + artists
+			}
+			if sRes, sErr := vcp.SearchMusic(q, 1, 1); sErr == nil && len(sRes) > 0 {
+				intent, _ = vcp.ResolvePlayIntent(sRes[0].TrackID, sRes[0].Title, sRes[0].Artist, level)
+			}
+		}
+	}
+
+	if intent != nil && intent.URL != "" {
+		format := intent.Format
+		if format == "" {
+			format = "mp3"
+		}
+		return &Stream{
+			URL:    intent.URL,
+			Level:  level,
+			Type:   format,
+			Source: intent.Source,
+		}, nil
+	}
+
+	// 2. 降级回退
 	st, err := SongURL(t.ID, level)
 	if err == nil && st != nil {
 		return st, nil

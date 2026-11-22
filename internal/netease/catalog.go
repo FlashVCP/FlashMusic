@@ -1,8 +1,11 @@
 package netease
 
 import (
+	"fmt"
 	"net/url"
 	"strconv"
+
+	"netease-music-mygo/internal/vcp"
 )
 
 // SearchType is what a search looks for.
@@ -36,6 +39,39 @@ func (r *SearchResult) Len() int {
 
 // SearchPage returns limit of what matches a query, of a type, from offset.
 func SearchPage(query string, kind SearchType, limit, offset int) (SearchResult, error) {
+	// 核心对齐：优先检索服务端 FlashVCP 统一曲库 (4000万冷库倒排引擎 + QQ音乐 VIP 专线 + 网易云 VIP 专线)
+	if kind == SearchSongs && offset == 0 && query != "" {
+		if sTracks, sErr := vcp.SearchMusic(query, 1, limit); sErr == nil && len(sTracks) > 0 {
+			var tracks []Track
+			for _, st := range sTracks {
+				var id int64
+				fmt.Sscanf(st.TrackID, "%d", &id)
+				if id == 0 {
+					// generate stable positive hash id
+					h := int64(0)
+					for _, ch := range st.TrackID {
+						h = h*31 + int64(ch)
+					}
+					if h < 0 {
+						h = -h
+					}
+					id = h
+				}
+				tracks = append(tracks, Track{
+					ID:       id,
+					Name:     st.Title,
+					Artists:  []Artist{{Name: st.Artist}},
+					Album:    Album{Name: st.Album, PicURL: st.CoverURL},
+					Duration: st.DurationMs,
+				})
+			}
+			return SearchResult{
+				Songs: tracks,
+				Total: len(tracks),
+			}, nil
+		}
+	}
+
 	var res struct {
 		Result struct {
 			Songs         []Track         `json:"songs"`
