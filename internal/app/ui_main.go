@@ -546,7 +546,14 @@ func (a *app) insets(c *ui.Context) (top, bottom float32) {
 // e.g., when the user is inside the Short Drama theater or playing video content,
 // preventing visual clutter and confusion between music and video controls.
 func (a *app) hidePlayerBar() bool {
-	if a.route.page == pageShortVideos || a.route.page == pageDramas || a.route.page == pageMusicMtv || a.route.page == pageMusicSwipe {
+	// 在音乐大馆、我喜欢的音乐、最近播放、听书、小说、歌单等核心音乐页面，底栏播控条绝对常驻浮现
+	if a.route.page == pageHome || a.route.page == pageFavorites || a.route.page == pageHistory ||
+		a.route.page == pagePlaylist || a.route.page == pageAlbum || a.route.page == pageArtist ||
+		a.route.page == pageCharts || a.route.page == pageAudiobook || a.route.page == pageNovel {
+		return false
+	}
+	// 在全屏视频、短视频、短剧场或沉浸刷歌时隐藏底栏
+	if a.route.page == pageMusicSwipe || a.route.page == pageShortVideos || a.route.page == pageDramas || a.route.page == pageMusicMtv {
 		return true
 	}
 	if a.dramaPlaying || a.svPlaying || a.mtvPlaying {
@@ -826,13 +833,43 @@ func musicTrackToTrack(mt vcp.MusicTrack) netease.Track {
 func (a *app) loadHome() {
 	a.homeLoading, a.homeErr = true, ""
 	at := time.Now()
+	signedIn := a.profile != nil
+
+	// 并发异步拉取精选歌单、每日歌曲与推荐歌单，保证音乐馆内容丰富完整
+	go func() {
+		featured, _ := netease.FeaturedPlaylists(30)
+		charts, _ := netease.Charts()
+		daily, _ := netease.DailySongs()
+		var rec []netease.Playlist
+		if signedIn {
+			rec, _ = netease.RecommendedPlaylists()
+		}
+		a.post(func() {
+			if len(featured) > 0 {
+				a.featured = featured
+			}
+			if len(charts) > 0 {
+				a.charts = charts
+			}
+			if len(daily) > 0 {
+				a.daily = daily
+			}
+			if len(rec) > 0 {
+				a.recPlaylists = rec
+			}
+		})
+	}()
+
+	// 并发拉取服务端统一网关 16 大官方权威大榜与精选专线音轨
 	go func() {
 		charts, err := vcp.FetchCharts()
 		if err != nil || len(charts) == 0 {
 			log.Printf("❌ [MusicGateway] FetchCharts error: %v", err)
 			a.post(func() {
 				a.homeLoading = false
-				a.homeErr = "无法连接服务端音乐网关，请检查网络"
+				if len(a.featured) == 0 && len(a.serverCharts) == 0 {
+					a.homeErr = "无法连接服务端音乐网关，请检查网络"
+				}
 			})
 			return
 		}

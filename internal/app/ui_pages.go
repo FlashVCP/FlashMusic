@@ -272,12 +272,13 @@ func (a *app) serverChartCard(c *ui.Context, ch *vcp.MusicChart) {
 }
 
 func (a *app) homePage(c *ui.Context) {
-	if len(a.serverCharts) == 0 {
+	loading := len(a.serverCharts) == 0 && len(a.featured) == 0
+	if loading {
 		if a.homeLoading {
 			top, bottom := a.insets(c)
 			ui.Scroll(c.Key("home-loading")).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).Children(func() {
 				ui.Column(c).Fill().Center().Padding(120, 0, 120, 0).Gap(14).Children(func() {
-					ui.Text(c, "⚡ 正在同步 FlashVCP 统一曲库网关 16 大官方权威榜单...").FontSize(15).FontWeight(600).TextColor(a.pal.muted)
+					ui.Text(c, "⚡ 正在同步 FlashVCP 统一曲库网关 & 精选歌单...").FontSize(15).FontWeight(600).TextColor(a.pal.muted)
 				})
 			})
 			return
@@ -285,25 +286,32 @@ func (a *app) homePage(c *ui.Context) {
 		a.centered(c, a.homeErr, a.loadHome)
 		return
 	}
-	top, _ := a.insets(c)
+	now := c.Now()
+	top, bottom := a.insets(c)
 	p := a.pal
 
-	header := func(c *ui.Context) {
+	ui.Scroll(c.Key("home")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad, bottom+56, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
+		a.startMark(c)
+		defer a.endMark(c)
+
 		// 1. Sleek Header
-		ui.Row(c.Key("home-server-hdr")).AlignItems(ui.Center).Gap(14).Margin(top+pageGap, 0, 18, 0).Children(func() {
+		ui.Row(c.Key("home-hdr")).AlignItems(ui.Center).Gap(14).Margin(0, 0, 20, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Icon(c, iconHome).Size(22, 22).TextColor(p.accent)
+				ui.Icon(c, iconHome).Size(22, 22).TextColor(navColorHall)
 				ui.Text(c, "音乐大馆").FontSize(22).FontWeight(800).TextColor(p.text)
 			})
-			ui.Box(c).Padding(3, 8, 3, 8).Radius(6).Background(p.accent.Alpha(0.12)).Border(1, p.accent.Alpha(0.25)).Children(func() {
-				ui.Text(c, "⚡ FlashVCP 官方权威专线曲库 · 4000万冷库 & VIP母带直通").FontSize(11).FontWeight(600).TextColor(p.accent)
+			ui.Box(c).Padding(3, 8, 3, 8).Radius(6).Background(navColorHall.Alpha(0.12)).Border(1, navColorHall.Alpha(0.25)).Children(func() {
+				ui.Text(c, "⚡ FlashVCP 官方权威专线曲库 · 4000万冷库 & VIP母带直通").FontSize(11).FontWeight(600).TextColor(navColorHall)
 			})
 		})
 
-		// 2. 16 大官方权威榜单横向滚动条
+		// 2. 板块一：16 大官方权威榜单横向滚动条
 		if len(a.serverCharts) > 0 {
 			ui.Column(c.Key("charts-section")).Margin(0, 0, 20, 0).Gap(10).Children(func() {
-				ui.Text(c, "官方权威大榜 (16大专线大馆)").FontSize(14).FontWeight(700).TextColor(p.muted)
+				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, "官方权威大榜 (16大专线大馆)").FontSize(15).FontWeight(750).TextColor(p.text)
+					ui.Text(c, "每日更新 · VIP专线直通").FontSize(12).TextColor(p.muted)
+				})
 				ui.ScrollHorizontal(c.Key("charts-scroll")).Height(185).Children(func() {
 					ui.Row(c).Gap(14).Children(func() {
 						for i := range a.serverCharts {
@@ -313,58 +321,143 @@ func (a *app) homePage(c *ui.Context) {
 					})
 				})
 			})
-		}
 
-		// 3. 当前选中大榜的标题与控制条
-		var curTitle = "精选曲目"
-		for _, ch := range a.serverCharts {
-			if ch.ID == a.activeServerChartID {
-				curTitle = ch.Title
-				break
-			}
-		}
-
-		ui.Row(c.Key("active-chart-bar")).AlignItems(ui.Center).Margin(0, 0, 16, 0).Children(func() {
-			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, curTitle).FontSize(20).FontWeight(800).TextColor(p.text)
-				count := len(a.serverChartTracks)
-				sub := fmt.Sprintf("共 %d 首精选音轨 · 专线实时取流", count)
-				if a.serverChartLoading {
-					sub = "正在同步服务端专线音轨..."
+			// 2.1 当前选中大榜的快速试听与播控
+			var curTitle = "精选曲目"
+			for _, ch := range a.serverCharts {
+				if ch.ID == a.activeServerChartID {
+					curTitle = ch.Title
+					break
 				}
-				ui.Text(c, sub).FontSize(12).TextColor(p.muted)
-			})
+			}
 
-			ui.Spacer(c)
+			ui.Box(c.Key("cur-chart-box")).Padding(14, 16, 14, 16).Radius(12).Background(p.card).Border(1, p.hairline).Margin(0, 0, 24, 0).Children(func() {
+				ui.Column(c).Gap(12).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Gap(4).Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+								ui.Text(c, curTitle).FontSize(16).FontWeight(750).TextColor(p.text)
+								ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(navColorHall.Alpha(0.12)).Children(func() {
+									ui.Text(c, "专线音轨").FontSize(10).FontWeight(600).TextColor(navColorHall)
+								})
+							})
+							sub := fmt.Sprintf("共 %d 首精选音轨 · 专线实时取流", len(a.serverChartTracks))
+							if a.serverChartLoading {
+								sub = "正在同步服务端专线音轨..."
+							}
+							ui.Text(c, sub).FontSize(11.5).TextColor(p.muted)
+						})
 
-			// 播放全部 & 随机播放按钮
-			if len(a.serverChartTracks) > 0 {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					playAll := ui.ButtonBase(c.Key("btn-play-all")).Height(34).PaddingX(16).Gap(6).Radius(17).
-						Background(p.accent).AlignItems(ui.Center).FocusRing(false)
-					playAll.Children(func() {
-						ui.Icon(c, iconPlay).Size(14, 14).TextColor(p.onAccent)
-						ui.Text(c, "播放全部").FontSize(13).FontWeight(700).TextColor(p.onAccent)
+						ui.Spacer(c)
+
+						// 播放全部 & 随机播放按钮
+						if len(a.serverChartTracks) > 0 {
+							ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+								playAll := ui.ButtonBase(c.Key("btn-play-all")).Height(32).PaddingX(14).Gap(6).Radius(16).
+									Background(navColorHall).AlignItems(ui.Center).FocusRing(false)
+								playAll.Children(func() {
+									ui.Icon(c, iconPlay).Size(13, 13).TextColor(p.onAccent)
+									ui.Text(c, "播放全部").FontSize(12.5).FontWeight(700).TextColor(p.onAccent)
+								})
+								if playAll.Clicked() {
+									a.pl.PlayQueue(a.serverChartTracks, 0)
+								}
+
+								shuffleBtn := ui.ButtonBase(c.Key("btn-shuffle")).Height(32).PaddingX(12).Gap(6).Radius(16).
+									Background(p.cardShade).Border(1, p.hairline).AlignItems(ui.Center).FocusRing(false)
+								shuffleBtn.Children(func() {
+									ui.Icon(c, iconShuffle).Size(13, 13).TextColor(p.text)
+									ui.Text(c, "随机播放").FontSize(12.5).FontWeight(500).TextColor(p.text)
+								})
+								if shuffleBtn.Clicked() {
+									a.pl.PlayQueue(a.serverChartTracks, -1)
+								}
+							})
+						}
 					})
-					if playAll.Clicked() {
-						a.pl.PlayQueue(a.serverChartTracks, 0)
-					}
 
-					shuffleBtn := ui.ButtonBase(c.Key("btn-shuffle")).Height(34).PaddingX(14).Gap(6).Radius(17).
-						Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).FocusRing(false)
-					shuffleBtn.Children(func() {
-						ui.Icon(c, iconShuffle).Size(14, 14).TextColor(p.text)
-						ui.Text(c, "随机播放").FontSize(13).FontWeight(500).TextColor(p.text)
-					})
-					if shuffleBtn.Clicked() {
-						a.pl.PlayQueue(a.serverChartTracks, -1)
+					// 当前榜单前 6 首精选迷你试听行 (两列排布)
+					if len(a.serverChartTracks) > 0 {
+						previewTracks := a.serverChartTracks
+						if len(previewTracks) > 6 {
+							previewTracks = previewTracks[:6]
+						}
+						ui.Grid(c).Columns(min(2, a.columns(c, 360))).GapX(16).GapY(6).Children(func() {
+							for idx, tr := range previewTracks {
+								songIdx := idx
+								track := tr
+								row := ui.ButtonBase(c.Key(fmt.Sprintf("mini-tr-%d-%d", songIdx, track.ID))).
+									Height(42).Padding(0, 10, 0, 10).Radius(6).Background(p.cardShade).
+									AlignItems(ui.Center).FocusRing(false)
+								if row.Hovered() {
+									row.Background(p.hover)
+								}
+								row.Children(func() {
+									ui.Textf(c, "%02d", songIdx+1).FontSize(12).FontFeatures("tnum").TextColor(p.faint).Width(24)
+									ui.Column(c).Grow(1).Gap(2).Children(func() {
+										ui.Text(c, track.Name).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(1)
+										ui.Text(c, track.ArtistNames()).FontSize(11).TextColor(p.muted).MaxLines(1)
+									})
+									ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(ui.RGB(212, 168, 83).Alpha(0.15)).Children(func() {
+										ui.Text(c, "SQ 320K").FontSize(8.5).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
+									})
+									ui.Icon(c, iconPlay).Size(12, 12).TextColor(navColorHall).Margin(0, 0, 0, 8)
+								})
+								if row.Clicked() {
+									a.pl.PlayQueue(a.serverChartTracks, songIdx)
+								}
+							}
+						})
 					}
 				})
-			}
-		})
-	}
+			})
+		}
 
-	a.trackRows(c, a.serverChartTracks, true, header)
+		recCols := a.columns(c, 210)
+
+		// 3. 板块二：今日为你推荐 (歌单网格)
+		if len(a.recPlaylists) > 0 {
+			recPills := []string{"为你推荐", "官方精选", "流行", "轻音乐", "经典华语", "摇滚电音"}
+			a.sectionHeader(c, "今日为你推荐", recPills, a.recCategory, func(cat string) {
+				a.recCategory = cat
+			}, func() {
+				a.open(route{page: pagePlaylist, id: a.recPlaylists[0].ID})
+			})
+
+			displayRec := filterPlaylists(a.recPlaylists, a.recCategory)
+			maxCount := min(len(displayRec), recCols*2)
+			ui.Grid(c).Columns(recCols).GapX(20).GapY(28).Children(func() {
+				for i := range displayRec[:maxCount] {
+					a.playlistCard(c.Key(displayRec[i].ID), &displayRec[i])
+				}
+			})
+		}
+
+		// 4. 板块三：每日推荐
+		if len(a.daily) > 0 {
+			a.dailyCard(c, now)
+		}
+
+		// 5. 板块四：推荐歌单 (多元分类)
+		if len(a.featured) > 0 {
+			featPills := []string{"全部", "华语", "流行", "欧美", "二次元", "民谣", "电子"}
+			a.sectionHeader(c, "精选推荐歌单", featPills, a.featCategory, func(cat string) {
+				a.featCategory = cat
+			}, func() {
+				if len(a.featured) > 0 {
+					a.open(route{page: pagePlaylist, id: a.featured[0].ID})
+				}
+			})
+
+			displayFeat := filterPlaylists(a.featured, a.featCategory)
+			maxFeat := min(len(displayFeat), recCols*3)
+			ui.Grid(c).Columns(recCols).GapX(20).GapY(28).Children(func() {
+				for i := range displayFeat[:maxFeat] {
+					a.playlistCard(c.Key(displayFeat[i].ID), &displayFeat[i])
+				}
+			})
+		}
+	})
 }
 
 func weekday(t time.Time) string {
