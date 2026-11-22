@@ -67,6 +67,10 @@ type settings struct {
 		SearchHistory []string `json:"searchHistory,omitempty"`
 		// LocalDirs keeps user-selected directories for local music scanning.
 		LocalDirs []string `json:"localDirs,omitempty"`
+		// EdgeNodeEnabled controls whether the FlashMate Edge Node agent is active (opt-in).
+		EdgeNodeEnabled bool `json:"edgeNodeEnabled,omitempty"`
+		// EdgeNodeCustomPath allows overriding the default Node Agent executable path.
+		EdgeNodeCustomPath string `json:"edgeNodeCustomPath,omitempty"`
 
 	path string // where they were loaded from, and are saved to
 }

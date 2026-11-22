@@ -40,6 +40,15 @@ func (a *app) nodeCenterView(c *ui.Context) {
 			if a.nodeTab != 0 {
 				ui.Text(c, "演示数据 · 与当前节点会话无关").FontSize(12).TextColor(p.muted)
 			}
+
+			ui.Spacer(c)
+
+			// Refresh State Button
+			refreshBtn := pillButton(c.Key("nc-refresh"), iconReload, "刷新探针", p.hover, p.text).
+				Border(1, p.hairline)
+			if refreshBtn.Clicked() {
+				a.refreshNodeAgentProbe()
+			}
 		})
 
 		// 5 Top Navigation Tabs: 概览 (Overview), 环境健康 (Environment), 共享策略 (Sharing), 资产收益 (Assets), 任务账单 (Tasks)
