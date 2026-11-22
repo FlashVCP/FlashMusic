@@ -240,7 +240,7 @@ func TestStationCatalogMetadataClick(t *testing.T) {
 	if a.stationCatalog.selectedID != "cloud-1-0" || a.stationCatalog.notice == "" {
 		t.Fatal("metadata click did not show non-playable selection")
 	}
-	if a.videoWeb != nil || a.videoWebURL != "" || a.dramaPlaying || a.activeDramaID != 0 || len(a.dramaHistory) != 0 || a.activeDramaTab != 0 || len(calls) != 0 || len(posted) != 0 {
+	if a.videoWeb != nil || a.videoWebURL != "" || a.dramaPlaying || a.activeDramaID != 0 || len(a.dramaLibrary.records) != 0 || a.activeDramaTab != 0 || len(calls) != 0 || len(posted) != 0 {
 		t.Fatal("metadata click invoked playback/acquisition")
 	}
 }
@@ -259,7 +259,7 @@ func TestStationCatalogCannotRestoreLegacy(t *testing.T) {
 				t.Fatal("launch flag restored legacy theater instead of Station configuration error")
 			}
 			a.handleSpace()
-			if calls.Load() != 0 || a.videoWebURL != "" || a.dramaPlaying || len(a.dramaHistory) != 0 {
+			if calls.Load() != 0 || a.videoWebURL != "" || a.dramaPlaying || len(a.dramaLibrary.records) != 0 {
 				t.Fatal("stale theater state triggered playback or acquisition")
 			}
 		})

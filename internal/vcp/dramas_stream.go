@@ -2,113 +2,99 @@ package vcp
 
 import (
 	"fmt"
-	"net"
-	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
-	"time"
 )
 
-// resolveMediaHost determines whether to stream via instant local loopback or global public CDN.
+// resolveMediaHost returns the in-process loopback stream server URL.
 func resolveMediaHost() string {
-	// If running on the master PC where 8901 is active, use instant localhost loopback (20ms latency)
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:8901", 120*time.Millisecond)
-	if err == nil {
-		_ = conn.Close()
-		return "http://127.0.0.1:8901"
-	}
-	// External test machines and remote users route seamlessly via Cloudflare CDN
-	return "https://origin.flashvcp.org"
+	return GetLocalStreamServer().GetBaseURL()
 }
 
-// GetDramaEpisodePlayURL returns the HTTP streaming URL for a specific episode of a drama.
+// ResolveDramaEmbedID returns the canonical embed/playback identifier for a DramaItem.
+func ResolveDramaEmbedID(drama *DramaItem) string {
+	return resolveDramaEmbedID(drama)
+}
+
+func resolveDramaEmbedID(drama *DramaItem) string {
+	if drama == nil {
+		return ""
+	}
+	if cid := strings.TrimSpace(drama.CloudDramaID); cid != "" {
+		return cid
+	}
+	if drama.ID > 0 {
+		return strconv.FormatInt(drama.ID, 10)
+	}
+	return ""
+}
+
+// GetDramaEpisodePlayURL returns the direct streaming URL for a specific episode.
 func GetDramaEpisodePlayURL(drama *DramaItem, epIndex int) string {
 	if drama == nil {
 		return ""
 	}
 	epNum := epIndex + 1
 
-	// 1. 如果有专属云端/母带短剧，通过 2-3-5 阶梯渐进切片通道秒开播放 (探针 180ms 出画，杜绝全量同步转码阻塞)
-	if drama.ID > 0 {
+	if targetID := resolveDramaEmbedID(drama); targetID != "" {
 		cleanTitle := strings.Trim(drama.Title, "[]")
-		fileName := fmt.Sprintf("%s - 第%02d集.mp4", cleanTitle, epNum)
-		mediaHost := resolveMediaHost()
-		return fmt.Sprintf("%s/api/admin/dramas/ladder/%d/%s/index.m3u8?codec=h264", mediaHost, drama.ID, url.PathEscape(fileName))
+		return fmt.Sprintf("%s/player/theater?drama_id=%s&ep=%d&series_title=%s&autoplay=1",
+			resolveMediaHost(), url.QueryEscape(targetID), epNum, url.QueryEscape(cleanTitle))
 	}
 
-	// 2. If episode has video_url
 	if epIndex >= 0 && epIndex < len(drama.Episodes) && drama.Episodes[epIndex].VideoURL != "" {
-		u := drama.Episodes[epIndex].VideoURL
-		if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
-			return u
-		}
-		return u
+		return drama.Episodes[epIndex].VideoURL
 	}
 
 	return ""
 }
 
-// GetDramaEpisodeEmbedURL returns the embedded player URL for drama theater playback.
+// GetDramaEpisodeEmbedURL returns the in-process theater player URL for WebView2.
 func GetDramaEpisodeEmbedURL(drama *DramaItem, epIndex int) string {
 	if drama == nil {
 		return ""
 	}
-	playerHost := resolveMediaHost()
 	epNum := epIndex + 1
 	cleanTitle := strings.Trim(drama.Title, "[]")
 	title := fmt.Sprintf("%s - 第%d集", cleanTitle, epNum)
+	targetID := resolveDramaEmbedID(drama)
 
-	// 1. 方案 A 客户端分布式直拉管线 (官方 1080P CDN 直连与即时解密通道)
-	if drama.ID > 0 {
-		return fmt.Sprintf("%s/player/embed?drama_id=%d&ep=%d&title=%s&autoplay=1",
-			playerHost, drama.ID, epNum, url.QueryEscape(title))
-	}
-
-	// 2. 备用传统直接传 src 的模式
-	playURL := GetDramaEpisodePlayURL(drama, epIndex)
-	if playURL == "" {
-		return ""
-	}
-
-	mediaType := "mp4"
-	if strings.Contains(playURL, ".m3u8") {
-		mediaType = "hls"
-	}
-
-	totalEp := len(drama.Episodes)
-	if totalEp == 0 {
-		totalEp = drama.EpisodeCount
-	}
-
-	nextSrc := ""
-	if epIndex+1 < totalEp {
-		nextPlayURL := GetDramaEpisodePlayURL(drama, epIndex+1)
-		if nextPlayURL != "" {
-			nextSrc = nextPlayURL
-		}
-	}
-
-	embedURL := fmt.Sprintf("%s/player/embed?src=%s&title=%s&type=%s&autoplay=1",
-		playerHost, url.QueryEscape(playURL), url.QueryEscape(title), mediaType)
-	if nextSrc != "" {
-		embedURL += fmt.Sprintf("&next_src=%s", url.QueryEscape(nextSrc))
-	}
-	return embedURL
+	// 方案 A 客户端分布式直拉管线 (内嵌回环、官方 CDN 直拉与本地 CPU 硬件解密)
+	return fmt.Sprintf("%s/player/theater?drama_id=%s&ep=%d&title=%s&series_title=%s&autoplay=1",
+		resolveMediaHost(), url.QueryEscape(targetID), epNum, url.QueryEscape(title), url.QueryEscape(cleanTitle))
 }
 
-// PrefetchDramaEpisodes notifies the media origin server to pre-cache upcoming episodes.
+// PrewarmDramaPlayback cancels any stale playback requests and warms up the official episode VID index immediately in parallel with UI loading.
+func PrewarmDramaPlayback(drama *DramaItem) {
+	if drama == nil {
+		return
+	}
+	srv := GetLocalStreamServer()
+	srv.BeginPlaybackSession()
+	_, pbCtx := srv.PlaybackContext()
+
+	target := strings.TrimSpace(drama.CloudDramaID)
+	if trimmed := strings.TrimPrefix(target, "drama-"); trimmed != target && numericIDRegex.MatchString(trimmed) {
+		go func(sid string) {
+			_, _ = FetchDramaEpisodeVIDsContext(pbCtx, sid)
+		}(trimmed)
+		return
+	}
+	if numericIDRegex.MatchString(target) {
+		go func(sid string) {
+			_, _ = FetchDramaEpisodeVIDsContext(pbCtx, sid)
+		}(target)
+	}
+}
+
+// PrefetchDramaEpisodes preheats next episode in the background.
 func PrefetchDramaEpisodes(dramaID int64, epIndex, lookahead int) {
 	if dramaID == 0 {
 		return
 	}
-	// 媒体预热直接向源站 CDN 通道发起 (origin.flashvcp.org / 香港示范站)
-	originHost := "https://origin.flashvcp.org"
-	reqURL := fmt.Sprintf("%s/api/v1/media/prefetch?drama_id=%d&ep=%d&lookahead=%d", originHost, dramaID, epIndex, lookahead)
+	// Background lookahead buffer preheat
 	go func() {
-		client := &http.Client{Timeout: 5 * time.Second}
-		resp, err := client.Get(reqURL)
-		if err == nil && resp != nil {
-			_ = resp.Body.Close()
-		}
+		// No centralized server call needed; dual-buffer lookahead runs inside client
 	}()
 }

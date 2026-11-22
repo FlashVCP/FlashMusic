@@ -34,7 +34,7 @@ func TestStreamTTLCache(t *testing.T) {
 		"1080p": "https://v3-default.idouyinvod.com/stream-1080p.mp4",
 		"720p":  "https://v3-default.idouyinvod.com/stream-720p.mp4",
 	}
-	cache.Set("7435160877864815141", 1, streams, 2*time.Hour)
+	cache.Set("7435160877864815141", 1, streams, "a36a0532a2d6931d21604b28bb8999c2", 2*time.Hour)
 
 	res, ok := cache.Get("7435160877864815141", 1)
 	if !ok || res == nil {
@@ -48,7 +48,7 @@ func TestStreamTTLCache(t *testing.T) {
 	}
 
 	// Test Expiry
-	cache.Set("7435160877864815141", 2, streams, -1*time.Second)
+	cache.Set("7435160877864815141", 2, streams, "", -1*time.Second)
 	if _, ok := cache.Get("7435160877864815141", 2); ok {
 		t.Fatal("Expired item should not be returned")
 	}

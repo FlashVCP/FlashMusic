@@ -32,11 +32,12 @@ var brandIconPNG []byte
 // artwork is a cover, decoded and ready to draw, with what the player
 // derives from it: its color, and a blurred copy to fill a backdrop.
 type artwork struct {
-	bmp      *ui.Bitmap
-	backdrop *ui.Bitmap
-	tint     ui.Color // the cover's most vivid color
-	failed   bool
-	used     time.Time // when it was last asked for
+	bmp       *ui.Bitmap
+	backdrop  *ui.Bitmap
+	tint      ui.Color // the cover's most vivid color
+	failed    bool
+	failedURL string
+	used      time.Time // when it was last asked for
 }
 
 // artCache loads covers on goroutines and keeps them while they show, and
@@ -82,7 +83,7 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 	if url == "" {
 		return nil
 	}
-	key := url
+	key := coverCacheIdentity(url)
 	if backdrop {
 		key += "#backdrop"
 	}
@@ -90,8 +91,11 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 	c.sweep(now)
 	c.asked = now
 	if a, ok := c.art[key]; ok {
-		a.used = now
-		return a
+		if !a.failed || a.failedURL == url {
+			a.used = now
+			return a
+		}
+		delete(c.art, key)
 	}
 	if c.busy[key] {
 		return nil
@@ -112,7 +116,7 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 		c.post(func() {
 			delete(c.busy, key)
 			if err != nil {
-				c.art[key] = &artwork{failed: true, used: c.now()}
+				c.art[key] = &artwork{failed: true, failedURL: url, used: c.now()}
 				return
 			}
 			a := &artwork{bmp: bmp, tint: tint, used: c.now()}
@@ -183,11 +187,25 @@ func loadArt(url string) (*ui.Bitmap, image.Image, error) {
 	}
 
 	b, err := netease.Fetch(url)
-	if err != nil {
-		return nil, nil, err
+	if err == nil {
+		b = vcp.NormalizeCoverImageBytes(b)
+		if bmp, img, decErr := decodeArt(b); decErr == nil {
+			writeCoverDiskCache(url, b)
+			return bmp, img, nil
+		} else {
+			err = decErr
+		}
 	}
-	writeCoverDiskCache(url, b)
-	return decodeArt(b)
+	if alt := vcp.AlternateCoverURL(url); alt != "" && alt != url {
+		if altBytes, altErr := netease.Fetch(alt); altErr == nil {
+			altBytes = vcp.NormalizeCoverImageBytes(altBytes)
+			if bmp, img, decErr := decodeArt(altBytes); decErr == nil {
+				writeCoverDiskCache(url, altBytes)
+				return bmp, img, nil
+			}
+		}
+	}
+	return nil, nil, err
 }
 
 // decodeArt decodes a cover twice: as a bitmap, which keeps the data to
@@ -242,11 +260,25 @@ func fetchImage(url string) (image.Image, error) {
 	}
 
 	b, err := netease.Fetch(url)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		b = vcp.NormalizeCoverImageBytes(b)
+		if img, decErr := decodeImage(b); decErr == nil {
+			writeCoverDiskCache(url, b)
+			return img, nil
+		} else {
+			err = decErr
+		}
 	}
-	writeCoverDiskCache(url, b)
-	return decodeImage(b)
+	if alt := vcp.AlternateCoverURL(url); alt != "" && alt != url {
+		if altBytes, altErr := netease.Fetch(alt); altErr == nil {
+			altBytes = vcp.NormalizeCoverImageBytes(altBytes)
+			if img, decErr := decodeImage(altBytes); decErr == nil {
+				writeCoverDiskCache(url, altBytes)
+				return img, nil
+			}
+		}
+	}
+	return nil, err
 }
 
 func decodeImage(b []byte) (image.Image, error) {
@@ -256,8 +288,9 @@ func decodeImage(b []byte) (image.Image, error) {
 
 // stillCover returns the data of a cover that the decoders read. Some
 // covers are animated WebP, whatever their name says, which they cannot:
-// those show their first frame.
+// those show their first frame. Raw HEIC payloads are transcoded via platform WIC when available.
 func stillCover(b []byte) []byte {
+	b = vcp.NormalizeCoverImageBytes(b)
 	if still := firstWebPFrame(b); still != nil {
 		return still
 	}

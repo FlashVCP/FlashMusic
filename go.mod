@@ -6,6 +6,7 @@ tool github.com/egoist/mygo/cmd/mygo
 
 replace vcp => ./third_party/vcp-device
 replace github.com/egoist/mygo => ./third_party/mygo
+replace flashvcp.local/node-agent-stdiohost => ./third_party/node-agent-stdiohost
 
 require (
 	github.com/ebitengine/purego v0.11.1
@@ -17,6 +18,7 @@ require (
 	golang.org/x/text v0.43.0
 	rsc.io/qr v0.2.0
 	vcp v0.0.0
+	flashvcp.local/node-agent-stdiohost v0.0.0
 )
 
 require (

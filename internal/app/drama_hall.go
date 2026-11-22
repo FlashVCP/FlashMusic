@@ -10,19 +10,9 @@ import (
 )
 
 const dramaHallPageSize = 30
+const dramaRankingsTab = 3
 
-// The extended search can use a separately supplied provider. The built-in
-// search covers the desktop library and keeps working without that provider.
-var extendedDramaSearch = (*app).searchDramaLibrary
-var extendedDramaSearchSource = "本机剧库"
-
-func (a *app) searchDramaLibrary(ctx context.Context, keyword string) ([]*vcp.DramaItem, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	items := vcp.FilterDramas("全部", keyword)
-	return items, ctx.Err()
-}
+const extendedDramaSearchSource = "全站剧库"
 
 type dramaHallQuery struct {
 	endpoint, operator string
@@ -36,6 +26,18 @@ func (a *app) currentDramaHallQuery() dramaHallQuery {
 		endpoint: vcp.GetStationEndpoint(), operator: vcp.StationOperatorID(),
 		search: strings.TrimSpace(a.dramaQuery), extended: a.dramaExtendedSearch,
 	}
+	if a.activeDramaTab == dramaRankingsTab {
+		q.search, q.extended = "", false
+		q.category = a.dramaRankingCategory
+		if q.category == "" {
+			q.category = "全部"
+		}
+		q.board = a.dramaBoard
+		if !vcp.IsTheaterRankingBoard(q.board, q.category) {
+			q.board = "hot"
+		}
+		return q
+	}
 	if q.extended {
 		return q
 	}
@@ -45,19 +47,18 @@ func (a *app) currentDramaHallQuery() dramaHallQuery {
 	case "全部", "演员":
 		q.category = ""
 	}
-	if q.search == "" && q.tag == "" {
-		q.board = a.dramaBoard
-	}
-	if q.category == "AI剧" && q.board == "" {
+	if q.category == "AI剧" {
 		q.category = "AI 剧"
-	} else if q.category == "AI 剧" && q.board != "" {
-		q.category = "AI剧"
 	}
 	return q
 }
 
 func (q dramaHallQuery) snapshotKey() string {
-	return "station-theater?" + (url.Values{
+	prefix := "station-theater?"
+	if q.board != "" {
+		prefix = "station-official-rankings-v1?"
+	}
+	return prefix + (url.Values{
 		"endpoint": {q.endpoint}, "operator": {q.operator}, "board": {q.board},
 		"category": {q.category}, "tag": {q.tag},
 	}).Encode()
@@ -80,6 +81,7 @@ func (a *app) updateDramaHallQuery(q dramaHallQuery) {
 	a.dramaQuerySeq++
 	seq := a.dramaQuerySeq
 	a.dramaPage, a.dramaTotalCount, a.dramaLoadedItems = 1, 0, nil
+	a.dramaRankingInfo = nil
 	a.dramaLoading, a.dramaLoadFailed = load, false
 	a.dramaMu.Unlock()
 	if !load {
@@ -89,6 +91,7 @@ func (a *app) updateDramaHallQuery(q dramaHallQuery) {
 		if snapshot, ok, _ := vcp.LoadDramaCatalogSnapshot(q.snapshotKey()); ok {
 			a.dramaMu.Lock()
 			a.dramaLoadedItems, a.dramaTotalCount = snapshot.Items, snapshot.Total
+			a.dramaRankingInfo = snapshot.Ranking
 			a.dramaMu.Unlock()
 		}
 	}
@@ -110,17 +113,9 @@ func (a *app) updateDramaHallQuery(q dramaHallQuery) {
 }
 
 func (a *app) fetchDramaHallPage(ctx context.Context, seq uint64, q dramaHallQuery, page int) {
-	var result *vcp.AudiencePageResult
-	var err error
-	if q.extended {
-		var items []*vcp.DramaItem
-		items, err = extendedDramaSearch(a, ctx, q.search)
-		result = &vcp.AudiencePageResult{Items: items, Total: len(items)}
-	} else {
-		result, err = vcp.FetchStationTheaterPage(ctx, q.endpoint, q.operator, vcp.StationCatalogQuery{
-			Page: page, PageSize: dramaHallPageSize, Category: q.category, Tag: q.tag, Search: q.search,
-		}, q.board)
-	}
+	result, err := vcp.FetchStationTheaterPage(ctx, q.endpoint, q.operator, vcp.StationCatalogQuery{
+		Page: page, PageSize: dramaHallPageSize, Category: q.category, Tag: q.tag, Search: q.search,
+	}, q.board)
 	a.dramaMu.Lock()
 	if seq != a.dramaQuerySeq || q.endpoint != vcp.GetStationEndpoint() || q.operator != vcp.StationOperatorID() {
 		a.dramaMu.Unlock()
@@ -129,9 +124,19 @@ func (a *app) fetchDramaHallPage(ctx context.Context, seq uint64, q dramaHallQue
 	a.dramaLoading = false
 	a.dramaLoadFailed = err != nil
 	if err == nil {
+		if result.Ranking != nil && result.Ranking.Stale && a.dramaRankingInfo != nil &&
+			result.Ranking.UpdatedAt.Before(a.dramaRankingInfo.UpdatedAt) {
+			current := *a.dramaRankingInfo
+			current.Stale = true
+			a.dramaRankingInfo = &current
+			a.dramaMu.Unlock()
+			a.redraw()
+			return
+		}
 		a.dramaPage, a.dramaTotalCount = page, result.Total
 		if page == 1 {
 			a.dramaLoadedItems = result.Items
+			a.dramaRankingInfo = result.Ranking
 			if q.search == "" && a.win != nil {
 				vcp.SaveDramaCatalogSnapshot(q.snapshotKey(), result)
 			}

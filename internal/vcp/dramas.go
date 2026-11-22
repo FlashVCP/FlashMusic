@@ -63,6 +63,8 @@ type DramaItem struct {
 	Origin          ContentOrigin       `json:"origin"`
 	StreamMode      string              `json:"stream_mode"`
 	StationURL      string              `json:"station_url"`
+	RankingPosition int                 `json:"ranking_position,omitempty"`
+	AwaitingRelease bool                `json:"awaiting_release,omitempty"`
 }
 
 // EpisodeItem represents an individual episode in a drama.

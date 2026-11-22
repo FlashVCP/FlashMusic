@@ -1,23 +1,20 @@
 package app
 
-import (
-	"context"
-	"testing"
+import "testing"
 
-	"netease-music-mygo/internal/vcp"
-)
-
-// Searching the station leaves the ranking mode until the keyword is cleared.
+// Opening rankings must preserve the library search and use its own category.
 func TestDramaHallSearchModes(t *testing.T) {
 	a := newTestApp()
 	a.dramaBoard = "hot"
 	a.dramaType = "AI剧"
-	q := a.currentDramaHallQuery()
-	if q.board != "hot" || q.category != "AI剧" {
-		t.Fatalf("wrong board query: %+v", q)
-	}
+	a.activeDramaTab = 3
 	a.dramaQuery = " 剧名 "
 	a.dramaCategory = "都市"
+	q := a.currentDramaHallQuery()
+	if q.board != "hot" || q.category != "全部" || q.search != "" || q.tag != "" {
+		t.Fatalf("wrong board query: %+v", q)
+	}
+	a.activeDramaTab = 0
 	q = a.currentDramaHallQuery()
 	if q.board != "" || q.search != "剧名" || q.category != "AI 剧" || q.tag != "都市" || q.extended {
 		t.Fatalf("wrong station search: %+v", q)
@@ -38,16 +35,5 @@ func TestDramaHallRouteSkipsUnusedCatalog(t *testing.T) {
 	}
 	if a.stationCatalog != nil {
 		t.Fatal("opening the theater also started the separate Station catalog")
-	}
-}
-
-// Extended search can return desktop library entries with no external provider.
-func TestDramaHallLibrarySearch(t *testing.T) {
-	drama := &vcp.DramaItem{ID: 804553, Title: "Library search fixture 804553"}
-	vcp.SaveDrama(drama)
-	a := newTestApp()
-	items, err := a.searchDramaLibrary(context.Background(), "fixture 804553")
-	if err != nil || len(items) != 1 || items[0].ID != drama.ID {
-		t.Fatalf("library search returned %v, error %v", items, err)
 	}
 }

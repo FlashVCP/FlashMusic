@@ -469,7 +469,13 @@ func (a *app) mountStationDirectEmbed(title string, epNum int, generation uint64
 		a.stationWeb.Destroy()
 		a.stationWeb = nil
 	}
-	web, err := a.win.NewWebView(stationOriginWebViewOptions())
+	localBase := vcp.GetLocalStreamServer().GetBaseURL()
+	opts := mygo.WebViewOptions{
+		Transparent:     false,
+		BackgroundColor: "#000000",
+		Page:            mygo.PageOptions{TrustedOrigins: []string{localBase, vcp.OriginMediaOrigin}},
+	}
+	web, err := a.win.NewWebView(opts)
 	if err != nil {
 		return err
 	}
@@ -518,11 +524,19 @@ func (a *app) mountStationDirectEmbed(title string, epNum int, generation uint64
 		})
 	})
 
-	embedURL := fmt.Sprintf("%s/player/embed?drama=%s&ep=%d&title=%s",
-		vcp.OriginMediaOrigin,
-		url.QueryEscape(title),
+	dramaID := ""
+	if a.stationCatalog != nil {
+		dramaID = strings.TrimSpace(a.stationCatalog.selectedID)
+	}
+	if dramaID == "" && a.activeDramaID > 0 {
+		dramaID = strconv.FormatInt(a.activeDramaID, 10)
+	}
+	embedURL := fmt.Sprintf("%s/player/theater?drama_id=%s&ep=%d&title=%s&series_title=%s&autoplay=1",
+		localBase,
+		url.QueryEscape(dramaID),
 		epNum,
 		url.QueryEscape(fmt.Sprintf("%s - 第 %d 集", title, epNum)),
+		url.QueryEscape(strings.TrimSpace(title)),
 	)
 	return web.Page().LoadURL(embedURL)
 }

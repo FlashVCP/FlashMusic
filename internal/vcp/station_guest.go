@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 )
 
@@ -34,7 +35,7 @@ func validStationGuestInfo(info GuestSessionInfo, operator string) bool {
 	now := time.Now().UTC()
 	return stationIdentity(info.SessionID) && stationIdentity(info.AudienceID) && info.SessionID != info.AudienceID && info.OperatorID == operator && info.ExpiresAt.After(now) && !info.ExpiresAt.After(now.Add(15*time.Minute+time.Second))
 }
-func (a *StationAdapter) guestRequest(ctx context.Context, method, path string, query url.Values, payload []byte, operator, token string, want int, target any) error {
+func (a *StationAdapter) guestRequest(ctx context.Context, method, path string, query url.Values, payload []byte, operator, token string, want int, target any, otherStatuses ...int) error {
 	if ctx == nil || a == nil {
 		return stationError("guest context unavailable")
 	}
@@ -66,7 +67,7 @@ func (a *StationAdapter) guestRequest(ctx context.Context, method, path string, 
 		return stationError("guest transport unavailable")
 	}
 	defer response.Body.Close()
-	if response.StatusCode != want || response.Header.Get("Cache-Control") != "no-store" {
+	if response.StatusCode != want && !slices.Contains(otherStatuses, response.StatusCode) || response.Header.Get("Cache-Control") != "no-store" {
 		return stationError("guest service rejected request")
 	}
 	if want == http.StatusNoContent {

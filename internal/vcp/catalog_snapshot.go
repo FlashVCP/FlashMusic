@@ -72,6 +72,10 @@ func cloneAudiencePageResult(src *AudiencePageResult) *AudiencePageResult {
 		return nil
 	}
 	cp := *src
+	if src.Ranking != nil {
+		ranking := *src.Ranking
+		cp.Ranking = &ranking
+	}
 	if len(src.Items) > 0 {
 		cp.Items = make([]*DramaItem, 0, len(src.Items))
 		for _, it := range src.Items {
@@ -106,8 +110,10 @@ func LoadDramaCatalogSnapshot(key string) (*AudiencePageResult, bool, bool) {
 		return nil, false, false
 	}
 	cloned := cloneAudiencePageResult(&entry.Result)
-	for _, it := range cloned.Items {
-		SaveDrama(it)
+	if cloned.Ranking == nil {
+		for _, it := range cloned.Items {
+			SaveDrama(it)
+		}
 	}
 	fresh := !entry.UpdatedAt.IsZero() && time.Since(entry.UpdatedAt) <= CatalogSnapshotTTL
 	return cloned, true, fresh
@@ -120,7 +126,7 @@ func SaveDramaCatalogSnapshot(key string, res *AudiencePageResult) {
 		return
 	}
 	snapshotRes := cloneAudiencePageResult(res)
-	if len(snapshotRes.Items) > 30 {
+	if snapshotRes.Ranking == nil && len(snapshotRes.Items) > 30 {
 		snapshotRes.Items = snapshotRes.Items[:30]
 	}
 
@@ -136,11 +142,13 @@ func SaveDramaCatalogSnapshot(key string, res *AudiencePageResult) {
 		Result:    *snapshotRes,
 	}
 
-	if len(file.Entries) > maxCatalogSnapshotEntries {
-		keys := make([]string, 0, len(file.Entries))
-		for k := range file.Entries {
+	keys := make([]string, 0, len(file.Entries))
+	for k, entry := range file.Entries {
+		if entry.Result.Ranking == nil {
 			keys = append(keys, k)
 		}
+	}
+	if len(keys) > maxCatalogSnapshotEntries {
 		sort.Slice(keys, func(i, j int) bool {
 			return file.Entries[keys[i]].UpdatedAt.After(file.Entries[keys[j]].UpdatedAt)
 		})

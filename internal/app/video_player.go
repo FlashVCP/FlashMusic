@@ -5,13 +5,18 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+
+	"netease-music-mygo/internal/vcp"
 )
 
 // playVideo loads and starts playing the given media URL inside the embedded WebView2.
 // It also pauses any playing music to prevent audio collision.
-func (a *app) playVideo(url string) {
+func (a *app) playVideo(url string) error {
 	if url == "" {
-		return
+		return nil
+	}
+	if a.dramaPlayback.token != "" && url != a.dramaPlayback.url {
+		a.endDramaPlayback()
 	}
 	a.videoWebURL = url
 
@@ -21,7 +26,7 @@ func (a *app) playVideo(url string) {
 	}
 
 	if a.win == nil {
-		return
+		return nil
 	}
 
 	if a.videoWeb == nil || a.videoWeb.IsDestroyed() {
@@ -29,18 +34,26 @@ func (a *app) playVideo(url string) {
 			URL:             url,
 			BackgroundColor: "#0b0b0e",
 			Page: mygo.PageOptions{
-				TrustedOrigins: []string{"*"},
+				TrustedOrigins: []string{vcp.GetLocalStreamServer().GetBaseURL()},
 			},
 		})
 		if err != nil {
 			log.Printf("FlashMusic: create WebView failed: %v", err)
-			return
+			return err
 		}
 		a.videoWeb = v
 
-		// Hook fullscreen messages from embedded player page via Title updates
+		// Hook player actions & fullscreen messages from embedded player page via Title updates
 		v.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) {
-			if strings.HasPrefix(e.Title, "mygo:toggle-fullscreen:") {
+			if raw, ok := strings.CutPrefix(e.Title, dramaStateTitlePrefix); ok {
+				e.PreventDefault()
+				if a.acceptDramaProgress(raw) && a.dramaPlaying && a.dramaAutoNext {
+					a.playNextDramaEpisode()
+				}
+			} else if token, ok := strings.CutPrefix(e.Title, "mygo:drama-failed:"); ok {
+				e.PreventDefault()
+				a.failDramaPlayback(token)
+			} else if strings.HasPrefix(e.Title, "mygo:toggle-fullscreen:") {
 				e.PreventDefault()
 				a.win.ToggleFullScreen()
 				a.redraw()
@@ -50,24 +63,47 @@ func (a *app) playVideo(url string) {
 					a.win.SetFullScreen(false)
 					a.redraw()
 				}
+			} else if token, ok := strings.CutPrefix(e.Title, "mygo:drama-next:"); ok {
+				e.PreventDefault()
+				if a.dramaPlaying && token == a.dramaPlayback.token {
+					a.playNextDramaEpisode()
+				}
+			} else if token, ok := strings.CutPrefix(e.Title, "mygo:drama-prev:"); ok {
+				e.PreventDefault()
+				if a.dramaPlaying && token == a.dramaPlayback.token {
+					a.dramaPrevEpisode()
+				}
 			}
 		})
 	} else {
 		if err := a.videoWeb.Page().LoadURL(url); err != nil {
 			log.Printf("FlashMusic: WebView LoadURL failed: %v", err)
+			return err
 		}
 	}
 
 	a.redraw()
+	return nil
 }
 
 // stopVideo stops the active video playback and resets the viewport.
 func (a *app) stopVideo() {
+	a.endDramaPlayback()
 	a.svPlaying = false
 	a.dramaPlaying = false
 	a.videoWebURL = ""
+	vcp.GetLocalStreamServer().CancelPlaybackSession()
 	if a.videoWeb != nil && !a.videoWeb.IsDestroyed() {
 		_ = a.videoWeb.Page().LoadURL("about:blank")
 	}
 	a.redraw()
+}
+
+func (a *app) endDramaPlayback() {
+	if a.dramaPlayback.token != "" {
+		a.captureDramaProgress()
+		a.flushDramaLibrary()
+		a.dramaPlayback = dramaPlaybackSession{}
+		a.dramaPlaying = false
+	}
 }

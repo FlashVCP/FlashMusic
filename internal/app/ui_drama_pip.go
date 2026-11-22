@@ -50,6 +50,7 @@ func (a *app) dramaFloatingMiniPlayer(c *ui.Context) {
 			if restoreBtn.Clicked() {
 				a.dramaMiniPiP = false
 				a.activeDramaTab = 1
+				a.revealDramaEpisode()
 				a.redraw()
 			}
 

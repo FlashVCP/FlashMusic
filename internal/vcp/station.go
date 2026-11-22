@@ -261,11 +261,21 @@ func FetchDramasFromStation(ep string) ([]*DramaItem, error) {
 
 // AudiencePageResult models paginated short dramas from the Cloud Platform Audience API.
 type AudiencePageResult struct {
-	Total      int          `json:"total"`
-	Page       int          `json:"page"`
-	PageSize   int          `json:"page_size"`
-	TotalPages int          `json:"total_pages"`
-	Items      []*DramaItem `json:"items"`
+	Total      int                 `json:"total"`
+	Page       int                 `json:"page"`
+	PageSize   int                 `json:"page_size"`
+	TotalPages int                 `json:"total_pages"`
+	Items      []*DramaItem        `json:"items"`
+	Ranking    *TheaterRankingInfo `json:"ranking,omitempty"`
+}
+
+func resolveMetadataHost() string {
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:8901", 120*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		return "http://127.0.0.1:8901"
+	}
+	return "https://origin.flashvcp.org"
 }
 
 func stableDramaUIID(cloudID string) int64 {

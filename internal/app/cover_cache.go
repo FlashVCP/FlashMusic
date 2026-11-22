@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,8 +49,25 @@ func getCoverCacheDir() string {
 // urlCachePath returns the deterministic local file path for a remote image URL.
 func urlCachePath(rawURL string) string {
 	dir := getCoverCacheDir()
-	sum := sha256.Sum256([]byte(rawURL))
+	sum := sha256.Sum256([]byte(coverCacheIdentity(rawURL)))
 	return filepath.Join(dir, hex.EncodeToString(sum[:]))
+}
+
+func coverCacheIdentity(rawURL string) string {
+	coverURL, err := url.Parse(rawURL)
+	if err != nil || coverURL.Scheme != "https" || coverURL.User != nil || coverURL.Port() != "" ||
+		!strings.HasSuffix(coverURL.Hostname(), "-reading-sign.fqnovelpic.com") ||
+		!strings.HasPrefix(coverURL.EscapedPath(), "/novel-pic/") {
+		return rawURL
+	}
+	query, err := url.ParseQuery(coverURL.RawQuery)
+	if err != nil || !query.Has("x-signature") {
+		return rawURL
+	}
+	query.Del("x-signature")
+	query.Del("x-expires")
+	coverURL.RawQuery = query.Encode()
+	return coverURL.String()
 }
 
 // readCoverDiskCache checks the local SSD persistent cache for a given URL.

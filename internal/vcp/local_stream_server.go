@@ -1,0 +1,4009 @@
+package vcp
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"html"
+	"io"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed assets/*
+var playerAssets embed.FS
+
+type vidFlight struct {
+	wg   sync.WaitGroup
+	vids []string
+	err  error
+}
+
+var (
+	vidListCache   = make(map[string][]string)
+	vidListCacheMu sync.RWMutex
+	vidFlights     = make(map[string]*vidFlight)
+	vidFlightMu    sync.Mutex
+	vidListRegex   = regexp.MustCompile(`"vid_list":\s*\[([^\]]+)\]`)
+	numericIDRegex = regexp.MustCompile(`^[0-9]{5,30}$`)
+
+	directApiTransport = &http.Transport{
+		Proxy: nil, // 直连官方接口与网页，避免系统失效代理引入额外握手或超时
+		DialContext: (&net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       90 * time.Second,
+	}
+	directApiClient = &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: NewResilientCDNTransport(directApiTransport),
+	}
+)
+
+// FetchDramaEpisodeVIDs queries official site and extracts all episode VIDs with local caching and in-flight deduplication.
+func FetchDramaEpisodeVIDs(dramaID string) ([]string, error) {
+	return FetchDramaEpisodeVIDsContext(context.Background(), dramaID)
+}
+
+// FetchDramaEpisodeVIDsContext queries official site with cancellation support and singleflight deduplication.
+func FetchDramaEpisodeVIDsContext(ctx context.Context, dramaID string) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dramaID = strings.TrimSpace(dramaID)
+	if !numericIDRegex.MatchString(dramaID) {
+		return nil, fmt.Errorf("non_numeric_series_id: %s", dramaID)
+	}
+
+	vidListCacheMu.RLock()
+	if vids, ok := vidListCache[dramaID]; ok && len(vids) > 0 {
+		vidListCacheMu.RUnlock()
+		return vids, nil
+	}
+	vidListCacheMu.RUnlock()
+
+	vidFlightMu.Lock()
+	if fl, inFlight := vidFlights[dramaID]; inFlight && fl != nil {
+		vidFlightMu.Unlock()
+		done := make(chan struct{})
+		go func() {
+			fl.wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+			return fl.vids, fl.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	fl := &vidFlight{}
+	fl.wg.Add(1)
+	vidFlights[dramaID] = fl
+	vidFlightMu.Unlock()
+
+	defer func() {
+		fl.wg.Done()
+		vidFlightMu.Lock()
+		delete(vidFlights, dramaID)
+		vidFlightMu.Unlock()
+	}()
+
+	reqURL := fmt.Sprintf("https://hongguoduanju.com/player/%s", dramaID)
+	// Use an independent bounded request context so cancelling one caller does not poison other shared waiters
+	reqCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, "GET", reqURL, nil)
+	if err != nil {
+		fl.err = err
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+
+	resp, err := directApiClient.Do(req)
+	if err != nil {
+		fl.err = err
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		fl.err = fmt.Errorf("status %d", resp.StatusCode)
+		return nil, fl.err
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		fl.err = err
+		return nil, err
+	}
+
+	m := vidListRegex.FindSubmatch(body)
+	if len(m) < 2 {
+		fl.err = fmt.Errorf("vid_list not found in page")
+		return nil, fl.err
+	}
+
+	raw := string(m[1])
+	parts := strings.Split(raw, ",")
+	var vids []string
+	for _, p := range parts {
+		cleaned := strings.Trim(strings.TrimSpace(p), `"`)
+		if cleaned != "" {
+			vids = append(vids, cleaned)
+		}
+	}
+
+	if len(vids) > 0 {
+		vidListCacheMu.Lock()
+		vidListCache[dramaID] = vids
+		vidListCacheMu.Unlock()
+	}
+	fl.vids = vids
+	return vids, nil
+}
+
+// GetEpisodeVID returns the target episode's VID (1-based index).
+func GetEpisodeVID(dramaID string, epNum int) string {
+	vids, err := FetchDramaEpisodeVIDs(dramaID)
+	if err == nil && epNum >= 1 && epNum <= len(vids) {
+		return vids[epNum-1]
+	}
+	return ""
+}
+
+type cachedHeadChunk struct {
+	data      []byte
+	totalSize int64
+}
+
+type preparedMetaEntry struct {
+	prep      *PreparedCenc
+	totalSize int64
+}
+
+type metaFlight struct {
+	wg        sync.WaitGroup
+	prep      *PreparedCenc
+	totalSize int64
+	err       error
+}
+
+const (
+	maxHeadCacheChunkBytes = 4 << 20 // 4 MiB pre-decrypted memory buffer per episode
+	maxHeadCacheEntries    = 12
+)
+
+// PrewarmTask describes a silent background pre-resolution & head preload request.
+type PrewarmTask struct {
+	DramaID     string `json:"drama_id"`
+	SeriesTitle string `json:"series_title"`
+	Episode     int    `json:"episode"`
+	Seq         uint64 `json:"seq"`
+}
+
+// LocalStreamServer provides the local in-process loopback streaming and decryption hub.
+type LocalStreamServer struct {
+	mu                sync.RWMutex
+	listener          net.Listener
+	port              int
+	preparedMeta      map[string]*preparedMetaEntry // CDN URL -> PreparedCenc + totalSize
+	metaMu            sync.RWMutex
+	metaFlights       map[string]*metaFlight
+	metaFlightMu      sync.Mutex
+	headCache         map[string]cachedHeadChunk
+	headCacheOrder    []string
+	headCacheMu       sync.RWMutex
+	seriesMap         map[string]string
+	seriesMapMu       sync.RWMutex
+	pendingSearches   map[string]chan UpstreamSearchResult
+	pendingSearchesMu sync.Mutex
+	playbackMu        sync.Mutex
+	playbackSeq       uint64
+	playbackCtx       context.Context
+	playbackCancel    context.CancelFunc
+	theaterGateway    *theaterGatewayAttempt
+	prewarmMu         sync.Mutex
+	prewarmSeq        uint64
+	prewarmCtx        context.Context
+	prewarmCancel     context.CancelFunc
+	pendingPrewarm    *PrewarmTask
+	prewarmedAt       map[string]time.Time
+	httpClient        *http.Client
+	cdnClient         *http.Client
+}
+
+var globalStreamServer *LocalStreamServer
+var streamServerOnce sync.Once
+
+// GetLocalStreamServer initializes and returns the in-process loopback stream server.
+func GetLocalStreamServer() *LocalStreamServer {
+	streamServerOnce.Do(func() {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			log.Fatalf("Fatal: failed to start in-process stream server: %v", err)
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+
+		cdnTransport := &http.Transport{
+			Proxy: nil, // 直连官方 CDN，避免本机失效系统代理导致连接超时或 502
+			DialContext: (&net.Dialer{
+				Timeout:   5 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ResponseHeaderTimeout: 8 * time.Second,
+			MaxIdleConns:          32,
+			MaxIdleConnsPerHost:   8,
+			IdleConnTimeout:       60 * time.Second,
+		}
+
+		pbCtx, pbCancel := context.WithCancel(context.Background())
+		pwCtx, pwCancel := context.WithCancel(context.Background())
+		s := &LocalStreamServer{
+			listener:        ln,
+			port:            port,
+			preparedMeta:    make(map[string]*preparedMetaEntry),
+			metaFlights:     make(map[string]*metaFlight),
+			headCache:       make(map[string]cachedHeadChunk),
+			seriesMap:       loadSeriesMapFromDisk(),
+			pendingSearches: make(map[string]chan UpstreamSearchResult),
+			playbackSeq:     1,
+			playbackCtx:     pbCtx,
+			playbackCancel:  pbCancel,
+			prewarmSeq:      1,
+			prewarmCtx:      pwCtx,
+			prewarmCancel:   pwCancel,
+			prewarmedAt:     make(map[string]time.Time),
+			httpClient:      directApiClient,
+			cdnClient: &http.Client{
+				Timeout:   15 * time.Second,
+				Transport: NewResilientCDNTransport(cdnTransport),
+			},
+		}
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/rules/engine-rules.js", s.handleRulesScript)
+		mux.HandleFunc("/rules/version.json", s.handleRulesVersion)
+		mux.HandleFunc("/player/assets/", s.handlePlayerAssets)
+		mux.HandleFunc("/api/v1/client/proxy_official", s.handleProxyOfficial)
+		mux.HandleFunc("/api/v1/client/episode_vids", s.handleEpisodeVIDs)
+		mux.HandleFunc("/api/v1/client/device_identity", s.handleDeviceIdentity)
+		mux.HandleFunc("/api/v1/client/series_map", s.handleSeriesMap)
+		mux.HandleFunc("/api/v1/client/search_commit", s.handleSearchCommit)
+		mux.HandleFunc("/api/v1/client/prewarm_task", s.handlePrewarmTask)
+		mux.HandleFunc("/client/search-worker", s.handleSearchWorkerPage)
+		mux.HandleFunc("/client/prewarm", s.handlePrewarmPage)
+		mux.HandleFunc("/stream/resolve", s.handleResolveStream)
+		mux.HandleFunc("/stream/cache_set", s.handleStreamCacheSet)
+		mux.HandleFunc("/stream/preload", s.handleStreamPreload)
+		mux.HandleFunc("/stream/cenc", s.handleCencStream)
+		mux.HandleFunc("/stream/station-playback", s.handleTheaterGatewayPlayback)
+		mux.HandleFunc("/stream/station-media", s.handleTheaterGatewayMedia)
+		mux.HandleFunc("/player/theater", s.handleTheaterPage)
+
+		srv := &http.Server{
+			Handler:           s.onlyLocalPlayerRequests(mux),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+
+		go func() {
+			if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+				log.Printf("Stream server closed: %v", err)
+			}
+		}()
+
+		globalStreamServer = s
+		log.Printf("⚡ [Scheme-A] In-process local media loopback server active at http://127.0.0.1:%d", port)
+		EnsureRegisteredDeviceNativeBackground()
+	})
+	return globalStreamServer
+}
+
+// BeginPlaybackSession advances the monotonic playback sequence and cancels all
+// in-flight HTTP / preload requests belonging to the previous playback session.
+func (s *LocalStreamServer) BeginPlaybackSession() uint64 {
+	if s == nil {
+		return 0
+	}
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
+	if s.playbackCancel != nil {
+		s.playbackCancel()
+	}
+	s.playbackSeq++
+	s.theaterGateway = nil
+	s.playbackCtx, s.playbackCancel = context.WithCancel(context.Background())
+	return s.playbackSeq
+}
+
+// CancelPlaybackSession cancels the active playback/preload context when closing or switching out.
+func (s *LocalStreamServer) CancelPlaybackSession() {
+	if s == nil {
+		return
+	}
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
+	if s.playbackCancel != nil {
+		s.playbackCancel()
+	}
+	s.playbackSeq++
+	s.theaterGateway = nil
+	s.playbackCtx, s.playbackCancel = context.WithCancel(context.Background())
+}
+
+// PlaybackContext returns the current session sequence and cancellable context.
+func (s *LocalStreamServer) PlaybackContext() (uint64, context.Context) {
+	if s == nil {
+		return 0, context.Background()
+	}
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
+	if s.playbackCtx == nil {
+		s.playbackCtx, s.playbackCancel = context.WithCancel(context.Background())
+	}
+	return s.playbackSeq, s.playbackCtx
+}
+
+// PrewarmContext returns the isolated background prewarm context (never cancels active playback).
+func (s *LocalStreamServer) PrewarmContext() context.Context {
+	if s == nil {
+		return context.Background()
+	}
+	s.prewarmMu.Lock()
+	defer s.prewarmMu.Unlock()
+	if s.prewarmCtx == nil {
+		s.prewarmCtx, s.prewarmCancel = context.WithCancel(context.Background())
+	}
+	return s.prewarmCtx
+}
+
+// RequestDramaPrewarm schedules silent background VID + stream + 2 MiB head preload
+// for an upcoming drama (hover / hero banner) without disturbing any active playback.
+func (s *LocalStreamServer) RequestDramaPrewarm(dramaID, seriesTitle string, epNum int) bool {
+	if s == nil {
+		return false
+	}
+	cleanID := strings.TrimSpace(dramaID)
+	if cleanID == "" {
+		return false
+	}
+	if epNum <= 0 {
+		epNum = 1
+	}
+	key := fmt.Sprintf("%s|%d", cleanID, epNum)
+	now := time.Now()
+
+	s.prewarmMu.Lock()
+	if s.prewarmedAt == nil {
+		s.prewarmedAt = make(map[string]time.Time)
+	}
+	if last, ok := s.prewarmedAt[key]; ok && now.Sub(last) < 2*time.Minute {
+		s.prewarmMu.Unlock()
+		return false
+	}
+	s.prewarmedAt[key] = now
+	if len(s.prewarmedAt) > 64 {
+		for k, ts := range s.prewarmedAt {
+			if now.Sub(ts) >= 2*time.Minute {
+				delete(s.prewarmedAt, k)
+			}
+		}
+	}
+	if s.prewarmCancel != nil {
+		s.prewarmCancel()
+	}
+	s.prewarmSeq++
+	seq := s.prewarmSeq
+	pwCtx, pwCancel := context.WithCancel(context.Background())
+	s.prewarmCtx = pwCtx
+	s.prewarmCancel = pwCancel
+	s.pendingPrewarm = &PrewarmTask{
+		DramaID:     cleanID,
+		SeriesTitle: strings.TrimSpace(seriesTitle),
+		Episode:     epNum,
+		Seq:         seq,
+	}
+	s.prewarmMu.Unlock()
+
+	sid := strings.TrimPrefix(cleanID, "drama-")
+	if numericIDRegex.MatchString(sid) {
+		go func(ctx context.Context, targetSID string) {
+			_, _ = FetchDramaEpisodeVIDsContext(ctx, targetSID)
+		}(pwCtx, sid)
+	}
+	return true
+}
+
+func (s *LocalStreamServer) handlePrewarmTask(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	s.prewarmMu.Lock()
+	task := s.pendingPrewarm
+	s.pendingPrewarm = nil
+	s.prewarmMu.Unlock()
+	if task == nil {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"has_task": false,
+		})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"has_task":     true,
+		"drama_id":     task.DramaID,
+		"series_title": task.SeriesTitle,
+		"episode":      task.Episode,
+		"seq":          task.Seq,
+	})
+}
+
+// GetBaseURL returns the loopback URL root, e.g. "http://127.0.0.1:54321".
+func (s *LocalStreamServer) GetBaseURL() string {
+	return fmt.Sprintf("http://127.0.0.1:%d", s.port)
+}
+
+func (s *LocalStreamServer) onlyLocalPlayerRequests(next http.Handler) http.Handler {
+	base := s.GetBaseURL()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin, site := r.Header.Get("Origin"), r.Header.Get("Sec-Fetch-Site")
+		if "http://"+r.Host != base || origin != "" && origin != base ||
+			site != "" && site != "same-origin" && site != "none" {
+			http.Error(w, "local player requests only", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *LocalStreamServer) handleRulesScript(w http.ResponseWriter, r *http.Request) {
+	script := GetRuleManager().GetActiveScript()
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_, _ = w.Write(script)
+}
+
+func (s *LocalStreamServer) handleRulesVersion(w http.ResponseWriter, r *http.Request) {
+	ver := GetRuleManager().GetVersion()
+	res := map[string]interface{}{
+		"version": ver,
+		"status":  "verified_active",
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	_ = json.NewEncoder(w).Encode(res)
+}
+
+func (s *LocalStreamServer) handlePlayerAssets(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimPrefix(r.URL.Path, "/player/assets/")
+	rel = path.Clean("/" + rel)
+	rel = strings.TrimPrefix(rel, "/")
+	if rel == "" || strings.Contains(rel, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := playerAssets.ReadFile("assets/" + rel)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ext := strings.ToLower(path.Ext(rel))
+	var ctype string
+	switch ext {
+	case ".wasm":
+		ctype = "application/wasm"
+	case ".mjs", ".js":
+		ctype = "application/javascript; charset=utf-8"
+	default:
+		ctype = mime.TypeByExtension(ext)
+		if ctype == "" {
+			ctype = "application/octet-stream"
+		}
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(data)
+}
+
+type ProxyRequestPayload struct {
+	URL        string            `json:"url"`
+	Method     string            `json:"method"`
+	Headers    map[string]string `json:"headers"`
+	Body       string            `json:"body"`
+	BodyBase64 string            `json:"body_base64"`
+}
+
+func (s *LocalStreamServer) handleProxyOfficial(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Headers", "*")
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if r.Method != "POST" {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var payload ProxyRequestPayload
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&payload); err != nil {
+		http.Error(w, "Invalid JSON payload", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(payload.URL) == "" {
+		http.Error(w, "Missing target URL", http.StatusBadRequest)
+		return
+	}
+
+	reqMethod := strings.ToUpper(payload.Method)
+	if reqMethod == "" {
+		reqMethod = "GET"
+	}
+	if reqMethod != http.MethodGet && reqMethod != http.MethodPost {
+		http.Error(w, "unsupported upstream method", http.StatusBadRequest)
+		return
+	}
+
+	var bodyReader io.Reader
+	if payload.BodyBase64 != "" {
+		rawBody, err := base64.StdEncoding.DecodeString(payload.BodyBase64)
+		if err != nil {
+			http.Error(w, "Invalid body_base64", http.StatusBadRequest)
+			return
+		}
+		bodyReader = bytes.NewReader(rawBody)
+	} else if payload.Body != "" {
+		bodyReader = strings.NewReader(payload.Body)
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), reqMethod, payload.URL, bodyReader)
+	if err != nil || !allowedOfficialProxyURL(req.URL) {
+		http.Error(w, "unsupported upstream URL", http.StatusBadRequest)
+		return
+	}
+
+	for k, v := range payload.Headers {
+		if strings.EqualFold(k, "Host") || strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Accept-Encoding") {
+			continue
+		}
+		req.Header.Set(k, v)
+	}
+
+	client := *s.httpClient
+	client.CheckRedirect = func(next *http.Request, previous []*http.Request) error {
+		if len(previous) >= 5 || !allowedOfficialProxyURL(next.URL) {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	for _, header := range []string{"Content-Type", "Retry-After"} {
+		if value := resp.Header.Get(header); value != "" {
+			w.Header().Set(header, value)
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+}
+
+func allowedOfficialProxyURL(target *url.URL) bool {
+	if target == nil || target.Scheme != "https" || target.User != nil || target.Opaque != "" ||
+		(target.Port() != "" && target.Port() != "443") {
+		return false
+	}
+	host := strings.ToLower(target.Hostname())
+	return strings.HasSuffix(host, ".fqnovel.com") || host == "hongguoduanju.com"
+}
+
+func (s *LocalStreamServer) handleDeviceIdentity(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	switch r.Method {
+	case "GET":
+		forceNew := r.URL.Query().Get("force") == "1"
+		if !forceNew {
+			if id := GetRegisteredDeviceIdentity(); id != nil {
+				_ = json.NewEncoder(w).Encode(id)
+				return
+			}
+		}
+		if id, err := EnsureRegisteredDevice(r.Context(), forceNew); err == nil && id != nil {
+			_ = json.NewEncoder(w).Encode(id)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"registered": false,
+		})
+	case "POST":
+		var id ClientDeviceIdentity
+		if err := json.NewDecoder(r.Body).Decode(&id); err != nil {
+			http.Error(w, "invalid identity JSON", http.StatusBadRequest)
+			return
+		}
+		if err := SaveRegisteredDeviceIdentity(&id); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok":         true,
+			"registered": true,
+			"device_id":  id.DeviceID,
+		})
+	case "DELETE":
+		ClearRegisteredDeviceIdentity()
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok": true,
+		})
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func seriesMapFilePath() string {
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		cfgDir = "."
+	}
+	baseDir := filepath.Join(cfgDir, "FlashMusic")
+	_ = os.MkdirAll(baseDir, 0755)
+	return filepath.Join(baseDir, "series_map.json")
+}
+
+func loadSeriesMapFromDisk() map[string]string {
+	m := make(map[string]string)
+	data, err := os.ReadFile(seriesMapFilePath())
+	if err == nil {
+		_ = json.Unmarshal(data, &m)
+	}
+	return m
+}
+
+func (s *LocalStreamServer) saveSeriesMapAsync() {
+	s.seriesMapMu.RLock()
+	cp := make(map[string]string, len(s.seriesMap))
+	for k, v := range s.seriesMap {
+		cp[k] = v
+	}
+	s.seriesMapMu.RUnlock()
+	go func() {
+		if b, err := json.Marshal(cp); err == nil {
+			_ = os.WriteFile(seriesMapFilePath(), b, 0644)
+		}
+	}()
+}
+
+func (s *LocalStreamServer) handleSeriesMap(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	switch r.Method {
+	case "GET":
+		dramaID := strings.TrimSpace(r.URL.Query().Get("drama_id"))
+		if dramaID == "" {
+			http.Error(w, "missing drama_id", http.StatusBadRequest)
+			return
+		}
+		s.seriesMapMu.RLock()
+		seriesID := s.seriesMap[dramaID]
+		s.seriesMapMu.RUnlock()
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code":      0,
+			"drama_id":  dramaID,
+			"series_id": seriesID,
+		})
+	case "POST":
+		var body struct {
+			DramaID  string `json:"drama_id"`
+			SeriesID string `json:"series_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid series_map JSON", http.StatusBadRequest)
+			return
+		}
+		dramaID := strings.TrimSpace(body.DramaID)
+		seriesID := strings.TrimSpace(body.SeriesID)
+		if dramaID == "" || !numericIDRegex.MatchString(seriesID) {
+			http.Error(w, "invalid drama_id or series_id", http.StatusBadRequest)
+			return
+		}
+		s.seriesMapMu.Lock()
+		changed := s.seriesMap[dramaID] != seriesID
+		s.seriesMap[dramaID] = seriesID
+		s.seriesMapMu.Unlock()
+		if changed {
+			s.saveSeriesMapAsync()
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok":        true,
+			"drama_id":  dramaID,
+			"series_id": seriesID,
+		})
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *LocalStreamServer) handleEpisodeVIDs(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	dramaID := strings.TrimSpace(r.URL.Query().Get("series_id"))
+	if dramaID == "" {
+		dramaID = strings.TrimSpace(r.URL.Query().Get("drama_id"))
+	}
+	if dramaID == "" {
+		http.Error(w, "missing drama_id", http.StatusBadRequest)
+		return
+	}
+
+	if trimmed := strings.TrimPrefix(dramaID, "drama-"); trimmed != dramaID && numericIDRegex.MatchString(trimmed) {
+		dramaID = trimmed
+	} else if !numericIDRegex.MatchString(dramaID) {
+		s.seriesMapMu.RLock()
+		mapped := s.seriesMap[dramaID]
+		s.seriesMapMu.RUnlock()
+		if mapped != "" {
+			dramaID = mapped
+		}
+	}
+
+	if r.URL.Query().Get("cache_only") == "1" {
+		vidListCacheMu.RLock()
+		vids := vidListCache[dramaID]
+		vidListCacheMu.RUnlock()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code":  0,
+			"total": len(vids),
+			"vids":  vids,
+		})
+		return
+	}
+
+	vids, err := FetchDramaEpisodeVIDs(dramaID)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code":  500,
+			"error": err.Error(),
+		})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"code":  0,
+		"total": len(vids),
+		"vids":  vids,
+	})
+}
+
+func (s *LocalStreamServer) handleResolveStream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	dramaIDStr := r.URL.Query().Get("drama_id")
+	epStr := r.URL.Query().Get("ep")
+	vid := r.URL.Query().Get("vid")
+	cacheOnly := r.URL.Query().Get("cache_only") == "1"
+
+	cleanDramaID := strings.TrimSpace(dramaIDStr)
+	epNum, _ := strconv.Atoi(epStr)
+	if epNum <= 0 {
+		epNum = 1
+	}
+
+	var streamRes *StreamResult
+	var err error
+	if cleanDramaID != "" {
+		if cached, ok := globalTTLCache.Get(cleanDramaID, epNum); ok && cached != nil {
+			streamRes = cached
+		}
+	}
+	if streamRes == nil {
+		if cacheOnly {
+			err = fmt.Errorf("cache_miss")
+		} else {
+			dramaID, parseErr := strconv.ParseInt(cleanDramaID, 10, 64)
+			if parseErr == nil && dramaID > 0 {
+				streamRes, err = ResolveLocalDramaStream(dramaID, epNum, vid)
+			} else {
+				err = fmt.Errorf("cache_miss")
+			}
+		}
+	}
+
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code":  1,
+			"error": err.Error(),
+		})
+		return
+	}
+
+	playURL := streamRes.Streams["1080P"]
+	if playURL == "" {
+		playURL = streamRes.Streams["1080p"]
+	}
+	if playURL == "" {
+		playURL = streamRes.Streams["720P"]
+	}
+	if playURL == "" {
+		playURL = streamRes.Streams["720p"]
+	}
+	if playURL == "" {
+		for _, u := range streamRes.Streams {
+			playURL = u
+			break
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"code":            0,
+		"series_id":       streamRes.SeriesID,
+		"episode":         streamRes.Episode,
+		"playUrl":         playURL,
+		"streams":         streamRes.Streams,
+		"codecs":          streamRes.Codecs,
+		"backup_urls":     streamRes.BackupURLs,
+		"content_key_hex": streamRes.ContentKeyHex,
+		"default_quality": streamRes.DefaultQuality,
+		"cached":          streamRes.Cached,
+	})
+}
+
+func (s *LocalStreamServer) handleStreamCacheSet(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if r.Method != "POST" {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var payload struct {
+		SeriesID      string              `json:"series_id"`
+		Episode       int                 `json:"episode"`
+		Streams       map[string]string   `json:"streams"`
+		Codecs        map[string]string   `json:"codecs"`
+		BackupURLs    map[string][]string `json:"backup_urls"`
+		ContentKeyHex string              `json:"content_key_hex"`
+		TTLSeconds    int                 `json:"ttl_seconds"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&payload); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if payload.SeriesID == "" || len(payload.Streams) == 0 {
+		http.Error(w, "missing series_id or streams", http.StatusBadRequest)
+		return
+	}
+	if payload.Episode <= 0 {
+		payload.Episode = 1
+	}
+	ttl := time.Duration(payload.TTLSeconds) * time.Second
+	if ttl <= 0 {
+		ttl = 2 * time.Hour
+	}
+	globalTTLCache.SetWithMetadata(payload.SeriesID, payload.Episode, payload.Streams, payload.Codecs, payload.BackupURLs, payload.ContentKeyHex, ttl)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok": true,
+	})
+}
+
+func (s *LocalStreamServer) storeHeadCache(headKey string, decryptedBytes []byte, totalSize int64) {
+	if headKey == "" || len(decryptedBytes) == 0 || len(decryptedBytes) > maxHeadCacheChunkBytes {
+		return
+	}
+	cachedCopy := make([]byte, len(decryptedBytes))
+	copy(cachedCopy, decryptedBytes)
+	s.headCacheMu.Lock()
+	defer s.headCacheMu.Unlock()
+	if existing, exists := s.headCache[headKey]; exists {
+		// Never shrink a larger preloaded 4 MiB buffer with a smaller range read.
+		if len(existing.data) >= len(cachedCopy) {
+			if existing.totalSize <= 0 && totalSize > 0 {
+				existing.totalSize = totalSize
+				s.headCache[headKey] = existing
+			}
+			return
+		}
+	} else {
+		s.headCacheOrder = append(s.headCacheOrder, headKey)
+		for len(s.headCacheOrder) > maxHeadCacheEntries {
+			oldest := s.headCacheOrder[0]
+			s.headCacheOrder = s.headCacheOrder[1:]
+			delete(s.headCache, oldest)
+		}
+	}
+	s.headCache[headKey] = cachedHeadChunk{data: cachedCopy, totalSize: totalSize}
+}
+
+func (s *LocalStreamServer) fetchCDNRange(targetURL string, start, end int64) ([]byte, int64, error) {
+	return s.fetchCDNRangeContext(context.Background(), targetURL, start, end)
+}
+
+func (s *LocalStreamServer) fetchCDNRangeContext(ctx context.Context, targetURL string, start, end int64) ([]byte, int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, 0, ctx.Err()
+			case <-time.After(120 * time.Millisecond):
+			}
+		}
+		if ctx.Err() != nil {
+			return nil, 0, ctx.Err()
+		}
+		req, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+
+		client := s.cdnClient
+		policy, station := ctx.Value(theaterCDNPolicyKey{}).(theaterCDNPolicy)
+		if station {
+			client = policy.client
+			if policy.userAgent != "" {
+				req.Header.Set("User-Agent", policy.userAgent)
+			}
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				return nil, 0, ctx.Err()
+			}
+			continue
+		}
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+			_ = resp.Body.Close()
+			lastErr = fmt.Errorf("CDN returned HTTP %d", resp.StatusCode)
+			continue
+		}
+
+		var totalSize int64 = -1
+		if cr := resp.Header.Get("Content-Range"); cr != "" {
+			parts := strings.Split(cr, "/")
+			if len(parts) == 2 {
+				if t, parseErr := strconv.ParseInt(parts[1], 10, 64); parseErr == nil {
+					totalSize = t
+				}
+			}
+		}
+		if totalSize == -1 && resp.ContentLength > 0 && resp.StatusCode == http.StatusOK {
+			totalSize = resp.ContentLength
+		}
+
+		var body io.Reader = resp.Body
+		if station {
+			body = io.LimitReader(body, end-start+2)
+		}
+		bodyBytes, readErr := io.ReadAll(body)
+		_ = resp.Body.Close()
+		if station && !validTheaterCDNRange(resp, start, end, int64(len(bodyBytes))) {
+			lastErr = fmt.Errorf("station CDN returned an invalid byte range")
+			continue
+		}
+		if readErr != nil || len(bodyBytes) == 0 {
+			if ctx.Err() != nil {
+				return nil, 0, ctx.Err()
+			}
+			if readErr != nil {
+				lastErr = readErr
+			} else {
+				lastErr = fmt.Errorf("CDN returned empty body")
+			}
+			continue
+		}
+		return bodyBytes, totalSize, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("CDN fetch failed")
+	}
+	return nil, 0, lastErr
+}
+
+func (s *LocalStreamServer) getOrFetchPreparedMeta(targetURL string, keyBytes []byte, keyHex string) (*PreparedCenc, int64, error) {
+	return s.getOrFetchPreparedMetaContext(context.Background(), targetURL, keyBytes, keyHex)
+}
+
+func (s *LocalStreamServer) getOrFetchPreparedMetaContext(ctx context.Context, targetURL string, keyBytes []byte, keyHex string) (*PreparedCenc, int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.metaMu.RLock()
+	entry, exists := s.preparedMeta[targetURL]
+	s.metaMu.RUnlock()
+	if exists && entry != nil && entry.prep != nil {
+		return entry.prep, entry.totalSize, nil
+	}
+
+	s.metaFlightMu.Lock()
+	if fl, inFlight := s.metaFlights[targetURL]; inFlight && fl != nil {
+		s.metaFlightMu.Unlock()
+		fl.wg.Wait()
+		return fl.prep, fl.totalSize, fl.err
+	}
+	fl := &metaFlight{}
+	fl.wg.Add(1)
+	s.metaFlights[targetURL] = fl
+	s.metaFlightMu.Unlock()
+
+	defer func() {
+		fl.wg.Done()
+		s.metaFlightMu.Lock()
+		delete(s.metaFlights, targetURL)
+		s.metaFlightMu.Unlock()
+	}()
+
+	// 首包只拉 512KB（实测所有 CENC 片源 moov 均在 165KB~287KB 内），足够解出 moov 且可就地填满 headCache
+	data, totalSize, err := s.fetchCDNRangeContext(ctx, targetURL, 0, 524287)
+	if err != nil || len(data) < 16 {
+		if err == nil {
+			err = fmt.Errorf("failed reading media header bytes")
+		}
+		fl.err = err
+		return nil, 0, err
+	}
+
+	headerEnd, err := FindHeaderEnd(data, totalSize)
+	if err != nil {
+		fl.err = fmt.Errorf("FindHeaderEnd error: %v", err)
+		return nil, 0, fl.err
+	}
+	if headerEnd > len(data) {
+		extraData, extraTotal, hErr := s.fetchCDNRangeContext(ctx, targetURL, 0, int64(headerEnd-1))
+		if hErr != nil || len(extraData) < headerEnd {
+			if hErr == nil {
+				hErr = fmt.Errorf("incomplete moov fetch (%d < %d)", len(extraData), headerEnd)
+			}
+			fl.err = hErr
+			return nil, 0, fl.err
+		}
+		data = extraData
+		if totalSize <= 0 && extraTotal > 0 {
+			totalSize = extraTotal
+		}
+	}
+
+	newPrep, err := PrepareCenc(data[:headerEnd], "")
+	if err != nil {
+		fl.err = fmt.Errorf("PrepareCenc error: %v", err)
+		return nil, 0, fl.err
+	}
+
+	s.metaMu.Lock()
+	s.preparedMeta[targetURL] = &preparedMetaEntry{prep: newPrep, totalSize: totalSize}
+	s.metaMu.Unlock()
+
+	// 就地解密已拿到的首包（<= maxHeadCacheChunkBytes）写入 headCache，紧随其后的首包播放直接 0ms 内存命中
+	if len(keyBytes) == 16 && len(data) > 0 {
+		headLen := len(data)
+		if headLen > maxHeadCacheChunkBytes {
+			headLen = maxHeadCacheChunkBytes
+		}
+		if decHead, decErr := DecryptCencChunk(data[:headLen], 0, keyBytes, newPrep); decErr == nil && len(decHead) > 0 {
+			headKey := targetURL + "|" + strings.ToLower(strings.TrimSpace(keyHex))
+			s.storeHeadCache(headKey, decHead, totalSize)
+		}
+	}
+
+	fl.prep = newPrep
+	fl.totalSize = totalSize
+	return newPrep, totalSize, nil
+}
+
+// PreloadCencHead fetches and decrypts up to limitBytes (up to 4 MiB) of a CENC stream into headCache
+// so episode switching serves initial playback directly from loopback RAM.
+func (s *LocalStreamServer) PreloadCencHead(ctx context.Context, candidates []string, keyHex string, limitBytes int64) (int, error) {
+	if s == nil {
+		return 0, fmt.Errorf("stream server not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cleanKeyHex := strings.ToLower(strings.TrimSpace(keyHex))
+	keyBytes, _ := hex.DecodeString(cleanKeyHex)
+	if len(keyBytes) != 16 {
+		return 0, fmt.Errorf("invalid 16-byte key parameter")
+	}
+	if limitBytes <= 0 || limitBytes > maxHeadCacheChunkBytes {
+		limitBytes = maxHeadCacheChunkBytes
+	}
+
+	var lastErr error
+	for _, candURL := range candidates {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		candURL = strings.TrimSpace(candURL)
+		if candURL == "" || (!strings.HasPrefix(candURL, "http://") && !strings.HasPrefix(candURL, "https://")) {
+			continue
+		}
+		headKey := candURL + "|" + cleanKeyHex
+		s.headCacheMu.RLock()
+		hc, ok := s.headCache[headKey]
+		s.headCacheMu.RUnlock()
+		if ok && len(hc.data) > 0 {
+			if int64(len(hc.data)) >= limitBytes || (hc.totalSize > 0 && int64(len(hc.data)) >= hc.totalSize) {
+				return len(hc.data), nil
+			}
+		}
+
+		prep, totalSize, err := s.getOrFetchPreparedMetaContext(ctx, candURL, keyBytes, cleanKeyHex)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		targetEnd := limitBytes - 1
+		if totalSize > 0 && totalSize-1 < targetEnd {
+			targetEnd = totalSize - 1
+		}
+		wantLen := targetEnd + 1
+		s.headCacheMu.RLock()
+		hc, ok = s.headCache[headKey]
+		s.headCacheMu.RUnlock()
+		if ok && int64(len(hc.data)) >= wantLen {
+			return len(hc.data), nil
+		}
+
+		rawBytes, fetchedTotal, err := s.fetchCDNRangeContext(ctx, candURL, 0, targetEnd)
+		if err != nil || len(rawBytes) == 0 {
+			if err == nil {
+				err = fmt.Errorf("empty range preload")
+			}
+			lastErr = err
+			continue
+		}
+		if totalSize <= 0 && fetchedTotal > 0 {
+			totalSize = fetchedTotal
+		}
+		decBytes, decErr := DecryptCencChunk(rawBytes, 0, keyBytes, prep)
+		if decErr != nil || len(decBytes) == 0 {
+			if decErr == nil {
+				decErr = fmt.Errorf("empty decrypted preload")
+			}
+			lastErr = decErr
+			continue
+		}
+		if len(decBytes) > maxHeadCacheChunkBytes {
+			decBytes = decBytes[:maxHeadCacheChunkBytes]
+		}
+		s.storeHeadCache(headKey, decBytes, totalSize)
+		return len(decBytes), nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no valid cdn candidate for preload")
+	}
+	return 0, lastErr
+}
+
+func (s *LocalStreamServer) handleStreamPreload(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	var payload struct {
+		URL   string `json:"url"`
+		Bytes int64  `json:"bytes"`
+	}
+	if r.Method == http.MethodPost && r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&payload)
+	}
+	if payload.URL == "" {
+		payload.URL = r.URL.Query().Get("url")
+	}
+	if payload.Bytes <= 0 {
+		if bs := r.URL.Query().Get("bytes"); bs != "" {
+			if n, err := strconv.ParseInt(bs, 10, 64); err == nil && n > 0 {
+				payload.Bytes = n
+			}
+		}
+	}
+	if payload.Bytes <= 0 || payload.Bytes > maxHeadCacheChunkBytes {
+		payload.Bytes = maxHeadCacheChunkBytes
+	}
+
+	parsed, err := url.Parse(strings.TrimSpace(payload.URL))
+	if err != nil {
+		http.Error(w, "invalid url", http.StatusBadRequest)
+		return
+	}
+	q := parsed.Query()
+	targetURL := q.Get("url")
+	keyHex := q.Get("key")
+	if targetURL == "" || keyHex == "" {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok":     false,
+			"reason": "not a cenc stream url",
+		})
+		return
+	}
+
+	candidates := append([]string{targetURL}, q["bu"]...)
+	_, pbCtx := s.PlaybackContext()
+	preloadCtx, cancel := context.WithTimeout(pbCtx, 12*time.Second)
+	defer cancel()
+
+	// Cancel cleanly if client disconnects too.
+	go func() {
+		select {
+		case <-r.Context().Done():
+			cancel()
+		case <-preloadCtx.Done():
+		}
+	}()
+
+	cachedBytes, preloadErr := s.PreloadCencHead(preloadCtx, candidates, keyHex, payload.Bytes)
+	if preloadErr != nil {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok":    false,
+			"error": preloadErr.Error(),
+		})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":    true,
+		"bytes": cachedBytes,
+	})
+}
+
+func parseCencRangeHeader(rangeHeader string, totalSize int64) (int64, int64, bool) {
+	trimmed := strings.TrimSpace(rangeHeader)
+	if trimmed == "" {
+		return 0, func() int64 {
+			if totalSize > 0 && 1024*1024-1 >= totalSize {
+				return totalSize - 1
+			}
+			return 1024*1024 - 1
+		}(), true
+	}
+	var start, end int64
+	var hasRange bool
+	isOpenEnded := false
+	if strings.HasPrefix(trimmed, "bytes=") {
+		parts := strings.Split(strings.TrimPrefix(trimmed, "bytes="), "-")
+		if len(parts) == 2 {
+			sv, err1 := strconv.ParseInt(parts[0], 10, 64)
+			if err1 == nil {
+				start = sv
+				hasRange = true
+				if parts[1] != "" {
+					if ev, err2 := strconv.ParseInt(parts[1], 10, 64); err2 == nil {
+						end = ev
+					}
+				} else {
+					end = start + 1024*1024 - 1
+					isOpenEnded = true
+				}
+			}
+		}
+	}
+	if !hasRange || end < start {
+		start = 0
+		end = 1024*1024 - 1
+		isOpenEnded = true
+	}
+	if totalSize > 0 && end >= totalSize {
+		end = totalSize - 1
+	}
+	return start, end, isOpenEnded
+}
+
+func (s *LocalStreamServer) handleCencStream(w http.ResponseWriter, r *http.Request) {
+	targetURL := r.URL.Query().Get("url")
+	keyHex := r.URL.Query().Get("key")
+	if targetURL == "" {
+		http.Error(w, "missing url param", http.StatusBadRequest)
+		return
+	}
+
+	cleanKeyHex := strings.ToLower(strings.TrimSpace(keyHex))
+	keyBytes, _ := hex.DecodeString(cleanKeyHex)
+	if len(keyBytes) != 16 {
+		http.Error(w, "invalid or missing 16-byte key parameter", http.StatusBadRequest)
+		return
+	}
+
+	rawCandidates := append([]string{targetURL}, r.URL.Query()["bu"]...)
+	candidates := make([]string, 0, len(rawCandidates))
+	seenCand := make(map[string]struct{}, len(rawCandidates))
+	for _, u := range rawCandidates {
+		u = strings.TrimSpace(u)
+		if u == "" || (!strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://")) {
+			continue
+		}
+		if _, dup := seenCand[u]; dup {
+			continue
+		}
+		seenCand[u] = struct{}{}
+		candidates = append(candidates, u)
+	}
+	if len(candidates) == 0 {
+		http.Error(w, "no valid cdn url", http.StatusBadRequest)
+		return
+	}
+
+	s.serveCencStream(w, r, candidates, keyBytes, cleanKeyHex)
+}
+
+func (s *LocalStreamServer) serveCencStream(w http.ResponseWriter, r *http.Request, candidates []string, keyBytes []byte, cleanKeyHex string) {
+	rangeHeader := r.Header.Get("Range")
+	_, station := r.Context().Value(theaterCDNPolicyKey{}).(theaterCDNPolicy)
+	var lastErr error
+
+	for idx, candURL := range candidates {
+		prep, totalSize, err := s.getOrFetchPreparedMetaContext(r.Context(), candURL, keyBytes, cleanKeyHex)
+		if err != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			lastErr = err
+			if !station {
+				log.Printf("⚠️ [CENC Stream] candidate %d/%d prepare failed: %v", idx+1, len(candidates), err)
+			}
+			continue
+		}
+
+		start, end, isOpenEnded := parseCencRangeHeader(rangeHeader, totalSize)
+		if station && (start < 0 || end < start || end-start >= 8<<20) {
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		headKey := candURL + "|" + cleanKeyHex
+		if !station && start >= 0 && start < maxHeadCacheChunkBytes {
+			s.headCacheMu.RLock()
+			hc, ok := s.headCache[headKey]
+			s.headCacheMu.RUnlock()
+			if ok && start < int64(len(hc.data)) && (isOpenEnded || int64(len(hc.data)) > end) {
+				sliceEnd := end + 1
+				if isOpenEnded || sliceEnd > int64(len(hc.data)) {
+					sliceEnd = int64(len(hc.data))
+				}
+				part := hc.data[start:sliceEnd]
+				actualEnd := start + int64(len(part)) - 1
+				w.Header().Set("Content-Type", "video/mp4")
+				w.Header().Set("Accept-Ranges", "bytes")
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+				if hc.totalSize > 0 {
+					w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, actualEnd, hc.totalSize))
+				} else {
+					w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/*", start, actualEnd))
+				}
+				w.Header().Set("Content-Length", strconv.Itoa(len(part)))
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write(part)
+				return
+			}
+		}
+
+		rawBytes, fetchedTotal, err := s.fetchCDNRangeContext(r.Context(), candURL, start, end)
+		if err != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			lastErr = err
+			if !station {
+				log.Printf("⚠️ [CENC Stream] candidate %d/%d fetch range failed: %v", idx+1, len(candidates), err)
+			}
+			continue
+		}
+		if totalSize <= 0 && fetchedTotal > 0 {
+			totalSize = fetchedTotal
+		}
+
+		decryptedBytes, err := DecryptCencChunk(rawBytes, start, keyBytes, prep)
+		if err != nil {
+			lastErr = err
+			if !station {
+				log.Printf("⚠️ [CENC Stream] candidate %d/%d DecryptCencChunk error: %v", idx+1, len(candidates), err)
+			}
+			continue
+		}
+
+		if !station && start == 0 {
+			s.storeHeadCache(headKey, decryptedBytes, totalSize)
+		}
+
+		actualEnd := start + int64(len(decryptedBytes)) - 1
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Accept-Ranges", "bytes")
+		if !station {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+		if totalSize > 0 {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, actualEnd, totalSize))
+		} else {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/*", start, actualEnd))
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(decryptedBytes)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = io.Copy(w, bytes.NewReader(decryptedBytes))
+		return
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("all CDN candidates failed")
+	}
+	if station {
+		http.Error(w, "station media unavailable", http.StatusBadGateway)
+		return
+	}
+	log.Printf("❌ [CENC Stream] all %d candidates failed: %v", len(candidates), lastErr)
+	http.Error(w, lastErr.Error(), http.StatusBadGateway)
+}
+
+const theaterHTMLTemplate = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>__TITLE__ - 闪影至臻影院</title>
+  <script src="/rules/engine-rules.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; background: #070709; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; user-select: none; }
+    .player-container { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #000; }
+    video { position: relative; width: 100%; height: 100%; object-fit: contain; outline: none; z-index: 1; }
+    #hevc-canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; z-index: 2; display: none; }
+    .unmute-chip { position: absolute; top: 12px; right: 14px; background: rgba(234,179,8,0.92); color: #111; font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 999px; z-index: 15; cursor: pointer; display: none; border: none; }
+    .loading-overlay { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: rgba(7,7,9,0.45); color: #cbd5e1; font-size: 13px; z-index: 20; opacity: 0; transition: opacity 0.2s; padding: 24px; text-align: center; pointer-events: none; }
+    .loading-spinner { width: 28px; height: 28px; border: 2.5px solid rgba(255,255,255,0.16); border-top-color: #22c55e; border-radius: 50%; animation: spin 0.75s linear infinite; }
+    .loading-text { margin-top: 10px; }
+    .loading-text:empty { display: none; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .player-controls { position: absolute; left: 0; right: 0; bottom: 0; padding: 26px 14px 10px; background: linear-gradient(transparent, rgba(0,0,0,0.58) 38%, rgba(0,0,0,0.9)); display: flex; flex-direction: column; gap: 6px; z-index: 14; opacity: 1; transition: opacity 0.24s ease; color: #f8fafc; }
+    .player-container.controls-hidden .player-controls { opacity: 0; pointer-events: none; }
+    .progress-row { width: 100%; display: flex; align-items: center; padding: 2px 0; }
+    .seek-slider { width: 100%; accent-color: #22c55e; cursor: pointer; height: 4px; transition: height 0.12s ease; }
+    .progress-row:hover .seek-slider { height: 6px; }
+
+    .ctrl-bar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .ctrl-group { display: flex; align-items: center; gap: 6px; }
+    .ctrl-btn { background: rgba(255,255,255,0.1); color: #f8fafc; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 4px 9px; font-size: 12px; font-weight: 500; cursor: pointer; line-height: 1.25; white-space: nowrap; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+    .ctrl-btn:hover { background: rgba(255,255,255,0.22); }
+    .ctrl-btn.primary { background: rgba(34,197,94,0.88); border-color: rgba(34,197,94,0.95); color: #fff; font-weight: 600; min-width: 34px; }
+    .ctrl-btn.primary:hover { background: #16a34a; }
+    .ctrl-btn.icon-only { padding: 4px 7px; min-width: 28px; text-align: center; }
+    .ctrl-btn.active-pill { border-color: rgba(34,197,94,0.7); color: #4ade80; }
+    .time-label { font-size: 11.5px; font-variant-numeric: tabular-nums; color: #cbd5e1; white-space: nowrap; margin-left: 2px; }
+
+    .menu-anchor { position: relative; }
+    .ctrl-menu { position: absolute; bottom: calc(100% + 8px); right: 0; min-width: 94px; background: rgba(18,20,26,0.95); border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 5px; display: none; flex-direction: column; gap: 2px; box-shadow: 0 8px 24px rgba(0,0,0,0.6); backdrop-filter: blur(12px); z-index: 30; }
+    .ctrl-menu.open { display: flex; }
+    .ctrl-menu-item { background: transparent; color: #e2e8f0; border: none; border-radius: 5px; padding: 5px 10px; font-size: 12px; text-align: center; cursor: pointer; white-space: nowrap; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .ctrl-menu-item:hover { background: rgba(255,255,255,0.12); color: #fff; }
+    .ctrl-menu-item.active { color: #22c55e; font-weight: 700; background: rgba(34,197,94,0.14); }
+    .ctrl-menu-note { padding: 4px 8px 2px; font-size: 10.5px; line-height: 1.35; color: #94a3b8; white-space: nowrap; border-top: 1px solid rgba(255,255,255,0.08); margin-top: 2px; }
+    .codec-tag { font-size: 10px; opacity: 0.65; }
+
+    @media (max-width: 440px) {
+      .player-controls { padding: 20px 8px 8px; gap: 4px; }
+      .ctrl-bar-row { gap: 4px; }
+      .ctrl-group { gap: 4px; }
+      .ctrl-btn { padding: 3px 6px; font-size: 11px; }
+      .ctrl-btn.icon-only { padding: 3px 5px; min-width: 24px; }
+      .time-label { font-size: 10.5px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage" class="player-container">
+    <button id="unmute-btn" class="unmute-chip">🔇 点击开启声音</button>
+    <div id="loader" class="loading-overlay">
+      <div class="loading-spinner"></div>
+      <div id="load-text" class="loading-text"></div>
+    </div>
+    <video id="v" autoplay playsinline preload="auto"></video>
+    <canvas id="hevc-canvas"></canvas>
+    <div id="player-controls" class="player-controls">
+      <div class="progress-row">
+        <input id="seek-bar" class="seek-slider" type="range" min="0" max="100" step="0.05" value="0" />
+      </div>
+      <div class="ctrl-bar-row">
+        <div class="ctrl-group">
+          <button id="btn-prev" class="ctrl-btn icon-only" title="上一集 (↑)">⏮</button>
+          <button id="btn-play" class="ctrl-btn primary" title="播放/暂停 (Space)">⏸</button>
+          <button id="btn-next" class="ctrl-btn icon-only" title="下一集 (↓)">⏭</button>
+          <span id="time-label" class="time-label">00:00 / 00:00</span>
+        </div>
+        <div class="ctrl-group">
+          <div class="menu-anchor">
+            <button id="btn-speed" class="ctrl-btn" title="播放倍速">倍速</button>
+            <div id="speed-menu" class="ctrl-menu"></div>
+          </div>
+          <div class="menu-anchor">
+            <button id="btn-quality" class="ctrl-btn active-pill" title="切换清晰度">1080P</button>
+            <div id="quality-menu" class="ctrl-menu"></div>
+          </div>
+          <button id="btn-mute" class="ctrl-btn icon-only" title="静音/取消静音">🔊</button>
+          <button id="btn-fs" class="ctrl-btn icon-only" title="全屏 (F)">⛶</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const dramaId = __DRAMA_ID_JSON__;
+    const seriesTitle = __SERIES_TITLE_JSON__ || '';
+    const epNum = parseInt(__EP_NUM_JSON__ || "1", 10) || 1;
+    const initialBoot = __INITIAL_BOOT_JSON__ || {};
+    const initialPreloadedStream = __PRELOADED_STREAM_JSON__ || null;
+    const playbackParams = new URLSearchParams(location.search);
+    const playbackToken = playbackParams.get('playback_token') || '';
+    const requestedSecond = Number(playbackParams.get('resume_second'));
+    const initialResumeSecond = Number.isFinite(requestedSecond) && requestedSecond > 0 && requestedSecond <= 86400 ? requestedSecond : 0;
+    const stationPlaybackTicket = __STATION_PLAYBACK_TICKET__ || '';
+    let stationPlayback = null;
+    let directPlayback = null;
+    let alternateRouteTried = false;
+
+    function stationStream() {
+      if (!stationPlaybackTicket) return Promise.resolve(null);
+      if (!stationPlayback) {
+        stationPlayback = fetch('/stream/station-playback?ticket=' + encodeURIComponent(stationPlaybackTicket), {cache: 'no-store'})
+          .then(response => response.ok ? response.json() : null)
+          .then(result => result && result.code === 0 && result.stationGateway ? result : null)
+          .catch(() => null);
+      }
+      return stationPlayback;
+    }
+
+    function resolvePlaybackRoutes() {
+      if (!stationPlaybackTicket) return resolveEpisodeStreams();
+      const remote = stationStream().then(result => {
+        if (!result) throw new Error('Station 播放网关暂不可用');
+        return result;
+      });
+      const direct = resolveEpisodeStreams();
+      directPlayback = direct.catch(() => null);
+      return Promise.any([direct, remote]).catch(error => {
+        throw error.errors && error.errors[0] ? error.errors[0] : error;
+      });
+    }
+    const stageEl = document.getElementById('stage');
+    const video = document.getElementById('v');
+    const canvas = document.getElementById('hevc-canvas');
+    const loader = document.getElementById('loader');
+    const loadText = document.getElementById('load-text');
+    const unmuteBtn = document.getElementById('unmute-btn');
+    const playerControls = document.getElementById('player-controls');
+    const btnPrev = document.getElementById('btn-prev');
+    const btnPlay = document.getElementById('btn-play');
+    const btnNext = document.getElementById('btn-next');
+    const seekBar = document.getElementById('seek-bar');
+    const timeLabel = document.getElementById('time-label');
+    const btnSpeed = document.getElementById('btn-speed');
+    const speedMenu = document.getElementById('speed-menu');
+    const btnQuality = document.getElementById('btn-quality');
+    const qualityMenu = document.getElementById('quality-menu');
+    const btnMute = document.getElementById('btn-mute');
+    const btnFs = document.getElementById('btn-fs');
+
+    const SPEED_OPTIONS = [2.0, 1.5, 1.25, 1.0, 0.75, 0.5];
+    let currentPlaybackRate = 1.0;
+    try {
+      const savedRate = parseFloat(localStorage.getItem('fm_playback_rate') || '1');
+      if (SPEED_OPTIONS.includes(savedRate)) {
+        currentPlaybackRate = savedRate;
+      }
+    } catch (_) {}
+
+    let activeWorker = null;
+    let warmupWorker = null;
+    let glRenderer = null;
+    let wasmActive = false;
+    let wasmFrameQueue = [];
+    let currentRenderedPts = -1;
+    let frameDrawCount = 0;
+    let rafId = null;
+    let nativeUiTimer = null;
+    let isSeekingSlider = false;
+    let firstFrameDrawn = false;
+    let currentStreamResult = null;
+    let activeQuality = '1080P';
+    let activeSeekSeq = 0;
+    let needSeekSnapFrame = false;
+    let pipelineGen = 0;
+    let idleHideTimer = null;
+    let clickToggleTimer = null;
+    let progressSequence = 0;
+    let lastProgressAt = 0;
+
+    window.__fmDramaState = function() {
+      if (!playbackToken || !firstFrameDrawn || video.seeking || !Number.isFinite(video.currentTime)) return '';
+      return JSON.stringify({
+        token: playbackToken, sequence: ++progressSequence, second: video.currentTime, ended: video.ended
+      });
+    };
+
+    function reportDramaProgress(immediate) {
+      const now = Date.now();
+      if (!immediate && now - lastProgressAt < 1000) return;
+      const state = window.__fmDramaState();
+      if (state) {
+        lastProgressAt = now;
+        document.title = 'mygo:drama-state:' + state;
+      }
+    }
+
+    function sendEpisodeCommand(direction) {
+      document.title = playbackToken
+        ? 'mygo:drama-' + direction + ':' + playbackToken
+        : 'mygo:play-' + direction + '-episode:' + Date.now();
+    }
+
+    window.__fmGetPlayerMetrics = function() {
+      return {
+        wasmActive: wasmActive,
+        activeQuality: activeQuality,
+        playbackRate: video.playbackRate,
+        currentTime: video.currentTime,
+        duration: video.duration,
+        paused: video.paused,
+        currentRenderedPts: currentRenderedPts,
+        frameDrawCount: frameDrawCount,
+        queueLen: wasmFrameQueue.length
+      };
+    };
+
+    window.togglePlay = function() {
+      if (video.paused) {
+        video.play().catch(() => {});
+      } else {
+        video.pause();
+      }
+    };
+
+    function formatTime(sec) {
+      if (!isFinite(sec) || sec < 0) return '00:00';
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    }
+
+    function supportsNativeHevc() {
+      try {
+        const cached = localStorage.getItem('fm_native_hevc_ok');
+        if (cached === '0') return false;
+        if (cached === '1') return true;
+      } catch (_) {}
+      const checks = [
+        'video/mp4; codecs="hvc1.1.6.L93.B0"',
+        'video/mp4; codecs="hev1.1.6.L93.B0"',
+        'video/mp4; codecs="hvc1.1.6.L120.90"'
+      ];
+      return checks.some(c => {
+        const res = video.canPlayType(c);
+        return res === 'probably' || res === 'maybe';
+      });
+    }
+
+    async function probeNativeHevcFast() {
+      try {
+        const cached = localStorage.getItem('fm_native_hevc_ok');
+        if (cached === '0') return false;
+        if (cached === '1') return true;
+      } catch (_) {}
+      if (!supportsNativeHevc()) {
+        try { localStorage.setItem('fm_native_hevc_ok', '0'); } catch (_) {}
+        return false;
+      }
+      if (navigator.mediaCapabilities && typeof navigator.mediaCapabilities.decodingInfo === 'function') {
+        try {
+          const info = await navigator.mediaCapabilities.decodingInfo({
+            type: 'file',
+            video: {
+              contentType: 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+              width: 1080,
+              height: 1920,
+              bitrate: 1500000,
+              framerate: 30
+            }
+          });
+          if (info && info.supported === false) {
+            try { localStorage.setItem('fm_native_hevc_ok', '0'); } catch (_) {}
+            return false;
+          }
+          try { localStorage.setItem('fm_native_hevc_ok', '1'); } catch (_) {}
+        } catch (_) {}
+      }
+      return true;
+    }
+
+    function isCompatibleCodec(codecStr) {
+      if (!codecStr) return true;
+      const c = String(codecStr).toLowerCase().trim();
+      if (!c) return true;
+      return c === 'h264' || c === 'avc' || c === 'avc1' ||
+             c === 'hevc' || c === 'h265' || c === 'hvc1' || c === 'hev1' || c === 'bytevc1';
+    }
+
+    function filterCompatibleStreams(res) {
+      const rawStreams = (res && res.streams) || {};
+      const rawCodecs = (res && res.codecs) || {};
+      const rawBackups = (res && res.backup_urls) || {};
+      const streams = {};
+      const codecs = {};
+      const backup_urls = {};
+      for (const k of Object.keys(rawStreams)) {
+        const u = rawStreams[k];
+        if (!u) continue;
+        const c = rawCodecs[k] || '';
+        if (!isCompatibleCodec(c)) continue;
+        streams[k] = u;
+        if (c) codecs[k] = c;
+        if (Array.isArray(rawBackups[k]) && rawBackups[k].length > 0) {
+          backup_urls[k] = rawBackups[k].slice(0, 3);
+        }
+      }
+      return {
+        ...res,
+        streams,
+        codecs,
+        backup_urls
+      };
+    }
+
+    function hasH264Stream(res) {
+      const codecs = res && res.codecs ? res.codecs : {};
+      for (const k of Object.keys(codecs)) {
+        const c = String(codecs[k] || '').toLowerCase().trim();
+        if ((c === 'h264' || c === 'avc' || c === 'avc1') && res.streams && res.streams[k]) return k;
+      }
+      return '';
+    }
+
+    function getBackupList(res, qKey) {
+      const buMap = (res && res.backup_urls) || {};
+      if (Array.isArray(buMap[qKey])) return buMap[qKey];
+      const upper = String(qKey || '').toUpperCase();
+      for (const k of Object.keys(buMap)) {
+        if (String(k).toUpperCase() === upper && Array.isArray(buMap[k])) {
+          return buMap[k];
+        }
+      }
+      return [];
+    }
+
+    function buildStreamPlayUrl(rawUrl, keyHex, backupList) {
+      if (!rawUrl) return '';
+      if (keyHex) {
+        let u = '/stream/cenc?url=' + encodeURIComponent(rawUrl) + '&key=' + encodeURIComponent(keyHex);
+        if (Array.isArray(backupList)) {
+          let added = 0;
+          for (const b of backupList) {
+            if (b && b !== rawUrl && (b.startsWith('http://') || b.startsWith('https://'))) {
+              u += '&bu=' + encodeURIComponent(b);
+              added++;
+              if (added >= 2) break;
+            }
+          }
+        }
+        return u;
+      }
+      return rawUrl;
+    }
+
+    let loaderRevealTimer = null;
+    function scheduleDelayedLoader() {
+      if (loaderRevealTimer) clearTimeout(loaderRevealTimer);
+      loaderRevealTimer = setTimeout(() => {
+        loaderRevealTimer = null;
+        if (!firstFrameDrawn && (wasmActive || video.readyState < 2 || video.videoWidth === 0)) {
+          loadText.textContent = '';
+          loader.style.display = 'flex';
+          loader.style.opacity = '1';
+        }
+      }, 350);
+    }
+
+    function hideLoader() {
+      if (loaderRevealTimer) {
+        clearTimeout(loaderRevealTimer);
+        loaderRevealTimer = null;
+      }
+      loader.style.opacity = '0';
+      setTimeout(() => {
+        if (!loaderRevealTimer) loader.style.display = 'none';
+      }, 180);
+    }
+
+    async function gzipText(str) {
+      const raw = new TextEncoder().encode(str);
+      if (typeof CompressionStream !== 'undefined') {
+        const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'));
+        const buf = await new Response(stream).arrayBuffer();
+        return new Uint8Array(buf);
+      }
+      return raw;
+    }
+
+    function uint8ToBase64(bytes) {
+      let bin = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+      }
+      return btoa(bin);
+    }
+
+    async function fetchJsonSafe(url, opts) {
+      const resp = await fetch(url, opts);
+      const text = await resp.text();
+      if (!resp.ok) {
+        throw new Error('HTTP ' + resp.status + (text ? ': ' + text.slice(0, 120) : ''));
+      }
+      if (!text || !text.trim()) {
+        throw new Error('Empty JSON response from ' + url);
+      }
+      try {
+        return JSON.parse(text);
+      } catch (e) {
+        throw new Error('Invalid JSON response: ' + e.message);
+      }
+    }
+
+    async function callProxyOfficial(reqSpec) {
+      const payload = {
+        url: reqSpec.url,
+        method: reqSpec.method || 'GET',
+        headers: reqSpec.headers || {},
+        body: reqSpec.body || '',
+        body_base64: reqSpec.body_base64 || ''
+      };
+      const resp = await fetch('/api/v1/client/proxy_official', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const text = await resp.text();
+      return { ok: resp.ok, status: resp.status, text };
+    }
+
+    async function ensureRegisteredDevice(forceNew = false) {
+      if (!forceNew && initialBoot && initialBoot.identity && initialBoot.identity.registered && initialBoot.identity.device_id && initialBoot.identity.iid) {
+        return initialBoot.identity;
+      }
+      try {
+        const d = await fetchJsonSafe(forceNew ? '/api/v1/client/device_identity?force=1' : '/api/v1/client/device_identity');
+        if (d && d.registered && d.device_id && d.iid) {
+          return d;
+        }
+      } catch (_) {}
+
+      let lastErr = null;
+      for (let regTry = 0; regTry < 2; regTry++) {
+        try {
+          const reg = window.HongguoRuleEngine.buildRegisterPayloadJson();
+          const gzBytes = await gzipText(reg.jsonText);
+          const reqSpec = window.HongguoRuleEngine.encryptRegisterRequest(gzBytes, reg.now);
+          const proxyRes = await callProxyOfficial(reqSpec);
+          if (!proxyRes.ok || !proxyRes.text || !proxyRes.text.trim()) {
+            throw new Error('匿名注册响应为空 (HTTP ' + proxyRes.status + ')');
+          }
+          const identity = window.HongguoRuleEngine.parseRegisterResponse(proxyRes.text, reg.cdid, reg.openudid);
+          fetchJsonSafe('/api/v1/client/device_identity', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(identity)
+          }).catch(() => {});
+          return identity;
+        } catch (err) {
+          lastErr = err;
+          await new Promise(r => setTimeout(r, 150));
+        }
+      }
+      throw lastErr || new Error('匿名设备激活失败');
+    }
+
+    async function fetchEpisodeVids(officialSeriesId, fallbackFirstVid, cacheOnly = false) {
+      if (initialBoot && Array.isArray(initialBoot.vids) && initialBoot.vids.length > 0 && (!officialSeriesId || officialSeriesId === initialBoot.seriesId)) {
+        return initialBoot.vids;
+      }
+      const targetId = officialSeriesId || dramaId;
+      if (cacheOnly) {
+        try {
+          const data = await fetchJsonSafe('/api/v1/client/episode_vids?cache_only=1&drama_id=' + encodeURIComponent(targetId));
+          if (data && Array.isArray(data.vids) && data.vids.length > 0) {
+            return data.vids;
+          }
+        } catch (_) {}
+        return [];
+      }
+      for (let i = 0; i < 2; i++) {
+        try {
+          const data = await fetchJsonSafe('/api/v1/client/episode_vids?drama_id=' + encodeURIComponent(targetId));
+          if (data && Array.isArray(data.vids) && data.vids.length > 0) {
+            return data.vids;
+          }
+        } catch (_) {}
+        await new Promise(r => setTimeout(r, 150));
+      }
+      if (epNum === 1 && fallbackFirstVid && /^\d{5,30}$/.test(String(fallbackFirstVid))) {
+        return [String(fallbackFirstVid)];
+      }
+      return [];
+    }
+
+    async function resolveOfficialSeriesId(identity) {
+      if (initialBoot && /^\d{10,30}$/.test(String(initialBoot.seriesId || ''))) {
+        return { seriesId: String(initialBoot.seriesId), firstEpVid: '', emptyResponse: false };
+      }
+      const directMatch = /^(?:drama-)?(\d{10,30})$/.exec(String(dramaId || '').trim());
+      if (directMatch) {
+        return { seriesId: directMatch[1], firstEpVid: '', emptyResponse: false };
+      }
+
+      try {
+        const mapped = await fetchJsonSafe('/api/v1/client/series_map?drama_id=' + encodeURIComponent(dramaId));
+        if (mapped && /^\d{10,30}$/.test(String(mapped.series_id || ''))) {
+          return { seriesId: String(mapped.series_id), firstEpVid: '', emptyResponse: false };
+        }
+      } catch (_) {}
+
+      const keyword = String(seriesTitle || '').trim();
+      if (!keyword || typeof window.HongguoRuleEngine.buildSearchRequest !== 'function') {
+        throw new Error('缺少剧名信息，无法检索官方剧目索引');
+      }
+
+      const searchSpec = window.HongguoRuleEngine.buildSearchRequest(keyword, identity, 1);
+      const resp = await callProxyOfficial(searchSpec);
+      if (!resp.ok || !resp.text || !resp.text.trim()) {
+        return { seriesId: '', firstEpVid: '', emptyResponse: true };
+      }
+
+      let parsedSearch = null;
+      try {
+        parsedSearch = JSON.parse(window.HongguoRuleEngine.parseSearchResponse(resp.text, keyword));
+      } catch (_) {}
+
+      if (parsedSearch && parsedSearch.code === 0 && /^\d{10,30}$/.test(String(parsedSearch.series_id || ''))) {
+        const officialId = String(parsedSearch.series_id);
+        fetch('/api/v1/client/series_map', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ drama_id: dramaId, series_id: officialId })
+        }).catch(() => {});
+        return {
+          seriesId: officialId,
+          firstEpVid: String(parsedSearch.first_ep_vid || ''),
+          emptyResponse: false
+        };
+      }
+      return { seriesId: '', firstEpVid: '', emptyResponse: false };
+    }
+
+    function cacheEpisodeResult(ep, res) {
+      if (!res || !res.streams || Object.keys(res.streams).length === 0) return;
+      fetch('/stream/cache_set', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          series_id: dramaId,
+          episode: ep,
+          streams: res.streams,
+          codecs: res.codecs || {},
+          backup_urls: res.backup_urls || {},
+          content_key_hex: res.content_key_hex || '',
+          ttl_seconds: res.ttl_seconds || 7200
+        })
+      }).catch(() => {});
+    }
+
+    async function tryFetchAndParsePlay(reqSpec, targetVid, vidToEpMap, officialSeriesId) {
+      const parseSeriesId = officialSeriesId || dramaId;
+      const resp = await callProxyOfficial(reqSpec);
+      if (!resp.ok || !resp.text || !resp.text.trim()) {
+        return { emptyResponse: true, res: null };
+      }
+
+      // If batch parser is available and multiple VIDs were requested, parse & cache all episodes returned
+      if (vidToEpMap && Object.keys(vidToEpMap).length > 1 && typeof window.HongguoRuleEngine.parseBatchPlayResponse === 'function') {
+        try {
+          const batchStr = window.HongguoRuleEngine.parseBatchPlayResponse(resp.text, parseSeriesId, vidToEpMap);
+          const batchObj = JSON.parse(batchStr);
+          if (batchObj && batchObj.code === 0 && batchObj.episodes) {
+            for (const epKey of Object.keys(batchObj.episodes)) {
+              const epRes = filterCompatibleStreams(batchObj.episodes[epKey]);
+              if (Object.keys(epRes.streams).length > 0) {
+                cacheEpisodeResult(parseInt(epKey, 10), epRes);
+              }
+            }
+            const curEpObj = batchObj.episodes[String(epNum)];
+            if (curEpObj) {
+              const filteredCur = filterCompatibleStreams(curEpObj);
+              if (Object.keys(filteredCur.streams).length > 0) {
+                return { emptyResponse: false, res: filteredCur };
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      let res;
+      try {
+        const parsedStr = window.HongguoRuleEngine.parsePlayResponse(resp.text, parseSeriesId, targetVid, epNum);
+        res = JSON.parse(parsedStr);
+      } catch (e) {
+        return { emptyResponse: false, res: null };
+      }
+
+      if (res && res.code === 2 && res.action === 'fetch_fallback' && res.fallback_url) {
+        const fbResp = await callProxyOfficial({
+          url: res.fallback_url,
+          method: 'GET',
+          headers: res.headers || {}
+        });
+        if (fbResp.ok && fbResp.text && fbResp.text.trim()) {
+          try {
+            res = JSON.parse(window.HongguoRuleEngine.parsePlayResponse(fbResp.text, parseSeriesId, targetVid, epNum));
+          } catch (_) {
+            res = null;
+          }
+        } else {
+          res = null;
+        }
+      }
+
+      if (res && res.error_code === 'CODEC_BYTEVC2_UNSUPPORTED') {
+        const fatal = new Error(res.error || '当前剧集仅提供不兼容的 ByteVC2 编码');
+        fatal.isFatalCodec = true;
+        throw fatal;
+      }
+
+      if (res && res.code === 0 && res.streams && Object.keys(res.streams).length > 0) {
+        const filtered = filterCompatibleStreams(res);
+        if (Object.keys(filtered.streams).length > 0) {
+          return { emptyResponse: false, res: filtered };
+        }
+      }
+      return { emptyResponse: false, res: null };
+    }
+
+    async function resolveEpisodeStreams() {
+      if (initialPreloadedStream && initialPreloadedStream.code === 0 && initialPreloadedStream.streams && Object.keys(initialPreloadedStream.streams).length > 0) {
+        const filtered = filterCompatibleStreams(initialPreloadedStream);
+        if (Object.keys(filtered.streams).length > 0) {
+          return filtered;
+        }
+      }
+      // 1. Check in-memory TTL cache first (0ms)
+      try {
+        const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epNum + '&cache_only=1');
+        if (cData && cData.code === 0 && cData.streams && Object.keys(cData.streams).length > 0) {
+          const filtered = filterCompatibleStreams(cData);
+          if (Object.keys(filtered.streams).length > 0) {
+            return filtered;
+          }
+        }
+      } catch (_) {}
+
+      if (!window.HongguoRuleEngine || typeof window.HongguoRuleEngine.buildPlayRequest !== 'function') {
+        throw new Error('规则引擎尚未就绪');
+      }
+
+      let cachedAllVids = [];
+      const directSeriesMatch = /^(?:drama-)?(\d{10,30})$/.exec(String(dramaId || '').trim());
+      for (let round = 0; round < 3; round++) {
+        let identity;
+        let seriesInfo;
+        if (round === 0 && directSeriesMatch) {
+          const [idRes, vidsRes] = await Promise.all([
+            ensureRegisteredDevice(false),
+            cachedAllVids.length === 0 ? fetchEpisodeVids(directSeriesMatch[1], '', false) : Promise.resolve(cachedAllVids)
+          ]);
+          identity = idRes;
+          cachedAllVids = vidsRes || [];
+          seriesInfo = { seriesId: directSeriesMatch[1], firstEpVid: '', emptyResponse: false };
+        } else {
+          identity = await ensureRegisteredDevice(round > 0);
+          seriesInfo = await resolveOfficialSeriesId(identity);
+        }
+        if (seriesInfo.emptyResponse) {
+          continue;
+        }
+        const officialSeriesId = seriesInfo.seriesId;
+        if (!officialSeriesId) {
+          throw new Error('未在官方库检索到该剧目（' + (seriesTitle || dramaId) + '）');
+        }
+
+        if (cachedAllVids.length === 0) {
+          if (epNum === 1 && seriesInfo.firstEpVid && /^\d{5,30}$/.test(String(seriesInfo.firstEpVid))) {
+            cachedAllVids = await fetchEpisodeVids(officialSeriesId, seriesInfo.firstEpVid, true);
+            if (cachedAllVids.length === 0) {
+              // 第 1 集已拿到 firstEpVid，后台静默预拉全集索引，不阻塞首帧起播
+              fetchEpisodeVids(officialSeriesId, seriesInfo.firstEpVid, false).catch(() => {});
+            }
+          } else {
+            cachedAllVids = await fetchEpisodeVids(officialSeriesId, seriesInfo.firstEpVid, false);
+          }
+        }
+        const targetVid = (cachedAllVids.length >= epNum && cachedAllVids[epNum - 1])
+          ? cachedAllVids[epNum - 1]
+          : (epNum === 1 && seriesInfo.firstEpVid ? seriesInfo.firstEpVid : officialSeriesId);
+
+        const batchVids = [];
+        const vidToEpMap = {};
+        if (cachedAllVids.length >= epNum) {
+          const maxEp = Math.min(cachedAllVids.length, epNum + 5);
+          for (let e = epNum; e <= maxEp; e++) {
+            const v = cachedAllVids[e - 1];
+            if (v && !vidToEpMap[v]) {
+              batchVids.push(v);
+              vidToEpMap[v] = e;
+            }
+          }
+        }
+        if (batchVids.length === 0) {
+          batchVids.push(targetVid);
+          vidToEpMap[targetVid] = epNum;
+        }
+
+        const reqData = JSON.parse(window.HongguoRuleEngine.buildPlayRequest(officialSeriesId, batchVids, epNum, identity));
+
+        // 优先尝试 POST multi_video_model (批量拉多集且已配备真实 Argus/Ladon)，失败或空响应再回退 GET video_tab 与 shortplay_request
+        const postOutcome = await tryFetchAndParsePlay(reqData, targetVid, vidToEpMap, officialSeriesId);
+        if (postOutcome.res) {
+          cacheEpisodeResult(epNum, postOutcome.res);
+          return postOutcome.res;
+        }
+
+        if (reqData.tab_request) {
+          const tabOutcome = await tryFetchAndParsePlay(reqData.tab_request, targetVid, vidToEpMap, officialSeriesId);
+          if (tabOutcome.res) {
+            cacheEpisodeResult(epNum, tabOutcome.res);
+            return tabOutcome.res;
+          }
+        }
+
+        if (reqData.shortplay_request) {
+          const spOutcome = await tryFetchAndParsePlay(reqData.shortplay_request, targetVid, { [targetVid]: epNum }, officialSeriesId);
+          if (spOutcome.res) {
+            cacheEpisodeResult(epNum, spOutcome.res);
+            return spOutcome.res;
+          }
+        }
+      }
+
+      throw new Error('官网直拉节点暂忙，请稍后重试');
+    }
+
+    function createWebGLYuvRenderer(canvasEl) {
+      const gl = canvasEl.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: false })
+              || canvasEl.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: false });
+      if (!gl) return null;
+
+      const vsSrc = [
+        'attribute vec2 a_pos;',
+        'attribute vec2 a_uv;',
+        'varying vec2 v_uv;',
+        'void main() {',
+        '  gl_Position = vec4(a_pos, 0.0, 1.0);',
+        '  v_uv = a_uv;',
+        '}'
+      ].join('\n');
+
+      const fsSrc = [
+        'precision mediump float;',
+        'uniform sampler2D u_y;',
+        'uniform sampler2D u_u;',
+        'uniform sampler2D u_v;',
+        'uniform float u_full_range;',
+        'varying vec2 v_uv;',
+        'void main() {',
+        '  float y = texture2D(u_y, v_uv).r;',
+        '  float u = texture2D(u_u, v_uv).r - 0.5;',
+        '  float v = texture2D(u_v, v_uv).r - 0.5;',
+        '  if (u_full_range < 0.5) {',
+        '    y = (y - 0.0627451) * 1.1643835;',
+        '  }',
+        '  // ITU-R BT.709 conversion',
+        '  float r = y + 1.5748 * v;',
+        '  float g = y - 0.187324 * u - 0.468124 * v;',
+        '  float b = y + 1.8556 * u;',
+        '  gl_FragColor = vec4(clamp(vec3(r, g, b), 0.0, 1.0), 1.0);',
+        '}'
+      ].join('\n');
+
+      function compile(type, src) {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        return sh;
+      }
+
+      const prog = gl.createProgram();
+      gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(prog);
+      gl.useProgram(prog);
+
+      const posBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const aPos = gl.getAttribLocation(prog, 'a_pos');
+      gl.enableVertexAttribArray(aPos);
+      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+      const uvBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, 1, 1, 0, 0, 1, 0]), gl.STATIC_DRAW);
+      const aUv = gl.getAttribLocation(prog, 'a_uv');
+      gl.enableVertexAttribArray(aUv);
+      gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, 0);
+
+      function makeTex(unit, name) {
+        const tex = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.uniform1i(gl.getUniformLocation(prog, name), unit);
+        return tex;
+      }
+
+      const texY = makeTex(0, 'u_y');
+      const texU = makeTex(1, 'u_u');
+      const texV = makeTex(2, 'u_v');
+      const uFullLoc = gl.getUniformLocation(prog, 'u_full_range');
+
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+
+      return {
+        drawFrame(frame) {
+          if (canvasEl.width !== frame.width || canvasEl.height !== frame.height) {
+            canvasEl.width = frame.width;
+            canvasEl.height = frame.height;
+          }
+          gl.viewport(0, 0, frame.width, frame.height);
+          gl.uniform1f(uFullLoc, frame.isFullRange ? 1.0 : 0.0);
+
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, texY);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, frame.width, frame.height, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array(frame.y));
+
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, texU);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, frame.uWidth, frame.uHeight, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array(frame.u));
+
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, texV);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, frame.uWidth, frame.uHeight, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array(frame.v));
+
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+      };
+    }
+
+    function findStreamKeyIgnoreCase(streams, targetQ) {
+      if (!streams || !targetQ) return '';
+      if (streams[targetQ]) return targetQ;
+      const up = String(targetQ).toUpperCase();
+      for (const k of Object.keys(streams)) {
+        if (String(k).toUpperCase() === up && streams[k]) return k;
+      }
+      return '';
+    }
+
+    function listSortedQualities(res) {
+      const s = (res && res.streams) || {};
+      const codecs = (res && res.codecs) || {};
+      const rank = { '4K': 0, '2160P': 0, '1080P': 1, '720P': 2, '540P': 3, '480P': 4, '360P': 5 };
+      const items = [];
+      const seen = new Set();
+      for (const k of Object.keys(s)) {
+        if (!s[k]) continue;
+        const up = String(k).toUpperCase();
+        if (seen.has(up)) continue;
+        seen.add(up);
+        const codecRaw = String(codecs[k] || '').toLowerCase().trim();
+        const isH264 = codecRaw === 'h264' || codecRaw === 'avc' || codecRaw === 'avc1';
+        items.push({
+          key: k,
+          quality: up,
+          codec: codecRaw,
+          isH264,
+          url: buildStreamPlayUrl(s[k], res.content_key_hex, getBackupList(res, k)),
+          rank: Object.prototype.hasOwnProperty.call(rank, up) ? rank[up] : 99
+        });
+      }
+      items.sort((a, b) => a.rank - b.rank || a.quality.localeCompare(b.quality));
+      return items;
+    }
+
+    function pickSoftDecodeStream(res, excludeQualities = [], preferredQ = '') {
+      const s = res.streams || {};
+      const exSet = new Set((excludeQualities || []).map(x => String(x).toUpperCase()));
+      if (preferredQ && !exSet.has(String(preferredQ).toUpperCase())) {
+        const pk = findStreamKeyIgnoreCase(s, preferredQ);
+        if (pk) {
+          return { quality: pk.toUpperCase(), rawKey: pk, url: buildStreamPlayUrl(s[pk], res.content_key_hex, getBackupList(res, pk)) };
+        }
+      }
+      const order = ['540P', '540p', '480P', '480p', '360P', '360p', '720P', '720p', '1080P', '1080p'];
+      for (const q of order) {
+        if (s[q] && !exSet.has(q.toUpperCase())) {
+          return { quality: q.toUpperCase(), rawKey: q, url: buildStreamPlayUrl(s[q], res.content_key_hex, getBackupList(res, q)) };
+        }
+      }
+      for (const k of Object.keys(s)) {
+        if (s[k] && !exSet.has(String(k).toUpperCase())) {
+          return { quality: String(k).toUpperCase(), rawKey: k, url: buildStreamPlayUrl(s[k], res.content_key_hex, getBackupList(res, k)) };
+        }
+      }
+      return null;
+    }
+
+    function pickNativeStream(res, h264Key, excludeQualities = [], preferredQ = '') {
+      const s = res.streams || {};
+      const exSet = new Set((excludeQualities || []).map(x => String(x).toUpperCase()));
+      if (preferredQ && !exSet.has(String(preferredQ).toUpperCase())) {
+        const pk = findStreamKeyIgnoreCase(s, preferredQ);
+        if (pk) {
+          return { quality: pk.toUpperCase(), rawKey: pk, url: buildStreamPlayUrl(s[pk], res.content_key_hex, getBackupList(res, pk)) };
+        }
+      }
+      if (h264Key && s[h264Key] && !exSet.has(String(h264Key).toUpperCase())) {
+        return { quality: String(h264Key).toUpperCase(), rawKey: h264Key, url: buildStreamPlayUrl(s[h264Key], res.content_key_hex, getBackupList(res, h264Key)) };
+      }
+      const order = ['1080P', '1080p', '720P', '720p', '540P', '540p', '480P', '480p', '360P', '360p'];
+      for (const q of order) {
+        if (s[q] && !exSet.has(q.toUpperCase())) {
+          return { quality: q.toUpperCase(), rawKey: q, url: buildStreamPlayUrl(s[q], res.content_key_hex, getBackupList(res, q)) };
+        }
+      }
+      for (const k of Object.keys(s)) {
+        if (s[k] && !exSet.has(String(k).toUpperCase())) {
+          return { quality: String(k).toUpperCase(), rawKey: k, url: buildStreamPlayUrl(s[k], res.content_key_hex, getBackupList(res, k)) };
+        }
+      }
+      return null;
+    }
+
+    function isAnyMenuOpen() {
+      return speedMenu.classList.contains('open') || qualityMenu.classList.contains('open');
+    }
+
+    function closeAllMenus() {
+      speedMenu.classList.remove('open');
+      qualityMenu.classList.remove('open');
+    }
+
+    function wakeControls(holdVisible = false) {
+      stageEl.classList.remove('controls-hidden');
+      if (idleHideTimer) {
+        clearTimeout(idleHideTimer);
+        idleHideTimer = null;
+      }
+      if (!holdVisible && !video.paused && !isSeekingSlider && !isAnyMenuOpen()) {
+        idleHideTimer = setTimeout(() => {
+          if (!video.paused && !isSeekingSlider && !isAnyMenuOpen()) {
+            stageEl.classList.add('controls-hidden');
+          }
+        }, 2500);
+      }
+    }
+
+    function syncControlsUI() {
+      const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      const cur = isFinite(video.currentTime) && video.currentTime >= 0 ? video.currentTime : 0;
+      if (!isSeekingSlider) {
+        seekBar.max = dur > 0 ? dur : 100;
+        seekBar.value = dur > 0 ? cur : 0;
+        timeLabel.textContent = formatTime(cur) + ' / ' + formatTime(dur);
+      }
+      btnPlay.textContent = video.paused ? '▶' : '⏸';
+      btnMute.textContent = video.muted ? '🔇' : '🔊';
+      if (video.paused || isAnyMenuOpen() || isSeekingSlider) {
+        wakeControls(true);
+      }
+    }
+
+    function renderSpeedMenu() {
+      speedMenu.innerHTML = '';
+      for (const r of SPEED_OPTIONS) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'ctrl-menu-item' + (Math.abs(r - currentPlaybackRate) < 0.01 ? ' active' : '');
+        item.textContent = r.toFixed(r % 1 === 0 ? 1 : (r * 100 % 10 === 0 ? 1 : 2)) + 'x';
+        item.addEventListener('click', (e) => {
+          e.stopPropagation();
+          applyPlaybackRate(r);
+          closeAllMenus();
+          wakeControls(false);
+        });
+        speedMenu.appendChild(item);
+      }
+      btnSpeed.textContent = Math.abs(currentPlaybackRate - 1.0) < 0.01 ? '倍速' : (currentPlaybackRate + 'x');
+      btnSpeed.classList.toggle('active-pill', Math.abs(currentPlaybackRate - 1.0) >= 0.01);
+    }
+
+    function applyPlaybackRate(rate) {
+      const r = Number(rate) || 1.0;
+      currentPlaybackRate = r;
+      try { localStorage.setItem('fm_playback_rate', String(r)); } catch (_) {}
+      try { video.playbackRate = r; } catch (_) {}
+      if (activeWorker) {
+        try { activeWorker.postMessage({ type: 'rate', rate: r }); } catch (_) {}
+      }
+      renderSpeedMenu();
+    }
+
+    function renderQualityMenu(res) {
+      qualityMenu.innerHTML = '';
+      const list = listSortedQualities(res || currentStreamResult);
+      for (const qItem of list) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        const isCurrent = qItem.quality === String(activeQuality || '').toUpperCase();
+        item.className = 'ctrl-menu-item' + (isCurrent ? ' active' : '');
+        const labelSpan = document.createElement('span');
+        labelSpan.textContent = qItem.quality;
+        const tagSpan = document.createElement('span');
+        tagSpan.className = 'codec-tag';
+        tagSpan.textContent = qItem.isH264 ? 'AVC' : 'HEVC';
+        item.appendChild(labelSpan);
+        item.appendChild(tagSpan);
+        item.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closeAllMenus();
+          switchQuality(qItem.quality);
+        });
+        qualityMenu.appendChild(item);
+      }
+      if (list.length <= 1) {
+        const note = document.createElement('div');
+        note.className = 'ctrl-menu-note';
+        note.textContent = '其余低清源为ByteVC2暂不支持';
+        qualityMenu.appendChild(note);
+      }
+      btnQuality.textContent = activeQuality || '画质';
+    }
+
+    let nextPrefetchStarted = false;
+    function scheduleNextEpisodesPrefetch(useNativeMode) {
+      if (nextPrefetchStarted) return;
+      nextPrefetchStarted = true;
+      setTimeout(async () => {
+        for (let offset = 1; offset <= 2; offset++) {
+          const nextEp = epNum + offset;
+          try {
+            const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + nextEp + '&cache_only=1');
+            if (!cData || cData.code !== 0) continue;
+            const filtered = filterCompatibleStreams(cData);
+            if (Object.keys(filtered.streams).length === 0) continue;
+            const h264Key = hasH264Stream(filtered);
+            const picked = (useNativeMode && (h264Key || supportsNativeHevc()))
+              ? pickNativeStream(filtered, h264Key)
+              : pickSoftDecodeStream(filtered);
+            if (!picked || !picked.url) continue;
+            const targetBytes = offset === 1 ? 4194304 : 1048576;
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => ctrl.abort(), offset === 1 ? 12000 : 8000) : null;
+            try {
+              if (String(picked.url).indexOf('/stream/cenc') >= 0) {
+                await fetch('/stream/preload', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ url: picked.url, bytes: targetBytes }),
+                  signal: ctrl ? ctrl.signal : undefined
+                });
+              } else {
+                await fetch(picked.url, {
+                  headers: { 'Range': 'bytes=0-' + (targetBytes - 1) },
+                  signal: ctrl ? ctrl.signal : undefined
+                });
+              }
+            } finally {
+              if (timer) clearTimeout(timer);
+            }
+          } catch (_) {}
+        }
+      }, 250);
+    }
+
+    function startAudioPlaybackWithAutoplayFallback(shouldAutoPlay = true) {
+      try { video.playbackRate = currentPlaybackRate; } catch (_) {}
+      if (!shouldAutoPlay) {
+        video.pause();
+        syncControlsUI();
+        return;
+      }
+      video.play().catch((err) => {
+        if (err && err.name === 'NotAllowedError') {
+          video.muted = true;
+          unmuteBtn.style.display = 'block';
+          btnMute.textContent = '🔇';
+          video.play().catch(() => {});
+        }
+      });
+    }
+
+    unmuteBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      video.muted = false;
+      unmuteBtn.style.display = 'none';
+      btnMute.textContent = '🔊';
+    });
+
+    let seekTimer = null;
+    let skipNextSeekingDispatch = false;
+    video.addEventListener('seeking', () => {
+      if (!wasmActive || !activeWorker) return;
+      if (skipNextSeekingDispatch) {
+        skipNextSeekingDispatch = false;
+        return;
+      }
+      wasmFrameQueue = [];
+      currentRenderedPts = -1;
+      activeSeekSeq++;
+      needSeekSnapFrame = true;
+      const mySeq = activeSeekSeq;
+      const targetSec = video.currentTime || 0;
+      clearTimeout(seekTimer);
+      seekTimer = setTimeout(() => {
+        if (activeWorker) {
+          activeWorker.postMessage({ type: 'seek', timeSec: targetSec, seekSeq: mySeq });
+        }
+      }, 15);
+    });
+
+    video.addEventListener('play', () => {
+      try { video.playbackRate = currentPlaybackRate; } catch (_) {}
+      syncControlsUI();
+      wakeControls(false);
+    });
+    video.addEventListener('pause', () => {
+      syncControlsUI();
+      wakeControls(true);
+      reportDramaProgress(true);
+    });
+    video.addEventListener('timeupdate', () => {
+      if (!wasmActive) syncControlsUI();
+      if (!video.ended) reportDramaProgress(false);
+    });
+    video.addEventListener('seeked', () => reportDramaProgress(true));
+    video.addEventListener('loadedmetadata', () => {
+      try { video.playbackRate = currentPlaybackRate; } catch (_) {}
+      syncControlsUI();
+    });
+    video.addEventListener('volumechange', syncControlsUI);
+
+    video.addEventListener('ended', () => {
+      if (playbackToken) reportDramaProgress(true);
+      else document.title = 'mygo:episode-ended:' + Date.now();
+    });
+
+    function stopActivePipelines() {
+      wasmActive = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (nativeUiTimer) {
+        clearInterval(nativeUiTimer);
+        nativeUiTimer = null;
+      }
+      if (activeWorker) {
+        try { activeWorker.postMessage({ type: 'destroy' }); } catch (_) {}
+        activeWorker.terminate();
+        activeWorker = null;
+      }
+      wasmFrameQueue = [];
+      currentRenderedPts = -1;
+      needSeekSnapFrame = false;
+    }
+
+    function showFatalError(message) {
+      if (stationPlaybackTicket && currentStreamResult && !alternateRouteTried) {
+        alternateRouteTried = true;
+        const generation = pipelineGen;
+        const position = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+        const autoResume = !video.paused || !firstFrameDrawn;
+        const alternate = currentStreamResult.stationGateway ? directPlayback : stationStream();
+        if (alternate) {
+          alternate.then(result => {
+            if (generation !== pipelineGen) return;
+            if (result) {
+              launchResolvedStream(result, '', false, {resumeTimeSec: position, autoResume});
+            } else {
+              showFatalError(message);
+            }
+          });
+          return;
+        }
+      }
+      stopActivePipelines();
+      if (loaderRevealTimer) {
+        clearTimeout(loaderRevealTimer);
+        loaderRevealTimer = null;
+      }
+      loader.style.display = 'flex';
+      loader.style.opacity = '1';
+      loadText.textContent = message;
+      if (playbackToken) document.title = 'mygo:drama-failed:' + playbackToken;
+    }
+
+    function showLoaderMessage(text) {
+      loadText.textContent = text || '';
+      loader.style.display = 'flex';
+      loader.style.opacity = '1';
+    }
+
+    function startWasmSoftDecode(res, opts = {}) {
+      const failedQualities = opts.failedQualities || [];
+      const preferredQ = opts.preferredQuality || '';
+      const resumeTimeSec = typeof opts.resumeTimeSec === 'number' ? opts.resumeTimeSec : 0;
+      const autoResume = opts.autoResume !== false;
+
+      stopActivePipelines();
+      pipelineGen++;
+      const myGen = pipelineGen;
+
+      const picked = pickSoftDecodeStream(res, failedQualities, preferredQ);
+      if (!picked || !picked.url) {
+        showFatalError('本集暂无兼容的可解码视频流');
+        return;
+      }
+
+      wasmActive = true;
+      firstFrameDrawn = false;
+      wasmFrameQueue = [];
+      currentRenderedPts = -1;
+      activeSeekSeq++;
+      const initSeq = activeSeekSeq;
+      needSeekSnapFrame = resumeTimeSec > 0.25;
+
+      activeQuality = picked.quality;
+      renderQualityMenu(res);
+      scheduleDelayedLoader();
+
+      video.controls = false;
+      canvas.style.display = 'block';
+
+      if (!glRenderer) {
+        glRenderer = createWebGLYuvRenderer(canvas);
+      }
+
+      if (warmupWorker) {
+        activeWorker = warmupWorker;
+        warmupWorker = null;
+      } else {
+        activeWorker = new Worker('/player/assets/hevc-worker.mjs', { type: 'module' });
+      }
+
+      let handledWorkerFailure = false;
+      const tryFallbackQuality = (reason) => {
+        if (myGen !== pipelineGen || handledWorkerFailure || firstFrameDrawn) return;
+        handledWorkerFailure = true;
+        console.warn('WASM quality ' + activeQuality + ' failed:', reason);
+        const nextFailed = failedQualities.concat([activeQuality]);
+        const nextPicked = pickSoftDecodeStream(res, nextFailed);
+        if (nextPicked && nextPicked.url) {
+          startWasmSoftDecode(res, { failedQualities: nextFailed, resumeTimeSec, autoResume });
+        } else {
+          showFatalError('软解失败: ' + reason);
+        }
+      };
+
+      activeWorker.onmessage = (ev) => {
+        if (myGen !== pipelineGen) return;
+        const msg = ev.data || {};
+        if (msg.type === 'ready') {
+          if (msg.width && msg.height && (canvas.width !== msg.width || canvas.height !== msg.height)) {
+            canvas.width = msg.width;
+            canvas.height = msg.height;
+          }
+        } else if (msg.type === 'frame') {
+          if (typeof msg.seekSeq === 'number' && msg.seekSeq !== activeSeekSeq) {
+            return;
+          }
+          wasmFrameQueue.push(msg);
+          if (!firstFrameDrawn) {
+            firstFrameDrawn = true;
+            needSeekSnapFrame = false;
+            if (glRenderer) {
+              glRenderer.drawFrame(wasmFrameQueue.shift());
+              currentRenderedPts = msg.ptsMs;
+              frameDrawCount++;
+            }
+            hideLoader();
+            scheduleNextEpisodesPrefetch(false);
+          }
+        } else if (msg.type === 'error') {
+          console.warn('HEVC worker error:', msg.error);
+          if (!firstFrameDrawn) {
+            tryFallbackQuality(msg.error || 'HEVC decoder error');
+          }
+        }
+      };
+      activeWorker.onerror = (ev) => {
+        if (myGen !== pipelineGen) return;
+        if (!firstFrameDrawn) {
+          tryFallbackQuality(ev && ev.message ? ev.message : 'Worker crash');
+        }
+      };
+
+      const applyResume = () => {
+        if (myGen !== pipelineGen) return;
+        if (resumeTimeSec > 0.25 && isFinite(video.duration) && resumeTimeSec < video.duration) {
+          skipNextSeekingDispatch = true;
+          video.currentTime = resumeTimeSec;
+        }
+        startAudioPlaybackWithAutoplayFallback(autoResume);
+      };
+
+      if (resumeTimeSec > 0.25) {
+        const onMeta = () => {
+          video.removeEventListener('loadedmetadata', onMeta);
+          applyResume();
+        };
+        video.addEventListener('loadedmetadata', onMeta);
+      }
+
+      video.autoplay = autoResume && resumeTimeSec <= 0;
+      video.src = picked.url;
+      activeWorker.postMessage({
+        type: 'init',
+        url: picked.url,
+        startTimeSec: resumeTimeSec > 0.25 ? resumeTimeSec : 0,
+        rate: currentPlaybackRate,
+        seekSeq: initSeq
+      });
+      if (resumeTimeSec <= 0.25) {
+        startAudioPlaybackWithAutoplayFallback(autoResume);
+      }
+
+      let lastStatSentAt = 0;
+
+      function renderLoop() {
+        if (!wasmActive || myGen !== pipelineGen) return;
+        const nowMs = (video.currentTime || 0) * 1000;
+
+        let frameToDraw = null;
+        if (needSeekSnapFrame && wasmFrameQueue.length > 0) {
+          const headPts = wasmFrameQueue[0].ptsMs;
+          if (video.paused || headPts <= nowMs + 280) {
+            frameToDraw = wasmFrameQueue.shift();
+            needSeekSnapFrame = false;
+          }
+        }
+        while (wasmFrameQueue.length > 0 && wasmFrameQueue[0].ptsMs <= nowMs + 28) {
+          frameToDraw = wasmFrameQueue.shift();
+          needSeekSnapFrame = false;
+        }
+        if (frameToDraw && glRenderer) {
+          glRenderer.drawFrame(frameToDraw);
+          currentRenderedPts = frameToDraw.ptsMs;
+          frameDrawCount++;
+        }
+
+        syncControlsUI();
+
+        const tNow = performance.now();
+        if (activeWorker && tNow - lastStatSentAt > 40) {
+          lastStatSentAt = tNow;
+          activeWorker.postMessage({
+            type: 'stats',
+            queueLen: wasmFrameQueue.length,
+            currentTimeMs: nowMs
+          });
+        }
+        rafId = requestAnimationFrame(renderLoop);
+      }
+      rafId = requestAnimationFrame(renderLoop);
+    }
+
+    function startNativePlayback(res, h264Key, opts = {}) {
+      const preferredQ = opts.preferredQuality || '';
+      const resumeTimeSec = typeof opts.resumeTimeSec === 'number' ? opts.resumeTimeSec : 0;
+      const autoResume = opts.autoResume !== false;
+
+      stopActivePipelines();
+      pipelineGen++;
+      const myGen = pipelineGen;
+
+      const picked = pickNativeStream(res, h264Key, [], preferredQ);
+      if (!picked || !picked.url) {
+        throw new Error('暂无兼容的原生视频流');
+      }
+
+      const codecsMap = (res && res.codecs) || {};
+      const pickedCodec = String(codecsMap[picked.rawKey] || '').toLowerCase().trim();
+      const pickedIsH264 = pickedCodec === 'h264' || pickedCodec === 'avc' || pickedCodec === 'avc1';
+
+      activeQuality = picked.quality;
+      renderQualityMenu(res);
+      scheduleDelayedLoader();
+
+      video.controls = false;
+      canvas.style.display = 'none';
+
+      let handled = false;
+      const switchToWasmFromNative = () => {
+        if (myGen !== pipelineGen || handled || wasmActive) return;
+        handled = true;
+        if (!pickedIsH264) {
+          try { localStorage.setItem('fm_native_hevc_ok', '0'); } catch (_) {}
+        }
+        console.warn('Native HEVC fallback to WASM soft decode for quality:', activeQuality);
+        startWasmSoftDecode(res, {
+          preferredQuality: activeQuality,
+          resumeTimeSec,
+          autoResume
+        });
+      };
+      const verifyFrameWatchdog = () => {
+        setTimeout(() => {
+          if (myGen === pipelineGen && !handled && !wasmActive && video.videoWidth === 0) {
+            switchToWasmFromNative();
+          }
+        }, 420);
+      };
+
+      const onMeta = () => {
+        video.removeEventListener('loadedmetadata', onMeta);
+        if (myGen !== pipelineGen || wasmActive || handled) return;
+        if (video.videoWidth === 0) {
+          verifyFrameWatchdog();
+        } else if (!pickedIsH264) {
+          try { localStorage.setItem('fm_native_hevc_ok', '1'); } catch (_) {}
+        }
+        if (resumeTimeSec > 0.25 && isFinite(video.duration) && resumeTimeSec < video.duration) {
+          video.currentTime = resumeTimeSec;
+        }
+        try { video.playbackRate = currentPlaybackRate; } catch (_) {}
+        if (resumeTimeSec > 0.25) startAudioPlaybackWithAutoplayFallback(autoResume);
+      };
+      const onCanPlay = () => {
+        if (myGen !== pipelineGen || wasmActive || handled) return;
+        if (video.videoWidth > 0) {
+          video.removeEventListener('loadeddata', onCanPlay);
+          video.removeEventListener('canplay', onCanPlay);
+          handled = true;
+          firstFrameDrawn = true;
+          if (!pickedIsH264) {
+            try { localStorage.setItem('fm_native_hevc_ok', '1'); } catch (_) {}
+          }
+          hideLoader();
+          scheduleNextEpisodesPrefetch(true);
+        } else {
+          verifyFrameWatchdog();
+        }
+      };
+      const onError = () => {
+        video.removeEventListener('error', onError);
+        if (myGen !== pipelineGen || wasmActive) return;
+        if (handled && stationPlaybackTicket) {
+          showFatalError('当前播放线路中断');
+          return;
+        }
+        if (!handled) switchToWasmFromNative();
+      };
+
+      video.addEventListener('loadedmetadata', onMeta);
+      video.addEventListener('loadeddata', onCanPlay);
+      video.addEventListener('canplay', onCanPlay);
+      video.addEventListener('playing', verifyFrameWatchdog, { once: true });
+      video.addEventListener('error', onError);
+
+      nativeUiTimer = setInterval(() => {
+        if (myGen === pipelineGen && !wasmActive) {
+          syncControlsUI();
+        }
+      }, 250);
+
+      video.autoplay = autoResume && resumeTimeSec <= 0.25;
+      video.src = picked.url;
+      if (resumeTimeSec <= 0.25) startAudioPlaybackWithAutoplayFallback(autoResume);
+    }
+
+    async function switchQuality(targetQuality) {
+      if (!currentStreamResult) return;
+      const cleanQ = String(targetQuality || '').toUpperCase();
+      if (!cleanQ || cleanQ === activeQuality) return;
+
+      const savedTime = isFinite(video.currentTime) ? video.currentTime : 0;
+      const wasPaused = video.paused;
+      try { localStorage.setItem('fm_preferred_quality', cleanQ); } catch (_) {}
+
+      const rawKey = findStreamKeyIgnoreCase(currentStreamResult.streams, cleanQ);
+      if (!rawKey) return;
+      const codec = String((currentStreamResult.codecs && currentStreamResult.codecs[rawKey]) || '').toLowerCase().trim();
+      const isH264 = codec === 'h264' || codec === 'avc' || codec === 'avc1';
+      const canNativeHevc = isH264 ? true : await probeNativeHevcFast();
+
+      if (isH264 || canNativeHevc) {
+        startNativePlayback(currentStreamResult, isH264 ? rawKey : '', {
+          preferredQuality: cleanQ,
+          resumeTimeSec: savedTime,
+          autoResume: !wasPaused
+        });
+      } else {
+        startWasmSoftDecode(currentStreamResult, {
+          preferredQuality: cleanQ,
+          resumeTimeSec: savedTime,
+          autoResume: !wasPaused
+        });
+      }
+    }
+
+    btnPrev.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sendEpisodeCommand('prev');
+    });
+    btnNext.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sendEpisodeCommand('next');
+    });
+    btnPlay.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.togglePlay();
+    });
+    btnMute.addEventListener('click', (e) => {
+      e.stopPropagation();
+      video.muted = !video.muted;
+      syncControlsUI();
+      unmuteBtn.style.display = 'none';
+    });
+    btnFs.addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.title = 'mygo:toggle-fullscreen:' + Date.now();
+    });
+
+    btnSpeed.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const opening = !speedMenu.classList.contains('open');
+      closeAllMenus();
+      if (opening) {
+        renderSpeedMenu();
+        speedMenu.classList.add('open');
+        wakeControls(true);
+      }
+    });
+    btnQuality.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const opening = !qualityMenu.classList.contains('open');
+      closeAllMenus();
+      if (opening) {
+        renderQualityMenu(currentStreamResult);
+        qualityMenu.classList.add('open');
+        wakeControls(true);
+      }
+    });
+    playerControls.addEventListener('click', (e) => e.stopPropagation());
+
+    seekBar.addEventListener('input', () => {
+      isSeekingSlider = true;
+      timeLabel.textContent = formatTime(parseFloat(seekBar.value)) + ' / ' + formatTime(video.duration || 0);
+      wakeControls(true);
+    });
+    seekBar.addEventListener('change', () => {
+      const target = parseFloat(seekBar.value) || 0;
+      isSeekingSlider = false;
+      video.currentTime = target;
+      wakeControls(false);
+    });
+
+    stageEl.addEventListener('mousemove', () => wakeControls(false));
+    stageEl.addEventListener('mouseleave', () => {
+      if (!video.paused && !isSeekingSlider && !isAnyMenuOpen()) {
+        stageEl.classList.add('controls-hidden');
+      }
+    });
+
+    stageEl.addEventListener('click', () => {
+      if (isAnyMenuOpen()) {
+        closeAllMenus();
+        wakeControls(false);
+        return;
+      }
+      if (clickToggleTimer) {
+        clearTimeout(clickToggleTimer);
+        clickToggleTimer = null;
+        return;
+      }
+      clickToggleTimer = setTimeout(() => {
+        clickToggleTimer = null;
+        window.togglePlay();
+      }, 210);
+    });
+
+    stageEl.addEventListener('dblclick', () => {
+      if (clickToggleTimer) {
+        clearTimeout(clickToggleTimer);
+        clickToggleTimer = null;
+      }
+      document.title = 'mygo:toggle-fullscreen:' + Date.now();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      wakeControls(false);
+      if (e.code === 'Space') {
+        e.preventDefault();
+        window.togglePlay();
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 99999;
+        video.currentTime = Math.min(dur, (video.currentTime || 0) + 5);
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        video.currentTime = Math.max(0, (video.currentTime || 0) - 5);
+      } else if (e.code === 'ArrowUp') {
+        e.preventDefault();
+        sendEpisodeCommand('prev');
+      } else if (e.code === 'ArrowDown') {
+        e.preventDefault();
+        sendEpisodeCommand('next');
+      } else if (e.key === 'f' || e.key === 'F') {
+        document.title = 'mygo:toggle-fullscreen:' + Date.now();
+      }
+    });
+
+    function launchResolvedStream(res, preferredQ, syncOnly, options = {}) {
+      currentStreamResult = res;
+      const h264Key = hasH264Stream(res);
+      const prefKey = preferredQ ? findStreamKeyIgnoreCase(res.streams, preferredQ) : '';
+      const prefCodec = prefKey ? String((res.codecs && res.codecs[prefKey]) || '').toLowerCase().trim() : '';
+      const prefIsH264 = prefCodec === 'h264' || prefCodec === 'avc' || prefCodec === 'avc1';
+      const canNativeHevc = (h264Key || prefIsH264) ? true : supportsNativeHevc();
+      if (syncOnly && !(h264Key || prefIsH264)) {
+        probeNativeHevcFast().catch(() => {});
+      }
+
+      if (prefKey) {
+        if (prefIsH264 || canNativeHevc) {
+          startNativePlayback(res, prefIsH264 ? prefKey : h264Key, { ...options, preferredQuality: prefKey.toUpperCase() });
+        } else {
+          startWasmSoftDecode(res, { ...options, preferredQuality: prefKey.toUpperCase() });
+        }
+        return;
+      }
+
+      if (h264Key || canNativeHevc) {
+        startNativePlayback(res, h264Key, options);
+      } else {
+        startWasmSoftDecode(res, options);
+      }
+    }
+
+    async function initPlayer() {
+      renderSpeedMenu();
+      scheduleDelayedLoader();
+      let preferredQ = '';
+      try { preferredQ = localStorage.getItem('fm_preferred_quality') || ''; } catch (_) {}
+      const playbackOptions = { resumeTimeSec: initialResumeSecond };
+
+      // 0ms fast path when server already SSR-injected a warmed stream payload
+      if (initialPreloadedStream && initialPreloadedStream.code === 0 && initialPreloadedStream.streams) {
+        try {
+          const fastFiltered = filterCompatibleStreams(initialPreloadedStream);
+          if (Object.keys(fastFiltered.streams).length > 0) {
+            launchResolvedStream(fastFiltered, preferredQ, true, playbackOptions);
+            return;
+          }
+        } catch (_) {}
+      }
+
+      const maxRetries = 3;
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+          const res = await resolvePlaybackRoutes();
+          launchResolvedStream(res, preferredQ, false, playbackOptions);
+          return;
+        } catch (err) {
+          console.warn('Attempt ' + attempt + ' failed:', err);
+          if ((err && err.isFatalCodec) || attempt >= maxRetries) {
+            showFatalError('暂无可播放源: ' + (err && err.message ? err.message : String(err)));
+            return;
+          }
+          await new Promise(r => setTimeout(r, 350));
+        }
+      }
+    }
+
+    initPlayer();
+  </script>
+</body>
+</html>`
+
+var titleEpSuffixRegex = regexp.MustCompile(`\s*-\s*第\s*\d+\s*集\s*$`)
+
+func buildTheaterStreamPayload(sr *StreamResult) map[string]interface{} {
+	if sr == nil || len(sr.Streams) == 0 {
+		return nil
+	}
+	playURL := sr.Streams["1080P"]
+	if playURL == "" {
+		playURL = sr.Streams["1080p"]
+	}
+	if playURL == "" {
+		playURL = sr.Streams["720P"]
+	}
+	if playURL == "" {
+		playURL = sr.Streams["720p"]
+	}
+	if playURL == "" {
+		for _, u := range sr.Streams {
+			playURL = u
+			break
+		}
+	}
+	return map[string]interface{}{
+		"code":            0,
+		"series_id":       sr.SeriesID,
+		"episode":         sr.Episode,
+		"playUrl":         playURL,
+		"streams":         sr.Streams,
+		"codecs":          sr.Codecs,
+		"backup_urls":     sr.BackupURLs,
+		"content_key_hex": sr.ContentKeyHex,
+		"default_quality": sr.DefaultQuality,
+		"cached":          true,
+	}
+}
+
+func pickPreloadCandidateURLs(sr *StreamResult) ([]string, string) {
+	if sr == nil || len(sr.Streams) == 0 || strings.TrimSpace(sr.ContentKeyHex) == "" {
+		return nil, ""
+	}
+	var chosenKey string
+	for k, c := range sr.Codecs {
+		lc := strings.ToLower(strings.TrimSpace(c))
+		if (lc == "h264" || lc == "avc" || lc == "avc1") && sr.Streams[k] != "" {
+			chosenKey = k
+			break
+		}
+	}
+	if chosenKey == "" {
+		for _, q := range []string{"1080P", "1080p", "720P", "720p", "540P", "540p", "480P", "480p"} {
+			if sr.Streams[q] != "" {
+				chosenKey = q
+				break
+			}
+		}
+	}
+	if chosenKey == "" {
+		for k, u := range sr.Streams {
+			if u != "" {
+				chosenKey = k
+				break
+			}
+		}
+	}
+	if chosenKey == "" {
+		return nil, ""
+	}
+	cands := []string{sr.Streams[chosenKey]}
+	for _, bu := range sr.BackupURLs[chosenKey] {
+		if bu != "" && bu != sr.Streams[chosenKey] {
+			cands = append(cands, bu)
+		}
+	}
+	return cands, sr.ContentKeyHex
+}
+
+func (s *LocalStreamServer) handleTheaterPage(w http.ResponseWriter, r *http.Request) {
+	dramaID := strings.TrimSpace(r.URL.Query().Get("drama_id"))
+	ep := strings.TrimSpace(r.URL.Query().Get("ep"))
+	if ep == "" {
+		ep = "1"
+	}
+	epNum, _ := strconv.Atoi(ep)
+	if epNum <= 0 {
+		epNum = 1
+	}
+	title := r.URL.Query().Get("title")
+	if title == "" {
+		title = "闪影短剧"
+	}
+	seriesTitle := strings.TrimSpace(r.URL.Query().Get("series_title"))
+	if seriesTitle == "" && title != "闪影短剧" {
+		seriesTitle = strings.TrimSpace(titleEpSuffixRegex.ReplaceAllString(title, ""))
+	}
+
+	// Server-Side Inlining (SSR Boot): inject cached identity, official series_id, VIDs, and warmed stream
+	// directly into the page so instant playback triggers synchronously before any extra localhost RTT.
+	bootData := map[string]interface{}{}
+	if id := GetRegisteredDeviceIdentity(); id != nil && id.DeviceID != "" && id.IID != "" {
+		bootData["identity"] = map[string]interface{}{
+			"registered": true,
+			"device_id":  id.DeviceID,
+			"iid":        id.IID,
+			"cdid":       id.CDID,
+			"openudid":   id.OpenUDID,
+		}
+	}
+
+	sid := strings.TrimPrefix(dramaID, "drama-")
+	if !numericIDRegex.MatchString(sid) {
+		sid = ""
+		s.seriesMapMu.RLock()
+		mapped := strings.TrimSpace(s.seriesMap[dramaID])
+		s.seriesMapMu.RUnlock()
+		if numericIDRegex.MatchString(mapped) {
+			sid = mapped
+		}
+	}
+	if sid != "" {
+		bootData["seriesId"] = sid
+		vidListCacheMu.RLock()
+		cachedVids := vidListCache[sid]
+		vidListCacheMu.RUnlock()
+		if len(cachedVids) > 0 {
+			bootData["vids"] = cachedVids
+		} else {
+			// Kick off VID scraping in parallel while WebView loads HTML/JS.
+			_, pbCtx := s.PlaybackContext()
+			go func(ctx context.Context, targetSID string) {
+				_, _ = FetchDramaEpisodeVIDsContext(ctx, targetSID)
+			}(pbCtx, sid)
+		}
+	}
+
+	var preloadedPayload interface{}
+	var streamRes *StreamResult
+	if dramaID != "" {
+		if cached, ok := globalTTLCache.Get(dramaID, epNum); ok && cached != nil {
+			streamRes = cached
+		}
+	}
+	if streamRes == nil && sid != "" && sid != dramaID {
+		if cached, ok := globalTTLCache.Get(sid, epNum); ok && cached != nil {
+			streamRes = cached
+		}
+	}
+	if streamRes != nil {
+		if p := buildTheaterStreamPayload(streamRes); p != nil {
+			preloadedPayload = p
+			// Ensure headCache starts warming immediately in parallel with browser page parse.
+			if cands, keyHex := pickPreloadCandidateURLs(streamRes); len(cands) > 0 {
+				_, pbCtx := s.PlaybackContext()
+				go func(ctx context.Context, urls []string, key string) {
+					pCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+					defer cancel()
+					_, _ = s.PreloadCencHead(pCtx, urls, key, 2<<20)
+				}(pbCtx, cands, keyHex)
+			}
+		}
+	}
+
+	dramaIDJSON, _ := json.Marshal(dramaID)
+	seriesTitleJSON, _ := json.Marshal(seriesTitle)
+	epJSON, _ := json.Marshal(ep)
+	bootJSON, _ := json.Marshal(bootData)
+	preloadedJSON, _ := json.Marshal(preloadedPayload)
+	ticket := r.URL.Query().Get("station_ticket")
+	if attempt := s.theaterGatewayFor(ticket); attempt == nil || attempt.drama != dramaID || attempt.number != epNum || !s.validTheaterGatewayRequest(r) {
+		ticket = ""
+	}
+	ticketJSON, _ := json.Marshal(ticket)
+
+	replacer := strings.NewReplacer(
+		"__TITLE__", html.EscapeString(title),
+		"__DRAMA_ID_JSON__", string(dramaIDJSON),
+		"__SERIES_TITLE_JSON__", string(seriesTitleJSON),
+		"__EP_NUM_JSON__", string(epJSON),
+		"__INITIAL_BOOT_JSON__", string(bootJSON),
+		"__PRELOADED_STREAM_JSON__", string(preloadedJSON),
+		"__STATION_PLAYBACK_TICKET__", string(ticketJSON),
+	)
+	page := replacer.Replace(theaterHTMLTemplate)
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write([]byte(page))
+}
+
+// UpstreamSearchItem models one normalized drama candidate returned by the client rule-engine search worker.
+type UpstreamSearchItem struct {
+	SeriesID     string   `json:"series_id"`
+	Title        string   `json:"title"`
+	CoverURL     string   `json:"cover"`
+	Category     string   `json:"category"`
+	Tags         []string `json:"tags"`
+	EpisodeCount int      `json:"episode_cnt"`
+	PlayCount    int64    `json:"play_cnt"`
+	Description  string   `json:"description"`
+	FirstEpVID   string   `json:"first_ep_vid"`
+}
+
+// UpstreamSearchResult represents the response delivered to a pending Go search request.
+type UpstreamSearchResult struct {
+	Items []*DramaItem
+	Err   string
+}
+
+var novelPicHashRegex = regexp.MustCompile(`/novel-pic/([0-9a-fA-F]{16,64})`)
+
+// normalizeSearchCoverURL converts .heic signed CDN covers into direct JPEG CDN URLs decodable by the desktop UI.
+func normalizeSearchCoverURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if strings.Contains(u, ".heic") {
+		if m := novelPicHashRegex.FindStringSubmatch(u); len(m) >= 2 {
+			return fmt.Sprintf("https://p3-novel.byteimg.com/novel-pic/%s~tplv-shrink:640:0.image", m[1])
+		}
+	}
+	return u
+}
+
+// ConvertUpstreamSearchItems maps raw upstream search nodes into cached DramaItem records ready for theater playback.
+func ConvertUpstreamSearchItems(raw []UpstreamSearchItem) []*DramaItem {
+	out := make([]*DramaItem, 0, len(raw))
+	seen := make(map[int64]bool, len(raw))
+	for _, it := range raw {
+		sid := strings.TrimSpace(it.SeriesID)
+		if !numericIDRegex.MatchString(sid) {
+			continue
+		}
+		title := strings.TrimSpace(strings.Trim(it.Title, "[]"))
+		if title == "" {
+			continue
+		}
+		id := stableDramaUIID(sid)
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+
+		cat := strings.TrimSpace(it.Category)
+		if cat == "" {
+			cat = "精选"
+		}
+		epCnt := it.EpisodeCount
+		if epCnt <= 0 {
+			epCnt = 1
+		}
+		tags := make([]string, 0, len(it.Tags))
+		for _, tg := range it.Tags {
+			if cleaned := strings.TrimSpace(tg); cleaned != "" {
+				tags = append(tags, cleaned)
+			}
+		}
+
+		d := &DramaItem{
+			ID:           id,
+			CloudDramaID: sid,
+			Title:        title,
+			Category:     cat,
+			Tags:         tags,
+			PlayCount:    it.PlayCount,
+			EpisodeCount: epCnt,
+			CoverURL:     normalizeSearchCoverURL(it.CoverURL),
+			Description:  strings.TrimSpace(it.Description),
+			Origin:       OriginCloud,
+			StreamMode:   "全网直连检索 · 方案 A 直拉",
+		}
+		SaveDrama(d)
+		out = append(out, d)
+	}
+	return out
+}
+
+// RegisterPendingSearch allocates a one-shot response channel for an async WebView search execution.
+func (s *LocalStreamServer) RegisterPendingSearch(reqID string) <-chan UpstreamSearchResult {
+	ch := make(chan UpstreamSearchResult, 1)
+	s.pendingSearchesMu.Lock()
+	if s.pendingSearches == nil {
+		s.pendingSearches = make(map[string]chan UpstreamSearchResult)
+	}
+	s.pendingSearches[reqID] = ch
+	s.pendingSearchesMu.Unlock()
+	return ch
+}
+
+// CancelPendingSearch removes a timed-out or superseded pending search entry.
+func (s *LocalStreamServer) CancelPendingSearch(reqID string) {
+	s.pendingSearchesMu.Lock()
+	delete(s.pendingSearches, reqID)
+	s.pendingSearchesMu.Unlock()
+}
+
+func (s *LocalStreamServer) handleSearchCommit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var payload struct {
+		ReqID string               `json:"req_id"`
+		Items []UpstreamSearchItem `json:"items"`
+		Error string               `json:"error"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&payload); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	items := ConvertUpstreamSearchItems(payload.Items)
+
+	s.pendingSearchesMu.Lock()
+	ch, ok := s.pendingSearches[payload.ReqID]
+	if ok {
+		delete(s.pendingSearches, payload.ReqID)
+	}
+	s.pendingSearchesMu.Unlock()
+
+	if ok && ch != nil {
+		select {
+		case ch <- UpstreamSearchResult{Items: items, Err: payload.Error}:
+		default:
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"code":0}`))
+}
+
+const searchWorkerHTMLTemplate = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>FlashMusic Search Worker</title>
+  <script src="/rules/engine-rules.js"></script>
+</head>
+<body>
+  <script>
+    const REQ_ID = __REQ_ID_JSON__;
+    const KEYWORD = __KEYWORD_JSON__;
+
+    async function gzipText(text) {
+      if (typeof CompressionStream === 'function') {
+        const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+        const ab = await new Response(stream).arrayBuffer();
+        return new Uint8Array(ab);
+      }
+      throw new Error('Browser lacks CompressionStream');
+    }
+
+    async function fetchJsonSafe(url, opts) {
+      const r = await fetch(url, opts);
+      return await r.json();
+    }
+
+    async function callProxyOfficial(spec) {
+      const resp = await fetch('/api/v1/client/proxy_official', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: spec.url,
+          method: spec.method || 'GET',
+          headers: spec.headers || {},
+          body_base64: spec.body_base64 || ''
+        })
+      });
+      return await resp.json();
+    }
+
+    async function ensureSearchIdentity(forceNew) {
+      try {
+        const d = await fetchJsonSafe(forceNew ? '/api/v1/client/device_identity?force=1' : '/api/v1/client/device_identity');
+        if (d && d.registered && d.device_id && d.iid) {
+          return d;
+        }
+      } catch (_) {}
+
+      for (let i = 0; i < 2; i++) {
+        try {
+          const reg = window.HongguoRuleEngine.buildRegisterPayloadJson();
+          const gzBytes = await gzipText(reg.jsonText);
+          const reqSpec = window.HongguoRuleEngine.encryptRegisterRequest(gzBytes, reg.now);
+          const proxyRes = await callProxyOfficial(reqSpec);
+          if (!proxyRes.ok || !proxyRes.text || !proxyRes.text.trim()) {
+            throw new Error('empty reg response');
+          }
+          const identity = window.HongguoRuleEngine.parseRegisterResponse(proxyRes.text, reg.cdid, reg.openudid);
+          await fetchJsonSafe('/api/v1/client/device_identity', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(identity)
+          });
+          await new Promise(r => setTimeout(r, 150));
+          return identity;
+        } catch (err) {
+          if (i === 1) throw err;
+          await new Promise(r => setTimeout(r, 200));
+        }
+      }
+      throw new Error('register failed');
+    }
+
+    function preserveBigIds(raw) {
+      return String(raw || '').replace(/("(?:book_id|series_id|video_id|vid|first_chapter_item_id|episode_id|item_id)"\s*:\s*)(-?\d{16,})(?=\s*[,}\]])/g, '$1"$2"');
+    }
+
+    function extractSearchItems(rawText) {
+      const data = JSON.parse(preserveBigIds(rawText));
+      const tabs = Array.isArray(data && data.search_tabs) ? data.search_tabs : [];
+      const nodes = [];
+      for (const tab of tabs) {
+        if (Array.isArray(tab && tab.data)) {
+          for (const n of tab.data) nodes.push(n);
+        }
+      }
+      if (Array.isArray(data && data.data)) {
+        for (const n of data.data) nodes.push(n);
+      }
+
+      const items = [];
+      const seen = new Set();
+      for (const node of nodes) {
+        if (!node || typeof node !== 'object') continue;
+        const books = Array.isArray(node.book_data) ? node.book_data : [node];
+        for (const b of books) {
+          if (!b || typeof b !== 'object') continue;
+          const vd = Array.isArray(b.video_data) ? b.video_data[0] : b.video_data;
+          if (!vd || typeof vd !== 'object') continue;
+          const sid = String(vd.series_id || b.series_id || b.book_id || '').trim();
+          if (!/^\d{10,30}$/.test(sid) || seen.has(sid)) continue;
+          const epCnt = Number(vd.episode_cnt || 0) || 0;
+          const contentType = Number(vd.content_type || 0) || 0;
+          if (epCnt <= 1 && contentType !== 1004) continue;
+          const title = String(
+            vd.title ||
+            b.book_name ||
+            b.title ||
+            (b.search_high_light && b.search_high_light.title && b.search_high_light.title.text) ||
+            ''
+          ).trim();
+          if (!title) continue;
+
+          seen.add(sid);
+          let category = '';
+          const tags = [];
+          try {
+            const schema = typeof vd.category_schema === 'string' ? JSON.parse(vd.category_schema) : vd.category_schema;
+            if (Array.isArray(schema)) {
+              for (const cs of schema) {
+                const nm = String((cs && cs.name) || '').trim();
+                if (nm) {
+                  if (!category) category = nm;
+                  if (tags.indexOf(nm) === -1 && tags.length < 4) tags.push(nm);
+                }
+              }
+            }
+          } catch (_) {}
+
+          if (Array.isArray(vd.rec_tags)) {
+            for (const rt of vd.rec_tags) {
+              const nm = String((rt && rt.content) || '').trim();
+              if (nm && tags.indexOf(nm) === -1 && tags.length < 4) {
+                tags.push(nm);
+              }
+            }
+          }
+
+          items.push({
+            series_id: sid,
+            title: title,
+            cover: String(vd.cover || vd.thumb_url || b.thumb_url || '').trim(),
+            category: category || '精选',
+            tags: tags,
+            episode_cnt: epCnt > 0 ? epCnt : 1,
+            play_cnt: Number(vd.play_cnt || 0) || 0,
+            description: String(vd.rec_text || vd.sub_title || '').trim(),
+            first_ep_vid: String(vd.vid || '').trim()
+          });
+        }
+      }
+      return items;
+    }
+
+    async function runSearchWorker() {
+      let items = [];
+      let errMsg = '';
+      try {
+        if (!KEYWORD || !window.HongguoRuleEngine || typeof window.HongguoRuleEngine.buildSearchRequest !== 'function') {
+          throw new Error('search engine unavailable');
+        }
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const identity = await ensureSearchIdentity(attempt > 0);
+          const spec = window.HongguoRuleEngine.buildSearchRequest(KEYWORD, identity, 1);
+          const resp = await callProxyOfficial(spec);
+          if (resp && resp.ok && resp.text && resp.text.trim()) {
+            items = extractSearchItems(resp.text);
+            break;
+          }
+          if (attempt === 1) {
+            errMsg = 'empty upstream search response';
+          }
+        }
+      } catch (err) {
+        errMsg = err && err.message ? err.message : String(err);
+      }
+
+      try {
+        await fetch('/api/v1/client/search_commit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ req_id: REQ_ID, items: items, error: errMsg })
+        });
+      } catch (_) {}
+    }
+
+    window.addEventListener('DOMContentLoaded', runSearchWorker);
+  </script>
+</body>
+</html>`
+
+func (s *LocalStreamServer) handleSearchWorkerPage(w http.ResponseWriter, r *http.Request) {
+	reqID := strings.TrimSpace(r.URL.Query().Get("req_id"))
+	keyword := strings.TrimSpace(r.URL.Query().Get("q"))
+	reqIDJSON, _ := json.Marshal(reqID)
+	keywordJSON, _ := json.Marshal(keyword)
+	page := strings.NewReplacer(
+		"__REQ_ID_JSON__", string(reqIDJSON),
+		"__KEYWORD_JSON__", string(keywordJSON),
+	).Replace(searchWorkerHTMLTemplate)
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(page))
+}
+
+const prewarmHTMLTemplate = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>FlashMusic Runtime Prewarm</title>
+  <script src="/rules/engine-rules.js"></script>
+</head>
+<body>
+  <script>
+    let cachedIdentity = null;
+    let activePreloadSeq = 0;
+
+    async function ensurePrewarmIdentity() {
+      if (cachedIdentity && cachedIdentity.registered && cachedIdentity.device_id && cachedIdentity.iid) {
+        return cachedIdentity;
+      }
+      try {
+        const resp = await fetch('/api/v1/client/device_identity');
+        const cur = await resp.json();
+        if (cur && cur.registered && cur.device_id && cur.iid) {
+          cachedIdentity = cur;
+          return cur;
+        }
+      } catch (_) {}
+
+      if (!window.HongguoRuleEngine || typeof window.HongguoRuleEngine.buildRegisterPayloadJson !== 'function') {
+        return null;
+      }
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const reg = window.HongguoRuleEngine.buildRegisterPayloadJson();
+          const raw = new TextEncoder().encode(reg.jsonText);
+          let bodyBytes = raw;
+          if (typeof CompressionStream !== 'undefined') {
+            const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'));
+            bodyBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+          }
+          let bin = '';
+          for (let i = 0; i < bodyBytes.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, bodyBytes.subarray(i, Math.min(i + 0x8000, bodyBytes.length)));
+          }
+          const reqSpec = window.HongguoRuleEngine.encryptRegisterRequest(bodyBytes, reg.now);
+          const proxyResp = await fetch('/api/v1/client/proxy_official', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              url: reqSpec.url,
+              method: reqSpec.method || 'POST',
+              headers: reqSpec.headers || {},
+              body: reqSpec.body || '',
+              body_base64: reqSpec.body_base64 || btoa(bin)
+            })
+          });
+          const text = await proxyResp.text();
+          if (proxyResp.ok && text && text.trim()) {
+            const identity = window.HongguoRuleEngine.parseRegisterResponse(text, reg.cdid, reg.openudid);
+            if (identity && identity.registered && identity.device_id && identity.iid) {
+              cachedIdentity = identity;
+              fetch('/api/v1/client/device_identity', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(identity)
+              }).catch(() => {});
+              return identity;
+            }
+          }
+        } catch (_) {}
+        await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
+      }
+      return null;
+    }
+
+    function filterPrewarmStreams(res) {
+      if (!res || !res.streams) return res;
+      const out = { ...res, streams: {}, codecs: {}, backup_urls: {} };
+      const codecsMap = res.codecs || {};
+      const backupMap = res.backup_urls || {};
+      for (const k of Object.keys(res.streams)) {
+        const c = String(codecsMap[k] || '').toLowerCase().trim();
+        if (c === 'bytevc2' || c === 'vvc') continue;
+        out.streams[k] = res.streams[k];
+        if (codecsMap[k]) out.codecs[k] = codecsMap[k];
+        if (backupMap[k]) out.backup_urls[k] = backupMap[k];
+      }
+      return out;
+    }
+
+    function pickPrewarmStreamUrl(res) {
+      const s = (res && res.streams) || {};
+      const codecs = (res && res.codecs) || {};
+      const backupMap = (res && res.backup_urls) || {};
+      let allowNativeHevc = false;
+      try { allowNativeHevc = localStorage.getItem('fm_native_hevc_ok') === '1'; } catch (_) {}
+
+      let pickedKey = '';
+      for (const k of Object.keys(s)) {
+        const c = String(codecs[k] || '').toLowerCase().trim();
+        if ((c === 'h264' || c === 'avc' || c === 'avc1') && s[k]) {
+          pickedKey = k;
+          break;
+        }
+      }
+      if (!pickedKey) {
+        const order = allowNativeHevc
+          ? ['1080P', '1080p', '720P', '720p', '540P', '540p']
+          : ['720P', '720p', '1080P', '1080p', '540P', '540p'];
+        for (const q of order) {
+          if (s[q]) { pickedKey = q; break; }
+        }
+      }
+      if (!pickedKey) {
+        for (const k of Object.keys(s)) {
+          if (s[k]) { pickedKey = k; break; }
+        }
+      }
+      if (!pickedKey || !s[pickedKey]) return '';
+      if (!res.content_key_hex) return s[pickedKey];
+      let u = '/stream/cenc?url=' + encodeURIComponent(s[pickedKey]) + '&key=' + encodeURIComponent(res.content_key_hex);
+      const bus = backupMap[pickedKey] || [];
+      for (let i = 0; i < bus.length && i < 2; i++) {
+        if (bus[i] && bus[i] !== s[pickedKey]) {
+          u += '&bu=' + encodeURIComponent(bus[i]);
+        }
+      }
+      return u;
+    }
+
+    window.__fmPreloadDrama = async function(dramaId, epNum, seriesTitle) {
+      const mySeq = ++activePreloadSeq;
+      try {
+        if (!dramaId) return;
+        epNum = parseInt(epNum || '1', 10) || 1;
+        // 1. Check if stream already in TTL cache
+        try {
+          const r = await fetch('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epNum + '&cache_only=1');
+          const cData = await r.json();
+          if (mySeq !== activePreloadSeq) return;
+          if (cData && cData.code === 0 && cData.streams && Object.keys(cData.streams).length > 0) {
+            const url = pickPrewarmStreamUrl(filterPrewarmStreams(cData));
+            if (url && url.indexOf('/stream/cenc') >= 0) {
+              await fetch('/stream/preload', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: url, bytes: 2097152 })
+              });
+            }
+            return;
+          }
+        } catch (_) {}
+
+        if (!window.HongguoRuleEngine || typeof window.HongguoRuleEngine.buildPlayRequest !== 'function') {
+          return;
+        }
+        const identity = await ensurePrewarmIdentity();
+        if (!identity || mySeq !== activePreloadSeq) return;
+
+        let officialSeriesId = '';
+        let firstEpVid = '';
+        const dm = /^(?:drama-)?(\d{10,30})$/.exec(String(dramaId).trim());
+        if (dm) {
+          officialSeriesId = dm[1];
+        } else {
+          try {
+            const mr = await fetch('/api/v1/client/series_map?drama_id=' + encodeURIComponent(dramaId));
+            const mj = await mr.json();
+            if (mj && /^\d{10,30}$/.test(String(mj.series_id || ''))) {
+              officialSeriesId = String(mj.series_id);
+            }
+          } catch (_) {}
+          if (!officialSeriesId && seriesTitle && typeof window.HongguoRuleEngine.buildSearchRequest === 'function') {
+            const sSpec = window.HongguoRuleEngine.buildSearchRequest(seriesTitle, identity, 1);
+            const sr = await fetch('/api/v1/client/proxy_official', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: sSpec.url, method: sSpec.method || 'GET', headers: sSpec.headers || {}, body: sSpec.body || '', body_base64: sSpec.body_base64 || '' })
+            });
+            const st = await sr.text();
+            if (sr.ok && st && st.trim()) {
+              const ps = JSON.parse(window.HongguoRuleEngine.parseSearchResponse(st, seriesTitle));
+              if (ps && ps.code === 0 && /^\d{10,30}$/.test(String(ps.series_id || ''))) {
+                officialSeriesId = String(ps.series_id);
+                firstEpVid = ps.first_ep_vid ? String(ps.first_ep_vid) : '';
+                fetch('/api/v1/client/series_map', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ drama_id: dramaId, series_id: officialSeriesId })
+                }).catch(() => {});
+              }
+            }
+          }
+        }
+        if (!officialSeriesId || mySeq !== activePreloadSeq) return;
+
+        let vids = [];
+        try {
+          const vr = await fetch('/api/v1/client/episode_vids?drama_id=' + encodeURIComponent(officialSeriesId));
+          const vj = await vr.json();
+          if (vj && Array.isArray(vj.vids)) vids = vj.vids;
+        } catch (_) {}
+        if (mySeq !== activePreloadSeq) return;
+
+        const targetVid = (vids.length >= epNum && vids[epNum - 1])
+          ? vids[epNum - 1]
+          : (epNum === 1 && firstEpVid ? firstEpVid : officialSeriesId);
+        const batchVids = [];
+        const vidToEpMap = {};
+        for (let e = epNum; e <= Math.min(vids.length, epNum + 2); e++) {
+          if (vids[e - 1] && !vidToEpMap[vids[e - 1]]) {
+            batchVids.push(vids[e - 1]);
+            vidToEpMap[vids[e - 1]] = e;
+          }
+        }
+        if (batchVids.length === 0) {
+          batchVids.push(targetVid);
+          vidToEpMap[targetVid] = epNum;
+        }
+
+        const reqData = JSON.parse(window.HongguoRuleEngine.buildPlayRequest(officialSeriesId, batchVids, epNum, identity));
+        const trySpec = async (spec) => {
+          const pr = await fetch('/api/v1/client/proxy_official', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: spec.url, method: spec.method || 'GET', headers: spec.headers || {}, body: spec.body || '', body_base64: spec.body_base64 || '' })
+          });
+          const pt = await pr.text();
+          if (!pr.ok || !pt || !pt.trim()) return null;
+          if (Object.keys(vidToEpMap).length > 1 && typeof window.HongguoRuleEngine.parseBatchPlayResponse === 'function') {
+            try {
+              const bObj = JSON.parse(window.HongguoRuleEngine.parseBatchPlayResponse(pt, officialSeriesId, vidToEpMap));
+              if (bObj && bObj.code === 0 && bObj.episodes) {
+                for (const ek of Object.keys(bObj.episodes)) {
+                  const er = filterPrewarmStreams(bObj.episodes[ek]);
+                  if (er && Object.keys(er.streams).length > 0) {
+                    fetch('/stream/cache_set', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ series_id: dramaId, episode: parseInt(ek, 10), streams: er.streams, codecs: er.codecs || {}, backup_urls: er.backup_urls || {}, content_key_hex: er.content_key_hex || '', ttl_seconds: er.ttl_seconds || 7200 })
+                    }).catch(() => {});
+                  }
+                }
+                if (bObj.episodes[String(epNum)]) {
+                  const cur = filterPrewarmStreams(bObj.episodes[String(epNum)]);
+                  if (cur && Object.keys(cur.streams).length > 0) return cur;
+                }
+              }
+            } catch (_) {}
+          }
+          try {
+            const single = JSON.parse(window.HongguoRuleEngine.parsePlayResponse(pt, officialSeriesId, targetVid, epNum));
+            if (single && single.code === 0 && single.streams && Object.keys(single.streams).length > 0) {
+              const f = filterPrewarmStreams(single);
+              if (Object.keys(f.streams).length > 0) {
+                fetch('/stream/cache_set', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ series_id: dramaId, episode: epNum, streams: f.streams, codecs: f.codecs || {}, backup_urls: f.backup_urls || {}, content_key_hex: f.content_key_hex || '', ttl_seconds: f.ttl_seconds || 7200 })
+                }).catch(() => {});
+                return f;
+              }
+            }
+          } catch (_) {}
+          return null;
+        };
+
+        const resolved = (await trySpec(reqData))
+          || (reqData.tab_request ? await trySpec(reqData.tab_request) : null)
+          || (reqData.shortplay_request ? await trySpec(reqData.shortplay_request) : null);
+        if (!resolved || mySeq !== activePreloadSeq) return;
+
+        const preloadUrl = pickPrewarmStreamUrl(resolved);
+        if (preloadUrl && preloadUrl.indexOf('/stream/cenc') >= 0) {
+          await fetch('/stream/preload', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: preloadUrl, bytes: 2097152 })
+          });
+        }
+      } catch (_) {}
+    };
+
+    async function prewarmRuntime() {
+      try {
+        if (localStorage.getItem('fm_native_hevc_ok') == null) {
+          const v = document.createElement('video');
+          const checks = [
+            'video/mp4; codecs="hvc1.1.6.L93.B0"',
+            'video/mp4; codecs="hev1.1.6.L93.B0"',
+            'video/mp4; codecs="hvc1.1.6.L120.90"'
+          ];
+          const canPlay = checks.some(c => {
+            const res = v.canPlayType(c);
+            return res === 'probably' || res === 'maybe';
+          });
+          if (!canPlay) {
+            localStorage.setItem('fm_native_hevc_ok', '0');
+          } else if (navigator.mediaCapabilities && typeof navigator.mediaCapabilities.decodingInfo === 'function') {
+            const info = await navigator.mediaCapabilities.decodingInfo({
+              type: 'file',
+              video: { contentType: 'video/mp4; codecs="hvc1.1.6.L93.B0"', width: 1080, height: 1920, bitrate: 1500000, framerate: 30 }
+            });
+            localStorage.setItem('fm_native_hevc_ok', (info && info.supported === false) ? '0' : '1');
+          } else {
+            localStorage.setItem('fm_native_hevc_ok', '1');
+          }
+        }
+      } catch (_) {}
+
+      await ensurePrewarmIdentity();
+      try {
+        const tResp = await fetch('/api/v1/client/prewarm_task');
+        const tData = await tResp.json();
+        if (tData && tData.has_task && tData.drama_id) {
+          await window.__fmPreloadDrama(tData.drama_id, tData.episode || 1, tData.series_title || '');
+        }
+      } catch (_) {}
+    }
+    window.addEventListener('DOMContentLoaded', prewarmRuntime);
+  </script>
+</body>
+</html>`
+
+func (s *LocalStreamServer) handlePrewarmPage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(prewarmHTMLTemplate))
+}

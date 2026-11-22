@@ -2,6 +2,8 @@ package vcp
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"testing"
@@ -11,16 +13,21 @@ import (
 func TestStationTheaterRankings(t *testing.T) {
 	stationLegacyMock(t, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if r.URL.Path != "/api/v1/station/dramas/rankings" || q.Get("operatorId") != "op-1" || q.Get("board") != "hot" || q.Get("category") != "漫剧" || q.Get("limit") != "30" || q.Has("sort") {
+		if r.URL.Path != "/api/v1/station/dramas/rankings" || q.Get("operatorId") != "op-1" || q.Get("board") != "hot" || q.Get("category") != "漫剧" || q.Get("source") != "hongguo" || q.Has("limit") || q.Has("sort") {
 			t.Errorf("wrong ranking request: %s", r.URL)
 		}
-		io.WriteString(w, `{"code":0,"message":"ok","data":{"board":"hot","category":"漫剧","list":[{"rank":1,"cloudDramaId":"drama-z","title":"第一名","description":"内容","totalEpisodes":11,"heatScore":900,"badge":"爆剧"},{"rank":2,"cloudDramaId":"drama-a","title":"第二名","totalEpisodes":4}]}}`)
+		rows := make([]map[string]any, 35)
+		for i := range rows {
+			rows[i] = map[string]any{"rank": i + 1, "cloudDramaId": fmt.Sprintf("drama-%d", 987654321001234567-i), "title": fmt.Sprintf("[第%d名]", i+1)}
+		}
+		data := map[string]any{"board": "hot", "category": "漫剧", "source": "hongguo", "updatedAt": "2026-11-23T01:00:00.000Z", "officialUpdatedAt": "11月23日", "stale": true, "list": rows}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok", "data": data})
 	})
 	got, err := FetchStationTheaterPage(context.Background(), GetStationEndpoint(), "op-1", StationCatalogQuery{Category: "漫剧"}, "hot")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Total != 2 || got.TotalPages != 1 || len(got.Items) != 2 || got.Items[0].CloudDramaID != "drama-z" || got.Items[1].CloudDramaID != "drama-a" || got.Items[0].Description != "内容" || got.Items[0].EpisodeCount != 11 {
+	if got.Total != 35 || got.TotalPages != 1 || len(got.Items) != 35 || got.Items[0].Title != "[第1名]" || got.Items[34].CloudDramaID != "drama-987654321001234533" {
 		t.Fatalf("unexpected ranking projection: %+v", got)
 	}
 }

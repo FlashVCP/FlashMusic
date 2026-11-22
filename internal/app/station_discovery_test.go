@@ -128,7 +128,7 @@ func TestStationDiscoveryDetailRetryAndStale(t *testing.T) {
 		stationDiscoveryFrame(t, tt, directory, "station-discovery-detail.png")
 	}
 	a.handleSpace()
-	if vm.notice == "" || a.videoWeb != nil || a.videoWebURL != "" || a.dramaPlaying || len(a.dramaHistory) != 0 || len(episodes) != 0 {
+	if vm.notice == "" || a.videoWeb != nil || a.videoWebURL != "" || a.dramaPlaying || len(a.dramaLibrary.records) != 0 || len(episodes) != 0 {
 		t.Fatal("play entry invoked playback")
 	}
 }
@@ -480,7 +480,7 @@ func TestStationTheaterInteractionFailClosed(t *testing.T) {
 			}
 		}
 	}
-	if vm.notice == "" || a.videoWeb != nil || a.videoWebURL != "" || a.dramaPlaying || a.activeDramaID != 0 || len(a.dramaHistory) != 0 {
+	if vm.notice == "" || a.videoWeb != nil || a.videoWebURL != "" || a.dramaPlaying || a.activeDramaID != 0 || len(a.dramaLibrary.records) != 0 {
 		t.Fatal("playback escaped fail closed")
 	}
 	if directory := os.Getenv("NM_FRAMES"); directory != "" {

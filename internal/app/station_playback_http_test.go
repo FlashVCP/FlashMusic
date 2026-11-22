@@ -16,6 +16,10 @@ import (
 func TestStationPlaybackHTTPAdapter(t *testing.T) {
 	a, _, posted := stationCatalogFixture(t)
 	vm := a.stationCatalog
+	// This test covers the Station guest/preparation HTTP boundary only. Keep the
+	// native Origin authorization callback out so its guest-session refresh cannot
+	// leak a request into the retry assertion below.
+	vm.authorizeOrigin = nil
 	a.selectStationDrama(stationCatalogItems(1, 1)[0])
 	vm.episodes = []vcp.StationCatalogEpisodeItem{{EpisodeID: "real-one", EpisodeNumber: 1}}
 	vm.selectedEpisodeID = "real-one"

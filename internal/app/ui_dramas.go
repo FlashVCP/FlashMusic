@@ -2,11 +2,16 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/vcp"
@@ -14,6 +19,7 @@ import (
 
 // dramasPage is the main view for 视界中心 -> 微短剧场.
 func (a *app) dramasPage(c *ui.Context) {
+	a.prewarmDramaTheater()
 	top, bottom := a.insets(c)
 
 	if a.activeDramaTab == 1 {
@@ -36,6 +42,8 @@ func (a *app) dramasPage(c *ui.Context) {
 		switch a.activeDramaTab {
 		case 2:
 			a.dramasHistory(c)
+		case dramaRankingsTab:
+			a.dramasRankings(c)
 		default:
 			a.dramasHall(c)
 		}
@@ -52,13 +60,12 @@ func (a *app) dramasHeaderBar(c *ui.Context) {
 			ui.Text(c, "微短剧场").FontSize(20).FontWeight(700).TextColor(p.text)
 		})
 
-		// Sub Tabs: 精选大厅 / 剧场播放 / 追剧历史
 		tabs := []struct {
 			name string
 			idx  int
 		}{
-			{"精选大厅", 0},
-			{"剧场播放", 1},
+			{"剧库", 0},
+			{"排行榜", dramaRankingsTab},
 			{"追剧历史", 2},
 		}
 		ui.Row(c.Key("dramas-tabs")).Gap(6).Children(func() {
@@ -84,6 +91,9 @@ func (a *app) dramasHeaderBar(c *ui.Context) {
 					ui.Text(c, tabName).FontSize(12.5).FontWeight(weight)
 				})
 				if btn.Clicked() {
+					if tabIdx == dramaRankingsTab && a.activeDramaTab != dramaRankingsTab {
+						a.dramaHallRequest = dramaHallQuery{}
+					}
 					a.activeDramaTab = tabIdx
 					if tabIdx != 1 && a.dramaPlaying {
 						a.stopVideo()
@@ -97,6 +107,18 @@ func (a *app) dramasHeaderBar(c *ui.Context) {
 		})
 
 		ui.Spacer(c)
+		if a.activeDramaID != 0 && a.activeDramaTab != 1 {
+			if pillButton(c.Key("return-to-drama-playback"), nil, "回到播放", p.card, p.text).Label("回到播放").Clicked() {
+				a.activeDramaTab = 1
+				if drama := a.getActiveDrama(); drama != nil {
+					a.openDrama(drama)
+				}
+				a.redraw()
+			}
+		}
+		if a.activeDramaTab != 0 {
+			return
+		}
 
 		placeholder := "搜索站内剧目"
 		if a.dramaExtendedSearch {
@@ -129,6 +151,80 @@ func (a *app) dramasHeaderBar(c *ui.Context) {
 	})
 }
 
+func (a *app) dramasRankings(c *ui.Context) {
+	p := a.pal
+	q := a.currentDramaHallQuery()
+	a.updateDramaHallQuery(q)
+	a.dramaMu.Lock()
+	items, info := a.dramaLoadedItems, a.dramaRankingInfo
+	isLoading, failed := a.dramaLoading, a.dramaLoadFailed
+	a.dramaMu.Unlock()
+
+	ui.Column(c.Key("official-rankings")).Gap(14).Children(func() {
+		ui.Row(c.Key("official-ranking-categories")).Gap(8).Wrap().Children(func() {
+			for _, category := range []string{"全部", "漫剧", "真人剧", "AI剧"} {
+				bg, fg := p.card, p.text
+				if category == q.category {
+					bg, fg = p.accent, p.onAccent
+				}
+				if pillButton(c.Key("official-category-"+category), nil, category, bg, fg).Label(category).Clicked() {
+					a.dramaRankingCategory = category
+					a.dramaBoard = q.board
+					if !vcp.IsTheaterRankingBoard(a.dramaBoard, category) {
+						a.dramaBoard = "hot"
+					}
+					a.redraw()
+				}
+			}
+		})
+		ui.Row(c.Key("official-ranking-boards")).Gap(8).Wrap().Children(func() {
+			for _, board := range vcp.TheaterRankingBoards(q.category) {
+				bg, fg := p.card, p.text
+				if board.ID == q.board {
+					bg, fg = p.accent, p.onAccent
+				}
+				if pillButton(c.Key("official-board-"+board.ID), nil, board.Name, bg, fg).Label(board.Name).Clicked() {
+					a.dramaBoard = board.ID
+					a.redraw()
+				}
+			}
+		})
+		if info != nil {
+			updated := "红果更新于 " + info.OfficialUpdatedAt
+			if info.OfficialUpdatedAt == "" {
+				updated = "同步于 " + info.UpdatedAt.In(time.FixedZone("CST", 8*60*60)).Format("2006-01-02 15:04")
+			}
+			ui.Text(c, fmt.Sprintf("本榜 %d 部 · %s", len(items), updated)).FontSize(12).TextColor(p.muted)
+		}
+		if failed || (info != nil && info.Stale) {
+			ui.Row(c.Key("official-ranking-error")).AlignItems(ui.Center).Gap(10).Children(func() {
+				message := "暂时取不到红果官方榜单"
+				if info != nil {
+					message = "刷新失败，显示上次官方榜单"
+				}
+				ui.Text(c, message).FontSize(13).TextColor(p.muted)
+				if pillButton(c.Key("official-ranking-retry"), nil, "重试", p.card, p.text).Label("重试").Clicked() {
+					a.dramaHallRequest = dramaHallQuery{}
+					a.redraw()
+				}
+			})
+		}
+		if info == nil && isLoading {
+			ui.Text(c, "正在加载红果官方榜单…").FontSize(13).TextColor(p.muted)
+		}
+		if info != nil && len(items) == 0 {
+			ui.Text(c, "暂无该分类榜单数据").FontSize(13).TextColor(p.muted)
+		}
+		if len(items) > 0 {
+			ui.Grid(c.Key("official-ranking-grid")).Columns(a.columns(c, 190)).GapX(18).GapY(28).Children(func() {
+				for _, drama := range items {
+					a.dramaCard(c, drama)
+				}
+			})
+		}
+	})
+}
+
 // dramasHall displays the curated short drama catalog grid with multi-tier taxonomy from the station master.
 func (a *app) dramasHall(c *ui.Context) {
 	p := a.pal
@@ -152,12 +248,8 @@ func (a *app) dramasHall(c *ui.Context) {
 		if q.extended {
 			ui.Text(c, "扩展搜索 · "+extendedDramaSearchSource).FontSize(13).TextColor(p.muted)
 		} else {
-			types := tax.Types
-			if q.board != "" {
-				types = []string{"全部", "系列剧", "漫剧", "真人剧", "AI剧"}
-			}
 			ui.Row(c.Key("type-bar")).AlignItems(ui.Center).Gap(20).Padding(0, 4, 4, 4).Children(func() {
-				for _, dt := range types {
+				for _, dt := range tax.Types {
 					typeName := dt
 					active := a.dramaType == typeName
 					btn := ui.ButtonBase(c.Key("type-" + typeName)).Height(32).PaddingX(6).
@@ -190,43 +282,7 @@ func (a *app) dramasHall(c *ui.Context) {
 				}
 			})
 
-			ui.Row(c.Key("rankings-bar")).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
-				emeraldCol := ui.Hex("#10b981")
-				boards := []struct{ id, name string }{{"", "剧库"}, {"recommend", "推荐榜"}, {"hot", "热播榜"}, {"new", "新剧榜"}}
-				for _, board := range boards {
-					rkName := board.name
-					active := q.board == board.id
-					btn := ui.ButtonBase(c.Key("rk-" + rkName)).Height(28).PaddingX(14).Radius(14).
-						AlignItems(ui.Center).FocusRing(false).Label(rkName)
-
-					bg := p.card
-					border := p.hairline
-					fg := p.muted
-					if active {
-						bg = emeraldCol.Alpha(0.12)
-						border = emeraldCol.Alpha(0.6)
-						fg = emeraldCol
-					} else if btn.Hovered() {
-						bg = p.hover
-						fg = p.text
-					}
-					btn.Background(bg).Border(1, border)
-					btn.Children(func() {
-						ui.Text(c, rkName).FontSize(12).FontWeight(map[bool]int{true: 700, false: 500}[active]).TextColor(fg)
-					})
-					if btn.Clicked() {
-						a.dramaBoard = board.id
-						if board.id != "" {
-							a.dramaQuery = ""
-							a.dramaCategory = ""
-							if a.dramaType == "演员" {
-								a.dramaType = "全部"
-							}
-						}
-						a.redraw()
-					}
-				}
-
+			ui.Row(c.Key("drama-library-count")).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				totalFmt := formatNumber(dramaTotalCount)
 				countLabel := fmt.Sprintf("共 %s 部短剧", totalFmt)
@@ -292,7 +348,7 @@ func (a *app) dramasHall(c *ui.Context) {
 			ui.Row(c.Key("drama-load-error")).AlignItems(ui.Center).Gap(10).Children(func() {
 				message := "站点暂时无法加载剧目"
 				if q.extended {
-					message = "扩展搜索暂时不可用"
+					message = "全站搜索暂时不可用"
 				}
 				ui.Text(c, message).FontSize(13).TextColor(p.muted)
 				if pillButton(c.Key("drama-retry"), nil, "重试", p.card, p.text).Label("重试").Clicked() {
@@ -349,7 +405,7 @@ func (a *app) dramasHall(c *ui.Context) {
 		})
 
 		// Infinite Pagination / Load More Bar
-		if !q.extended && q.board == "" && len(displayList) < dramaTotalCount {
+		if q.board == "" && len(displayList) < dramaTotalCount {
 			ui.Row(c.Key("load-more-row")).Fill().Center().Padding(18, 0, 30, 0).Children(func() {
 				btnText := fmt.Sprintf("加载更多短剧 (已载入 %d / 共 %s 部)", len(displayList), formatNumber(dramaTotalCount))
 				if isLoading {
@@ -393,6 +449,17 @@ func resolveDramaCoverURL(drama *vcp.DramaItem) string {
 
 // dramaHeroBanner renders a high-impact horizontal billboard for the top featured drama.
 func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
+	if hero != nil && a.win != nil {
+		a.dramaMu.Lock()
+		shouldPrewarm := hero.ID != 0 && a.dramaHeroPrewarmedID != hero.ID
+		if shouldPrewarm {
+			a.dramaHeroPrewarmedID = hero.ID
+		}
+		a.dramaMu.Unlock()
+		if shouldPrewarm {
+			go a.triggerSilentDramaPrewarm(hero, 0)
+		}
+	}
 	p := a.pal
 	card := ui.Box(c.Key("hero-banner")).Height(210).Radius(14).
 		Background(p.card).Border(1, p.hairline).Padding(16, 20, 16, 20).Margin(0, 0, 10, 0)
@@ -433,7 +500,7 @@ func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
 					playBtn := pillButton(c.Key("hero-play"), iconPlay, "立即播放（PC 宽屏影院）", p.accent, p.onAccent)
 					if playBtn.Clicked() {
 						a.dramaWidescreenMode = true
-						a.startDramaEpisode(hero, 0)
+						a.openDrama(hero)
 						a.redraw()
 					}
 
@@ -441,7 +508,7 @@ func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
 						Border(1, p.hairline)
 					if p916Btn.Clicked() {
 						a.dramaWidescreenMode = false
-						a.startDramaEpisode(hero, 0)
+						a.openDrama(hero)
 						a.redraw()
 					}
 				})
@@ -456,7 +523,10 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 	card := ui.ButtonBase(c.Key(fmt.Sprintf("drama-%d", drama.ID))).
 		Column().Gap(8).AlignItems(ui.Stretch).Justify(ui.Start).FocusRing(false).Label(drama.Title)
 
-	hovered := card.Hovered()
+	hovered := card.Hovered() && !drama.AwaitingRelease
+	if hovered {
+		a.scheduleHoverDramaPrewarm(drama)
+	}
 
 	card.Children(func() {
 		// Poster Container: 3:4.2 (0.714 AspectRatio)
@@ -479,13 +549,23 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 			ui.Row(c).Absolute().Top(7).Left(7).Right(7).AlignItems(ui.Center).Children(func() {
 				// Left badge: HD
 				ui.Box(c).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
-					ui.Text(c, "1080P 超清").FontSize(10).FontWeight(600).TextColor(white)
+					label := "1080P 超清"
+					if drama.RankingPosition > 0 {
+						label = fmt.Sprintf("第 %d 名", drama.RankingPosition)
+					}
+					ui.Text(c, label).FontSize(10).FontWeight(600).TextColor(white)
 				})
 				ui.Spacer(c)
 				// Right badge: Total Episodes
-				ui.Box(c).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d集全", drama.EpisodeCount)).FontSize(10).FontWeight(600).TextColor(white)
-				})
+				if drama.AwaitingRelease || drama.RankingPosition == 0 || drama.EpisodeCount > 0 {
+					label := fmt.Sprintf("%d集全", drama.EpisodeCount)
+					if drama.AwaitingRelease {
+						label = "待上线"
+					}
+					ui.Box(c).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
+						ui.Text(c, label).FontSize(10).FontWeight(600).TextColor(white)
+					})
+				}
 			})
 
 			// Center Glowing Play Button on Hover
@@ -512,10 +592,19 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 						{Color: ui.RGBA(0, 0, 0, 0.88), At: 1},
 					},
 				}).Padding(0, 8, 6, 8).AlignItems(ui.End).Children(func() {
+				if drama.RankingPosition > 0 {
+					return
+				}
 				ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 						ui.Icon(c, iconPlay).Size(10, 10).TextColor(white.Alpha(0.9))
-						ui.Text(c, formatViews(drama.PlayCount)).FontSize(10.5).FontWeight(600).TextColor(white)
+						statLabel := "超清免费"
+						if drama.PlayCount > 0 {
+							statLabel = formatViews(drama.PlayCount)
+						} else if drama.EpisodeCount > 0 {
+							statLabel = fmt.Sprintf("%d 集全", drama.EpisodeCount)
+						}
+						ui.Text(c, statLabel).FontSize(10.5).FontWeight(600).TextColor(white)
 					})
 					ui.Spacer(c)
 					ui.Text(c, drama.Origin.OriginLabel()).FontSize(10).FontWeight(500).TextColor(white.Alpha(0.75))
@@ -547,8 +636,8 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 		})
 	})
 
-	if card.Clicked() {
-		a.startDramaEpisode(drama, 0)
+	if card.Clicked() && !drama.AwaitingRelease {
+		a.openDrama(drama)
 		a.redraw()
 	}
 }
@@ -559,14 +648,9 @@ func (a *app) dramaTheater(c *ui.Context) {
 	drama := a.getActiveDrama()
 	if drama == nil {
 		ui.Box(c).Height(200).Center().Children(func() {
-			ui.Text(c, "暂无可播剧目，请返回精选大厅选择").FontSize(14).TextColor(p.muted)
+			ui.Text(c, "暂无可播剧目，请返回剧库选择").FontSize(14).TextColor(p.muted)
 		})
 		return
-	}
-
-	// 首次进入剧场播放时，如果尚未起播，自动加载首集极速开播
-	if !a.dramaPlaying && a.videoWeb == nil {
-		a.startDramaEpisode(drama, a.activeEpisodeIndex)
 	}
 
 	totalEp := len(drama.Episodes)
@@ -581,15 +665,14 @@ func (a *app) dramaTheater(c *ui.Context) {
 	ui.Column(c.Key("theater-view")).Fill().Gap(14).Children(func() {
 		// Theater Top Navigation Toolbar
 		ui.Row(c.Key("theater-bar")).AlignItems(ui.Center).Gap(12).Children(func() {
-				backBtn := pillButton(c.Key("th-back"), iconBack, "返回剧场大厅", p.hover, p.text).
-					Border(1, p.hairline)
-				if backBtn.Clicked() {
-					a.activeDramaTab = 0
-					if a.dramaPlaying {
-						a.dramaMiniPiP = true
-					}
-					a.redraw()
-				}
+			backBtn := pillButton(c.Key("th-back"), iconBack, "返回剧库", p.hover, p.text).
+				Label("返回剧库").
+				Border(1, p.hairline)
+			if backBtn.Clicked() {
+				a.activeDramaTab = 0
+				a.dramaMiniPiP = false
+				a.stopVideo()
+			}
 
 			ui.Text(c, fmt.Sprintf("《%s》", drama.Title)).FontSize(17).FontWeight(700).TextColor(p.text)
 			ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.press).Children(func() {
@@ -598,91 +681,95 @@ func (a *app) dramaTheater(c *ui.Context) {
 			})
 
 			ui.Spacer(c)
+			a.dramaFollowButton(c, drama)
 
-				// 悬浮画中画微窗按钮
-				pipBtn := ui.ButtonBase(c.Key("th-pip-btn")).Height(30).PaddingX(10).Radius(15).
-					Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(6).FocusRing(false)
-				pipBtn.Children(func() {
-					ui.Text(c, "🗗 悬浮微窗").FontSize(12).FontWeight(600).TextColor(p.text)
+			// 悬浮画中画微窗按钮
+			pipBtn := ui.ButtonBase(c.Key("th-pip-btn")).Height(30).PaddingX(10).Radius(15).
+				Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(6).FocusRing(false)
+			pipBtn.Children(func() {
+				ui.Text(c, "🗗 悬浮微窗").FontSize(12).FontWeight(600).TextColor(p.text)
+			})
+			if pipBtn.Clicked() {
+				a.activeDramaTab = 0
+				if a.dramaPlaying {
+					a.dramaMiniPiP = true
+				}
+				a.redraw()
+			}
+
+			// 画幅分段切换按钮 (16:9 PC宽屏 vs 9:16 手机微窗)
+			ui.Row(c.Key("ratio-segmented-tabs")).Height(32).Radius(16).Background(p.press).
+				Padding(2, 2, 2, 2).Gap(2).Children(func() {
+				// 16:9 宽屏 Tab
+				wsTab := ui.ButtonBase(c.Key("tab-ratio-16-9")).Height(28).PaddingX(10).Radius(14).
+					AlignItems(ui.Center).Gap(4).FocusRing(false)
+				if a.dramaWidescreenMode {
+					wsTab.Background(p.card).TextColor(p.text).Shadow(0, 1, 4, 0, p.cardShade)
+				} else {
+					wsTab.Background(ui.RGBA(0, 0, 0, 0)).TextColor(p.muted)
+				}
+				wsTab.Children(func() {
+					ui.Text(c, "🖥️ 16:9 影院大屏").FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[a.dramaWidescreenMode])
 				})
-				if pipBtn.Clicked() {
-					a.activeDramaTab = 0
-					if a.dramaPlaying {
-						a.dramaMiniPiP = true
-					}
-					a.redraw()
+				if wsTab.Clicked() {
+					a.dramaWidescreenMode = true
 				}
 
-				// 画幅分段切换按钮 (16:9 PC宽屏 vs 9:16 手机微窗)
-				ui.Row(c.Key("ratio-segmented-tabs")).Height(32).Radius(16).Background(p.press).
-					Padding(2, 2, 2, 2).Gap(2).Children(func() {
-					// 16:9 宽屏 Tab
-					wsTab := ui.ButtonBase(c.Key("tab-ratio-16-9")).Height(28).PaddingX(10).Radius(14).
-						AlignItems(ui.Center).Gap(4).FocusRing(false)
-					if a.dramaWidescreenMode {
-						wsTab.Background(p.card).TextColor(p.text).Shadow(0, 1, 4, 0, p.cardShade)
-					} else {
-						wsTab.Background(ui.RGBA(0, 0, 0, 0)).TextColor(p.muted)
-					}
-					wsTab.Children(func() {
-						ui.Text(c, "🖥️ 16:9 影院大屏").FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[a.dramaWidescreenMode])
-					})
-					if wsTab.Clicked() {
-						a.dramaWidescreenMode = true
-					}
-
-					// 9:16 竖屏 Tab
-					ptTab := ui.ButtonBase(c.Key("tab-ratio-9-16")).Height(28).PaddingX(10).Radius(14).
-						AlignItems(ui.Center).Gap(4).FocusRing(false)
-					if !a.dramaWidescreenMode {
-						ptTab.Background(p.card).TextColor(p.text).Shadow(0, 1, 4, 0, p.cardShade)
-					} else {
-						ptTab.Background(ui.RGBA(0, 0, 0, 0)).TextColor(p.muted)
-					}
-					ptTab.Children(func() {
-						ui.Text(c, "📱 9:16 手机微窗").FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[!a.dramaWidescreenMode])
-					})
-					if ptTab.Clicked() {
-						a.dramaWidescreenMode = false
-					}
-				})
-
-				// 影院沉浸放大切换按钮 (放大 16:9 舞台并收起右侧抽屉，或还原双栏布局)
-				expandLabel := "⛶ 影院沉浸"
-				if a.dramaTheaterExpanded {
-					expandLabel = "🗗 还原双栏"
+				// 9:16 竖屏 Tab
+				ptTab := ui.ButtonBase(c.Key("tab-ratio-9-16")).Height(28).PaddingX(10).Radius(14).
+					AlignItems(ui.Center).Gap(4).FocusRing(false)
+				if !a.dramaWidescreenMode {
+					ptTab.Background(p.card).TextColor(p.text).Shadow(0, 1, 4, 0, p.cardShade)
+				} else {
+					ptTab.Background(ui.RGBA(0, 0, 0, 0)).TextColor(p.muted)
 				}
-				expandBtn := ui.ButtonBase(c.Key("toggle-theater-expand")).Height(30).PaddingX(10).Radius(15).
-					Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(6).FocusRing(false)
-				expandBtn.Children(func() {
-					ui.Text(c, expandLabel).FontSize(12).FontWeight(600).TextColor(p.text)
+				ptTab.Children(func() {
+					ui.Text(c, "📱 9:16 手机微窗").FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[!a.dramaWidescreenMode])
 				})
-				if expandBtn.Clicked() {
-					a.dramaTheaterExpanded = !a.dramaTheaterExpanded
-				}
-
-				// 全屏影院大按钮 (直接放大至全屏真沉浸)
-				fsBtn := ui.ButtonBase(c.Key("th-fs-top")).Height(30).PaddingX(12).Radius(15).
-					Background(p.accent).AlignItems(ui.Center).Gap(6).FocusRing(false)
-				fsBtn.Children(func() {
-					ui.Text(c, "⛶ 全屏影院").FontSize(12).FontWeight(700).TextColor(p.onAccent)
-				})
-				if fsBtn.Clicked() {
-					if a.win != nil {
-						a.win.ToggleFullScreen()
-						a.redraw()
-					}
+				if ptTab.Clicked() {
+					a.dramaWidescreenMode = false
 				}
 			})
 
-			// Main Theater Body: Left Video Canvas + Right Episode Selector Drawer
-			if a.dramaWidescreenMode {
-				a.dramaWidescreenTheater(c, drama, currentEpNum, totalEp)
-			} else {
-				a.dramaPortraitTheater(c, drama, currentEpNum, totalEp)
+			// 影院沉浸放大切换按钮 (放大 16:9 舞台并收起右侧抽屉，或还原双栏布局)
+			expandLabel := "收起选集"
+			if a.dramaTheaterExpanded {
+				expandLabel = "展开选集"
+			}
+			expandBtn := ui.ButtonBase(c.Key("toggle-theater-expand")).Height(30).PaddingX(10).Radius(15).
+				Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(6).FocusRing(false).Label(expandLabel)
+			expandBtn.Children(func() {
+				ui.Text(c, expandLabel).FontSize(12).FontWeight(600).TextColor(p.text)
+			})
+			if expandBtn.Clicked() {
+				a.dramaTheaterExpanded = !a.dramaTheaterExpanded
+				if !a.dramaTheaterExpanded {
+					a.revealDramaEpisode()
+				}
+			}
+
+			// 全屏影院大按钮 (直接放大至全屏真沉浸)
+			fsBtn := ui.ButtonBase(c.Key("th-fs-top")).Height(30).PaddingX(12).Radius(15).
+				Background(p.accent).AlignItems(ui.Center).Gap(6).FocusRing(false)
+			fsBtn.Children(func() {
+				ui.Text(c, "⛶ 全屏影院").FontSize(12).FontWeight(700).TextColor(p.onAccent)
+			})
+			if fsBtn.Clicked() {
+				if a.win != nil {
+					a.win.ToggleFullScreen()
+					a.redraw()
+				}
 			}
 		})
-	}
+
+		// Main Theater Body: Left Video Canvas + Right Episode Selector Drawer
+		if a.dramaWidescreenMode {
+			a.dramaWidescreenTheater(c, drama, currentEpNum, totalEp)
+		} else {
+			a.dramaPortraitTheater(c, drama, currentEpNum, totalEp)
+		}
+	})
+}
 
 // dramaWidescreenTheater implements the default desktop PC 16:9 theater layout with Cinema Glow ambiance.
 func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, currentEpNum, totalEp int) {
@@ -692,7 +779,7 @@ func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, curren
 		// Left: 16:9 Stage Area (fills available width, or 100% full-width when expanded)
 		ui.Column(c.Key("ws-left-stage")).Grow(1).Gap(12).Children(func() {
 			// 16:9 Screen Box (严格锁定 16:9 物理黄金比例，带 Cinema Glow 氛围灯光晕)
-			screen := ui.Box(c.Key("screen-16-9")).AspectRatio(16.0 / 9.0).Radius(12).Clip().
+			screen := ui.Box(c.Key("screen-16-9")).AspectRatio(16.0/9.0).Radius(12).Clip().
 				Background(ui.Hex("#000")).Border(1, p.hairline).
 				Shadow(0, 0, 72, 16, p.accent.Alpha(0.24)).
 				Shadow(0, 8, 36, 0, p.cardShade)
@@ -724,45 +811,10 @@ func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, curren
 						})
 					})
 					if overlay.Clicked() {
-						a.startDramaEpisode(drama, a.activeEpisodeIndex)
+						a.openDrama(drama)
 					}
 				}
 			})
-
-				// Controls Toolbar below screen
-				ui.Box(c.Key("ws-control-bar")).Height(42).Radius(8).Background(p.card).
-					Border(1, p.hairline).PaddingX(12).AlignItems(ui.Center).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-							// Prev Episode
-							prevBtn := pillButton(c.Key("bar-prev"), iconPrev, "上一集", p.hover, p.text).
-								Border(1, p.hairline)
-							if prevBtn.Clicked() && a.activeEpisodeIndex > 0 {
-								a.startDramaEpisode(drama, a.activeEpisodeIndex-1)
-							}
-
-								// Play / Pause
-								playLabel := "▶ 播放"
-								if a.dramaPlaying {
-									playLabel = "⏸ 暂停"
-								}
-								playBtn := pillButton(c.Key("bar-play-toggle"), nil, playLabel, p.accent, p.onAccent)
-								if playBtn.Clicked() {
-									a.toggleDramaPlay()
-								}
-
-							// Next Episode
-							nextBtn := pillButton(c.Key("bar-next"), iconNext, "下一集", p.hover, p.text).
-								Border(1, p.hairline)
-							if nextBtn.Clicked() && a.activeEpisodeIndex < totalEp-1 {
-								a.startDramaEpisode(drama, a.activeEpisodeIndex+1)
-							}
-
-						ui.Text(c, fmt.Sprintf("正在播放: 第 %d 集 / 共 %d 集", currentEpNum, totalEp)).
-							FontSize(12).FontWeight(600).TextColor(p.text)
-
-						ui.Spacer(c)
-					})
-				})
 
 			// Below Stage: Synopsis and Tags Card
 			ui.Box(c.Key("drama-meta-card")).Radius(10).Background(p.card).
@@ -789,12 +841,12 @@ func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, curren
 			})
 		})
 
-			// Right: Episode Selection Drawer (width 350, hidden when theater is expanded)
-			if !a.dramaTheaterExpanded {
-				a.dramaEpisodeDrawer(c, drama, currentEpNum, totalEp, 350)
-			}
-		})
-	}
+		// Right: Episode Selection Drawer (width 350, hidden when theater is expanded)
+		if !a.dramaTheaterExpanded {
+			a.dramaEpisodeDrawer(c, drama, currentEpNum, totalEp, 350)
+		}
+	})
+}
 
 // dramaPortraitTheater implements the 9:16 mobile portrait preview mode.
 func (a *app) dramaPortraitTheater(c *ui.Context, drama *vcp.DramaItem, currentEpNum, totalEp int) {
@@ -831,37 +883,9 @@ func (a *app) dramaPortraitTheater(c *ui.Context, drama *vcp.DramaItem, currentE
 						})
 					})
 					if overlay.Clicked() {
-						a.startDramaEpisode(drama, a.activeEpisodeIndex)
+						a.openDrama(drama)
 					}
 				}
-			})
-
-			// Controls Toolbar below phone frame
-			ui.Box(c.Key("p-control-bar")).Width(315).Height(40).Radius(8).Background(p.card).
-				Border(1, p.hairline).PaddingX(12).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-					prevBtn := pillButton(c.Key("p-bar-prev"), iconPrev, "上集", p.hover, p.text).Border(1, p.hairline)
-					if prevBtn.Clicked() && a.activeEpisodeIndex > 0 {
-						a.startDramaEpisode(drama, a.activeEpisodeIndex-1)
-					}
-
-					playLabel := "▶ 播放"
-					if a.dramaPlaying {
-						playLabel = "⏸ 暂停"
-					}
-					playBtn := pillButton(c.Key("p-bar-play"), nil, playLabel, p.accent, p.onAccent)
-					if playBtn.Clicked() {
-						a.toggleDramaPlay()
-					}
-
-					nextBtn := pillButton(c.Key("p-bar-next"), iconNext, "下集", p.hover, p.text).Border(1, p.hairline)
-					if nextBtn.Clicked() && a.activeEpisodeIndex < totalEp-1 {
-						a.startDramaEpisode(drama, a.activeEpisodeIndex+1)
-					}
-
-					ui.Spacer(c)
-					ui.Text(c, fmt.Sprintf("%d/%d 集", currentEpNum, totalEp)).FontSize(11.5).TextColor(p.muted)
-				})
 			})
 		})
 
@@ -876,7 +900,7 @@ func (a *app) dramaPortraitTheater(c *ui.Context, drama *vcp.DramaItem, currentE
 func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpNum, totalEp int, width float32) {
 	p := a.pal
 
-	drawer := ui.Box(c.Key("ep-drawer")).Width(width).Radius(12).
+	drawer := ui.Box(c.Key("ep-drawer")).Width(width).AlignSelf(ui.Stretch).MinHeight(0).Radius(12).
 		Background(p.card).Border(1, p.hairline).Padding(14)
 
 	drawer.Children(func() {
@@ -912,10 +936,11 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 			})
 
 			// 2. Single-Row Sliding Pagination Bar (大容量 80 集一组大分页)
-			const pageSize = 80
+			const pageSize = dramaEpisodeRangeSize
 			totalRanges := (totalEp + pageSize - 1) / pageSize
 			if a.dramaEpRangeStart < 0 || a.dramaEpRangeStart >= totalEp {
 				a.dramaEpRangeStart = (a.activeEpisodeIndex / pageSize) * pageSize
+				a.dramaDrawerScroll.Y = 0
 			}
 			curRangeIdx := a.dramaEpRangeStart / pageSize
 
@@ -949,6 +974,7 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 					})
 					if prevRangeBtn.Clicked() && curRangeIdx > 0 {
 						a.dramaEpRangeStart = (curRangeIdx - 1) * pageSize
+						a.dramaDrawerScroll.Y = 0
 					}
 
 					// 4 Sliding Range Tabs
@@ -981,6 +1007,7 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 
 							if tabBtn.Clicked() {
 								a.dramaEpRangeStart = rStart
+								a.dramaDrawerScroll.Y = 0
 							}
 						}
 					})
@@ -1001,6 +1028,7 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 					})
 					if nextRangeBtn.Clicked() && curRangeIdx < totalRanges-1 {
 						a.dramaEpRangeStart = (curRangeIdx + 1) * pageSize
+						a.dramaDrawerScroll.Y = 0
 					}
 				})
 			})
@@ -1012,111 +1040,72 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 				ui.Text(c, fmt.Sprintf("分集范围: 第 %d - %d 集", startEp+1, endEp)).
 					FontSize(11).TextColor(p.faint)
 				ui.Spacer(c)
-				ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(p.accent)
-					ui.Text(c, fmt.Sprintf("正在播放: 第 %d 集", currentEpNum)).
-						FontSize(11).FontWeight(600).TextColor(p.accent)
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
+						ui.Box(c).Size(4, 4).Radius(2).Background(ui.Hex("#10b981"))
+						ui.Text(c, "已看").FontSize(10).TextColor(p.muted)
+					})
+					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(p.accent)
+						ui.Text(c, fmt.Sprintf("正在播放: 第 %d 集", currentEpNum)).
+							FontSize(11).FontWeight(600).TextColor(p.accent)
+					})
 				})
 			})
 
 			// 4. 5-Column Clean Episode Matrix (5列精致方块)
-			ui.Row(c.Key("ep-grid")).Wrap().Gap(6).Children(func() {
-				for i := startEp; i < endEp; i++ {
-					epIndex := i
-					epNum := epIndex + 1
-					isCurrent := epIndex == a.activeEpisodeIndex
-					isFree := epIndex < 10
+			ui.Scroll(c.Key("episode-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.dramaDrawerScroll).Children(func() {
+				ui.Row(c.Key("ep-grid")).Wrap().Gap(6).Children(func() {
+					for i := startEp; i < endEp; i++ {
+						epIndex := i
+						epNum := epIndex + 1
+						isCurrent := epIndex == a.activeEpisodeIndex
+						isWatched := a.isDramaEpisodeWatched(drama, epIndex)
 
-					label := fmt.Sprintf("%d", epNum)
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("ep-btn-%d", epNum))).
-						Size(58, 36).Radius(6).Center().FocusRing(false)
+						label := fmt.Sprintf("%d", epNum)
+						btn := ui.ButtonBase(c.Key(fmt.Sprintf("ep-btn-%d", epNum))).
+							Size(58, 36).Radius(6).Center().FocusRing(false).Label(fmt.Sprintf("第 %d 集", epNum))
 
-					bg := p.bg
-					borderColor := p.hairline
-					textColor := p.text
-					weight := 500
-					if isCurrent {
-						bg = p.accent
-						borderColor = p.accent
-						textColor = p.onAccent
-						weight = 700
-					} else if btn.Hovered() {
-						bg = p.hover
-						textColor = p.text
-					}
-					btn.Background(btn.AnimateColor("bg", bg, ui.Animation{Duration: 80 * time.Millisecond})).
-						Border(1, borderColor)
+						bg := p.bg
+						borderColor := p.hairline
+						textColor := p.text
+						weight := 500
+						if isCurrent {
+							bg = p.accent
+							borderColor = p.accent
+							textColor = p.onAccent
+							weight = 700
+						} else if btn.Hovered() {
+							bg = p.hover
+							textColor = p.text
+						}
+						btn.Background(btn.AnimateColor("bg", bg, ui.Animation{Duration: 80 * time.Millisecond})).
+							Border(1, borderColor)
 
-					btn.Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(3).Children(func() {
-							if isCurrent {
-								ui.Icon(c, iconPlay).Size(10, 10).TextColor(p.onAccent)
-							}
-							ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(textColor)
-							if isFree && !isCurrent {
-								ui.Box(c).Size(4, 4).Radius(2).Background(ui.Hex("#10b981"))
-							}
+						btn.Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(3).Children(func() {
+								if isCurrent {
+									ui.Icon(c, iconPlay).Size(10, 10).TextColor(p.onAccent)
+								}
+								ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(textColor)
+								if isWatched && !isCurrent {
+									ui.Box(c).Size(4, 4).Radius(2).Background(ui.Hex("#10b981"))
+								}
+							})
 						})
-					})
 
-							if btn.Clicked() {
+						if btn.Clicked() && (!isCurrent || !a.dramaPlaying) {
+							if isCurrent {
+								a.openDrama(drama)
+							} else {
 								a.startDramaEpisode(drama, epIndex)
 							}
-				}
+						}
+					}
+				})
 			})
 		})
 	})
-}
-
-// dramasHistory renders the user's drama playback history.
-func (a *app) dramasHistory(c *ui.Context) {
-	p := a.pal
-
-	if len(a.dramaHistory) == 0 {
-		ui.Box(c).Height(240).Center().Children(func() {
-			ui.Column(c).Center().Gap(10).Children(func() {
-				ui.Icon(c, iconClapperboard).Size(40, 40).TextColor(p.faint)
-				ui.Text(c, "暂无追剧历史，快去精选大厅观看心仪短剧吧").FontSize(14).TextColor(p.muted)
-				goHall := pillButton(c.Key("go-hall"), iconHome, "前往精选大厅", p.accent, p.onAccent)
-				if goHall.Clicked() {
-					a.activeDramaTab = 0
-				}
-			})
-		})
-		return
-	}
-
-	ui.Column(c.Key("history-view")).Gap(14).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("追剧历史记录（共 %d 部）", len(a.dramaHistory))).
-				FontSize(14).FontWeight(600).TextColor(p.text)
-			ui.Spacer(c)
-			clearHistory := pillButton(c.Key("clear-dh"), iconTrash, "清空历史", p.hover, p.muted).
-				Border(1, p.hairline)
-			if clearHistory.Clicked() {
-				a.dramaHistory = nil
-			}
-		})
-
-		cols := a.columns(c, 190)
-		ui.Grid(c.Key("history-grid")).Columns(cols).GapX(18).GapY(28).Children(func() {
-			for _, id := range a.dramaHistory {
-				if drama := vcp.GetDrama(id); drama != nil {
-					a.dramaCard(c, drama)
-				}
-			}
-		})
-	})
-}
-
-func (a *app) recordDramaHistory(id int64) {
-	for i, h := range a.dramaHistory {
-		if h == id {
-			a.dramaHistory = append(a.dramaHistory[:i], a.dramaHistory[i+1:]...)
-			break
-		}
-	}
-	a.dramaHistory = append([]int64{id}, a.dramaHistory...)
 }
 
 func formatViews(count int64) string {
@@ -1130,16 +1119,12 @@ func formatViews(count int64) string {
 func (a *app) getActiveDrama() *vcp.DramaItem {
 	drama := vcp.GetDrama(a.activeDramaID)
 	if drama == nil {
-		a.dramaMu.Lock()
 		for _, it := range a.dramaLoadedItems {
 			if it != nil && it.ID == a.activeDramaID {
 				drama = it
+				vcp.SaveDrama(it)
 				break
 			}
-		}
-		a.dramaMu.Unlock()
-		if drama != nil {
-			vcp.SaveDrama(drama)
 		}
 	}
 	if drama == nil {
@@ -1152,24 +1137,94 @@ func (a *app) getActiveDrama() *vcp.DramaItem {
 	return drama
 }
 
-// startDramaEpisode initiates playback of the specified drama episode and triggers lookahead prefetch.
-func (a *app) startDramaEpisode(drama *vcp.DramaItem, epIndex int) {
-	if drama == nil {
+// prewarmDramaTheater warms up rule engine, loopback HTTP server, WebView2 runtime and anonymous device registration
+// in the background upon software startup and when entering 微短剧场 so drama clicks skip cold-start latency.
+func (a *app) prewarmDramaTheater() {
+	if a.win == nil || !a.dramaPrewarmStarted.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		vcp.GetRuleManager()
+		srv := vcp.GetLocalStreamServer()
+		prewarmURL := srv.GetBaseURL() + "/client/prewarm"
+		a.searchWebMu.Lock()
+		defer a.searchWebMu.Unlock()
+		if a.win == nil {
+			a.dramaPrewarmStarted.Store(false)
+			return
+		}
+		if a.searchWeb == nil || a.searchWeb.IsDestroyed() {
+			w, err := a.win.NewWebView(mygo.WebViewOptions{
+				URL: prewarmURL,
+				Page: mygo.PageOptions{
+					TrustedOrigins: []string{"*"},
+				},
+			})
+			if err == nil {
+				a.searchWeb = w
+			} else {
+				a.dramaPrewarmStarted.Store(false)
+			}
+		}
+	}()
+}
+
+// scheduleHoverDramaPrewarm debounces card hover (90ms) and silently warms episode 1
+// stream URLs + 2 MiB head data so clicking plays near-instantly.
+func (a *app) scheduleHoverDramaPrewarm(drama *vcp.DramaItem) {
+	if a.win == nil || drama == nil || drama.ID == 0 {
+		return
+	}
+	a.dramaMu.Lock()
+	if a.dramaHoverID == drama.ID {
+		a.dramaMu.Unlock()
+		return
+	}
+	a.dramaHoverID = drama.ID
+	if a.dramaHoverTimer != nil {
+		a.dramaHoverTimer.Stop()
+	}
+	target := drama
+	a.dramaHoverTimer = time.AfterFunc(90*time.Millisecond, func() {
+		a.triggerSilentDramaPrewarm(target, 0)
+	})
+	a.dramaMu.Unlock()
+}
+
+func (a *app) triggerSilentDramaPrewarm(drama *vcp.DramaItem, epIndex int) {
+	if a.win == nil || drama == nil {
+		return
+	}
+	targetID := vcp.ResolveDramaEmbedID(drama)
+	if targetID == "" {
 		return
 	}
 	vcp.SaveDrama(drama)
-	a.activeDramaID = drama.ID
-	a.dramaWidescreenMode = true
-	a.activeEpisodeIndex = epIndex
-	a.dramaEpRangeStart = (epIndex / 80) * 80
-	a.activeDramaTab = 1
-	a.dramaPlaying = true
-	a.dramaMiniPiP = false
-	a.recordDramaHistory(drama.ID)
-	embedURL := vcp.GetDramaEpisodeEmbedURL(drama, epIndex)
-	a.playVideo(embedURL)
-	vcp.PrefetchDramaEpisodes(drama.ID, epIndex, 2)
-	a.redraw()
+	srv := vcp.GetLocalStreamServer()
+	if !srv.RequestDramaPrewarm(targetID, drama.Title, epIndex+1) {
+		return
+	}
+
+	idJSON, _ := json.Marshal(targetID)
+	titleJSON, _ := json.Marshal(strings.Trim(drama.Title, "[]"))
+	script := fmt.Sprintf(`(function(){if(typeof window.__fmPreloadDrama==='function'){window.__fmPreloadDrama(%s,%d,%s);return 'ok';}return 'missing';})()`,
+		string(idJSON), epIndex+1, string(titleJSON))
+
+	a.searchWebMu.Lock()
+	w := a.searchWeb
+	a.searchWebMu.Unlock()
+	if w == nil || w.IsDestroyed() || w.Page() == nil {
+		return
+	}
+	res, err := w.Page().Eval(script)
+	if err == nil && strings.Contains(fmt.Sprint(res), "missing") {
+		_ = w.Page().LoadURL(srv.GetBaseURL() + "/client/prewarm")
+	}
+}
+
+// startDramaEpisode starts an explicitly selected episode from the beginning.
+func (a *app) startDramaEpisode(drama *vcp.DramaItem, epIndex int) {
+	a.playDramaFrom(drama, epIndex, 0)
 }
 
 // playNextDramaEpisode advances playback to the next episode of the active drama and updates UI.
@@ -1190,13 +1245,13 @@ func (a *app) playNextDramaEpisode() {
 
 // toggleDramaPlay toggles video play/pause for the active short drama.
 func (a *app) toggleDramaPlay() {
-	if a.dramaPlaying {
-		a.stopVideo()
+	if a.dramaPlaying && a.videoWeb != nil && !a.videoWeb.IsDestroyed() && a.videoWeb.Page() != nil {
+		_, _ = a.videoWeb.Page().Eval(`window.togglePlay && window.togglePlay()`)
 		return
 	}
 	drama := a.getActiveDrama()
 	if drama != nil {
-		a.startDramaEpisode(drama, a.activeEpisodeIndex)
+		a.openDrama(drama)
 	}
 }
 
@@ -1262,4 +1317,113 @@ func (a *app) dramaSeekRel(deltaSec float64) {
 		}
 		a.redraw()
 	}
+}
+
+func watchedEpisodesPath() (string, error) {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "watched_episodes.json"), nil
+}
+
+func dramaWatchKey(d *vcp.DramaItem) string {
+	if d == nil {
+		return ""
+	}
+	if d.ID != 0 {
+		return strconv.FormatInt(d.ID, 10)
+	}
+	return strings.TrimSpace(d.Title)
+}
+
+func (a *app) loadWatchedDramaEpisodes() {
+	if a.dramaWatchedEps == nil {
+		a.dramaWatchedEps = make(map[string]map[int]bool)
+	}
+	path, err := watchedEpisodesPath()
+	if err != nil {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var raw map[string][]int
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return
+	}
+	for k, eps := range raw {
+		set := make(map[int]bool, len(eps))
+		for _, ep := range eps {
+			if ep >= 0 {
+				set[ep] = true
+			}
+		}
+		a.dramaWatchedEps[k] = set
+	}
+}
+
+func (a *app) saveWatchedDramaEpisodes() {
+	if len(a.dramaWatchedEps) == 0 {
+		return
+	}
+	path, err := watchedEpisodesPath()
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	out := make(map[string][]int, len(a.dramaWatchedEps))
+	for k, set := range a.dramaWatchedEps {
+		if len(set) == 0 {
+			continue
+		}
+		eps := make([]int, 0, len(set))
+		for ep, watched := range set {
+			if watched && ep >= 0 {
+				eps = append(eps, ep)
+			}
+		}
+		sort.Ints(eps)
+		out[k] = eps
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return
+	}
+	if os.WriteFile(path+".part", b, 0o600) == nil {
+		_ = os.Rename(path+".part", path)
+	}
+}
+
+func (a *app) markDramaEpisodeWatched(d *vcp.DramaItem, epIndex int) {
+	if epIndex < 0 {
+		return
+	}
+	key := dramaWatchKey(d)
+	if key == "" {
+		return
+	}
+	if a.dramaWatchedEps == nil {
+		a.dramaWatchedEps = make(map[string]map[int]bool)
+	}
+	if a.dramaWatchedEps[key] == nil {
+		a.dramaWatchedEps[key] = make(map[int]bool)
+	}
+	if a.dramaWatchedEps[key][epIndex] {
+		return
+	}
+	a.dramaWatchedEps[key][epIndex] = true
+	a.saveWatchedDramaEpisodes()
+}
+
+func (a *app) isDramaEpisodeWatched(d *vcp.DramaItem, epIndex int) bool {
+	if epIndex < 0 || a.dramaWatchedEps == nil {
+		return false
+	}
+	key := dramaWatchKey(d)
+	if key == "" {
+		return false
+	}
+	return a.dramaWatchedEps[key][epIndex]
 }
