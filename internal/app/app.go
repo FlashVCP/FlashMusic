@@ -358,6 +358,11 @@ type app struct {
 	catErr        string                        // 分类歌单加载错误
 	catScroll     ui.ScrollState                // 歌单分类横向滑动状态
 
+	// 歌单详情页 (Alger 分栏现代风格) 状态
+	plFilterOpen    bool
+	plFilterKeyword string
+	plScroll        ui.ScrollState
+
 	nowPlaying  bool
 	npOpen      bool      // Now Playing as it last showed: open or not
 	npChangedAt time.Time // when it last opened or closed
