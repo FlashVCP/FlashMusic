@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -129,6 +130,19 @@ func (a *app) playAudiobook(book AudiobookItem, chIdx int) {
 			a.currentChapterIdx = chIdx
 			a.audiobookSegmentIdx = chIdx / 50
 
+			// 自动保存收听进度到追更书架
+			a.updateBookshelfRecord(BookshelfItem{
+				BookID:      book.BookID,
+				Title:       book.Title,
+				Author:      book.Author,
+				CoverURL:    book.CoverURL,
+				Category:    book.Category,
+				Type:        "audiobook",
+				LastChapter: targetCh.Title,
+				LastIndex:   chIdx,
+				LastTime:    time.Now(),
+			})
+
 			// 构造虚拟曲目并直接起播！
 			h := int64(0)
 			for _, r := range targetCh.ItemID {
@@ -158,63 +172,102 @@ func (a *app) audiobookPage(c *ui.Context) {
 	p := a.pal
 
 	if a.audiobookCategory == "" {
-		a.audiobookCategory = "全部"
+		a.audiobookCategory = "📚 我的书架"
 	}
 
 	ui.Row(c.Key("ab-layout")).Fill().Children(func() {
 		// 左侧主内容区
-		ui.Scroll(c.Key("audiobook-page")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
+		ui.Scroll(c.Key("audiobook-page")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+4, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
 			a.startMark(c)
 			defer a.endMark(c)
 
-			// 1. Sleek Header
-			ui.Row(c.Key("ab-header")).AlignItems(ui.Center).Gap(14).Margin(0, 0, 16, 0).Children(func() {
+			// 1. Sleek Header (紧凑贴顶，彻底消灭大空白)
+			ui.Row(c.Key("ab-header")).AlignItems(ui.Center).Gap(12).Margin(0, 0, 12, 0).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Icon(c, iconHeadset).Size(22, 22).TextColor(navColorAudio)
-					ui.Text(c, "智能听书").FontSize(20).FontWeight(700).TextColor(p.text)
+					ui.Icon(c, iconHeadset).Size(20, 20).TextColor(navColorAudio)
+					ui.Text(c, "智能听书").FontSize(18).FontWeight(750).TextColor(p.text)
 				})
 
-				ui.Box(c).Padding(3, 8, 3, 8).Radius(6).Background(navColorAudio.Alpha(0.12)).
+				ui.Box(c).Padding(2, 8, 2, 8).Radius(6).Background(navColorAudio.Alpha(0.12)).
 					Border(1, navColorAudio.Alpha(0.25)).Children(func() {
-					ui.Text(c, "📻 点击卡片立即起播 · 选集演播 · 智能书架").FontSize(11).FontWeight(600).TextColor(navColorAudio)
+					ui.Text(c, "📻 点击卡片立即起播 · 选集演播 · 追更书架").FontSize(11).FontWeight(600).TextColor(navColorAudio)
 				})
 
 				ui.Spacer(c)
 
 				// 搜索框
-				searchBox := ui.Row(c.Key("ab-search")).Height(32).PaddingX(12).Gap(8).Radius(16).
-					AlignItems(ui.Center).Width(240).Background(p.card).Border(1, p.hairline)
+				searchBox := ui.Row(c.Key("ab-search")).Height(30).PaddingX(12).Gap(8).Radius(15).
+					AlignItems(ui.Center).Width(220).Background(p.card).Border(1, p.hairline)
 				searchBox.Children(func() {
-					ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.faint)
-					ui.TextInput(c.Key("ab-query-in"), &a.audiobookQuery).Placeholder("搜索小说、评书相声...").FontSize(12.5).Grow(1)
+					ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.faint)
+					ui.TextInput(c.Key("ab-query-in"), &a.audiobookQuery).Placeholder("搜索小说、评书相声...").FontSize(12).Grow(1)
 					if a.audiobookQuery != "" {
-						if iconButton(c.Key("clear-ab-q"), iconX, 12, p.muted, "清除").Size(16, 16).Clicked() {
+						if iconButton(c.Key("clear-ab-q"), iconX, 11, p.muted, "清除").Size(16, 16).Clicked() {
 							a.audiobookQuery = ""
 						}
 					}
 				})
 			})
 
-			// 2. Categories
-			cats := []string{"全部", "玄幻修真", "都市日常", "悬疑脑洞", "豪门言情", "东方仙侠", "科幻末世"}
-			ui.Row(c.Key("ab-cats")).AlignItems(ui.Center).Gap(8).Margin(0, 0, 20, 0).Children(func() {
-				for _, cat := range cats {
-					name := cat
-					active := a.audiobookCategory == name
-					btn := pillButton(c.Key("ab-cat-"+name), nil, name, p.hover, p.text)
-					if active {
-						btn.Background(navColorAudio).TextColor(p.onAccent).Border(1, navColorAudio)
-					} else {
-						btn.Background(p.card).TextColor(p.muted).Border(1, p.hairline)
-					}
-					if btn.Clicked() {
-						a.audiobookCategory = name
-						a.loadAudiobook()
-					}
+			// 2. Categories (第1项固定为显性的【📚 我的书架】)
+			shelfCount := 0
+			for _, b := range a.bookshelfItems {
+				if b.Type == "audiobook" {
+					shelfCount++
 				}
+			}
+			shelfLabel := fmt.Sprintf("📚 我的书架 (%d)", shelfCount)
+
+			cats := []string{shelfLabel, "全部", "玄幻修真", "都市日常", "悬疑脑洞", "豪门言情", "东方仙侠", "科幻末世"}
+			ui.ScrollHorizontal(c.Key("ab-cats-scroll")).Height(34).Margin(0, 0, 14, 0).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					for _, cat := range cats {
+						name := cat
+						active := a.audiobookCategory == name || (strings.HasPrefix(name, "📚 我的书架") && strings.HasPrefix(a.audiobookCategory, "📚 我的书架"))
+						btn := pillButton(c.Key("ab-cat-"+name), nil, name, p.hover, p.text)
+						if active {
+							btn.Background(navColorAudio).TextColor(p.onAccent).Border(1, navColorAudio)
+						} else {
+							btn.Background(p.card).TextColor(p.muted).Border(1, p.hairline)
+						}
+						if btn.Clicked() {
+							a.audiobookCategory = name
+							if !strings.HasPrefix(name, "📚 我的书架") {
+								a.loadAudiobook()
+							}
+						}
+					}
+				})
 			})
 
-			// 3. Loading state
+			// 3. Bookshelf View or Mall View
+			isShelfMode := strings.HasPrefix(a.audiobookCategory, "📚 我的书架")
+			if isShelfMode {
+				var myBooks []BookshelfItem
+				for _, b := range a.bookshelfItems {
+					if b.Type == "audiobook" {
+						myBooks = append(myBooks, b)
+					}
+				}
+				if len(myBooks) == 0 {
+					ui.Column(c).Fill().Center().Padding(60, 0, 60, 0).Gap(12).Children(func() {
+						ui.Icon(c, iconHeadset).Size(48, 48).TextColor(p.faint)
+						ui.Text(c, "书架还是空的").FontSize(15).FontWeight(600).TextColor(p.muted)
+						ui.Text(c, "在上方分类中挑选有声书，点击卡片起播或点右上角书签即可加入追更书架").FontSize(12.5).TextColor(p.faint)
+					})
+				} else {
+					cols := max(2, a.columns(c, 290))
+					ui.Grid(c.Key("shelf-ab-grid")).Columns(cols).GapX(18).GapY(20).Children(func() {
+						for _, item := range myBooks {
+							book := item
+							a.audiobookShelfCard(c, book)
+						}
+					})
+				}
+				return
+			}
+
+			// 4. Loading state
 			if a.audiobookLoading && len(a.audiobookItems) == 0 {
 				ui.Column(c).Fill().Center().Padding(60, 0, 60, 0).Gap(12).Children(func() {
 					ui.Text(c, "正在检索智能有声书库...").FontSize(14).TextColor(p.muted)
@@ -222,9 +275,9 @@ func (a *app) audiobookPage(c *ui.Context) {
 				return
 			}
 
-			// 4. Audiobook Shelf Grid
-			cols := max(2, a.columns(c, 260))
-			ui.Grid(c.Key("ab-grid")).Columns(cols).GapX(18).GapY(24).Children(func() {
+			// 5. Audiobook Shelf Grid
+			cols := max(2, a.columns(c, 290))
+			ui.Grid(c.Key("ab-grid")).Columns(cols).GapX(18).GapY(20).Children(func() {
 				for _, item := range a.audiobookItems {
 					book := item
 					a.audiobookCard(c, book)
@@ -237,6 +290,68 @@ func (a *app) audiobookPage(c *ui.Context) {
 			a.audiobookDrawer(c, top, bottom)
 		}
 	})
+}
+
+// audiobookShelfCard renders an item in user's personal audiobook shelf.
+func (a *app) audiobookShelfCard(c *ui.Context, book BookshelfItem) {
+	p := a.pal
+	card := ui.ButtonBase(c.Key("shelf-ab-card-" + book.BookID)).Padding(0, 0, 0, 0).Radius(10).Background(p.card).Border(1, p.hairline).
+		FocusRing(false).Role(ui.RoleButton).Label(book.Title)
+
+	card.Children(func() {
+		ui.Column(c).Padding(12, 12, 12, 12).Gap(10).Children(func() {
+			ui.Row(c).Gap(14).Children(func() {
+				// Cover (3:4 ratio, 92x122)
+				ui.Box(c).Width(92).Height(122).Radius(6).Background(p.cardShade).
+					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					if book.CoverURL != "" {
+						art := a.art.get(book.CoverURL, false)
+						if art != nil && art.bmp != nil {
+							artImage(c, art.bmp, 6, 1)
+						}
+					}
+					// 书架微标
+					ui.Box(c).Absolute().Top(6).Right(6).Padding(2, 5, 2, 5).Radius(4).
+						Background(navColorAudio).Children(func() {
+						ui.Text(c, "在书架").FontSize(9).FontWeight(700).TextColor(p.onAccent)
+					})
+				})
+
+				// Right Info
+				ui.Column(c).Grow(1).Gap(6).Children(func() {
+					ui.Text(c, book.Title).FontSize(14.5).FontWeight(700).TextColor(p.text).MaxLines(1)
+					ui.Text(c, "演播："+book.Author).FontSize(12).TextColor(p.muted).SingleLine()
+
+					// 上次收听进度
+					progText := "未收听"
+					if book.LastChapter != "" {
+						progText = "已听到 " + book.LastChapter
+					}
+					ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(navColorAudio.Alpha(0.12)).Children(func() {
+						ui.Text(c, progText).FontSize(11).FontWeight(600).TextColor(navColorAudio).MaxLines(1)
+					})
+
+					ui.Spacer(c)
+
+					// 续播按钮
+					playBtn := ui.ButtonBase(c.Key("continue-play-" + book.BookID)).Height(28).PaddingX(12).Radius(14).
+						Background(navColorAudio).AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
+					playBtn.Children(func() {
+						ui.Text(c, "▶ 继续收听").FontSize(11.5).FontWeight(600).TextColor(p.onAccent)
+					})
+					if playBtn.Clicked() {
+						item := AudiobookItem{BookID: book.BookID, Title: book.Title, Author: book.Author, CoverURL: book.CoverURL, Category: book.Category}
+						a.playAudiobook(item, book.LastIndex)
+					}
+				})
+			})
+		})
+	})
+
+	if card.Clicked() {
+		item := AudiobookItem{BookID: book.BookID, Title: book.Title, Author: book.Author, CoverURL: book.CoverURL, Category: book.Category}
+		a.playAudiobook(item, book.LastIndex)
+	}
 }
 
 // audiobookDrawer renders the right-hand chapter selector drawer.
@@ -367,17 +482,20 @@ func (a *app) audiobookDrawer(c *ui.Context, top, bottom float32) {
 	})
 }
 
-// audiobookCard renders a single audiobook shelf item.
+// audiobookCard renders a single audiobook shelf item with upgraded cover & bookmarking.
 func (a *app) audiobookCard(c *ui.Context, book AudiobookItem) {
 	p := a.pal
+	isFav := a.isBookshelfFavorite(book.BookID)
+	lastCh, lastIdx, hasProg := a.getBookshelfProgress(book.BookID)
+
 	card := ui.ButtonBase(c.Key("card-" + book.BookID)).Padding(0, 0, 0, 0).Radius(10).Background(p.card).Border(1, p.hairline).
 		FocusRing(false).Role(ui.RoleButton).Label(book.Title)
 
 	card.Children(func() {
 		ui.Column(c).Padding(12, 12, 12, 12).Gap(10).Children(func() {
-			ui.Row(c).Gap(12).Children(func() {
-				// Cover Image (vertical book cover 3:4)
-				ui.Box(c).Width(72).Height(96).Radius(6).Background(p.cardShade).
+			ui.Row(c).Gap(14).Children(func() {
+				// Cover Image (vertical book cover 3:4, 92x122)
+				ui.Box(c).Width(92).Height(122).Radius(6).Background(p.cardShade).
 					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					if book.CoverURL != "" {
 						art := a.art.get(book.CoverURL, false)
@@ -385,11 +503,41 @@ func (a *app) audiobookCard(c *ui.Context, book AudiobookItem) {
 							artImage(c, art.bmp, 6, 1)
 						}
 					}
+					// 追更书架微标 / 加入书架按钮
+					favBg := ui.RGB(0, 0, 0).Alpha(0.65)
+					favText := "+ 书架"
+					favCol := ui.RGB(255, 255, 255)
+					if isFav {
+						favBg = navColorAudio
+						favText = "已入架"
+						favCol = p.onAccent
+					}
+					favBtn := ui.ButtonBase(c.Key("ab-fav-btn-" + book.BookID)).Absolute().Top(6).Right(6).
+						Padding(2, 6, 2, 6).Radius(4).Background(favBg).FocusRing(false)
+					favBtn.Children(func() {
+						ui.Text(c, favText).FontSize(9).FontWeight(700).TextColor(favCol)
+					})
+					if favBtn.Clicked() {
+						item := BookshelfItem{
+							BookID:   book.BookID,
+							Title:    book.Title,
+							Author:   book.Author,
+							CoverURL: book.CoverURL,
+							Category: book.Category,
+							Type:     "audiobook",
+						}
+						added := a.toggleBookshelfFavorite(item)
+						if added {
+							a.toast = "已加入追更书架"
+						} else {
+							a.toast = "已从书架移除"
+						}
+					}
 				})
 
 				// Right Info
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					ui.Text(c, book.Title).FontSize(14).FontWeight(650).TextColor(p.text).MaxLines(2)
+					ui.Text(c, book.Title).FontSize(14).FontWeight(700).TextColor(p.text).MaxLines(1)
 					ui.Text(c, "作者："+book.Author).FontSize(12).TextColor(p.muted).SingleLine()
 
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
@@ -406,6 +554,13 @@ func (a *app) audiobookCard(c *ui.Context, book AudiobookItem) {
 					if book.ListenCount > 0 {
 						ui.Text(c, fmt.Sprintf("🎧 %d 人在听", book.ListenCount)).FontSize(11).TextColor(p.faint)
 					}
+
+					// 上次收听进度
+					if hasProg {
+						ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(navColorAudio.Alpha(0.12)).Children(func() {
+							ui.Text(c, "上次听到 "+lastCh).FontSize(10.5).FontWeight(600).TextColor(navColorAudio).MaxLines(1)
+						})
+					}
 				})
 			})
 
@@ -417,6 +572,10 @@ func (a *app) audiobookCard(c *ui.Context, book AudiobookItem) {
 	})
 
 	if card.Clicked() {
-		a.playAudiobook(book, 0)
+		startIdx := 0
+		if hasProg {
+			startIdx = lastIdx
+		}
+		a.playAudiobook(book, startIdx)
 	}
 }

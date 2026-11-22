@@ -330,6 +330,7 @@ type app struct {
 		recentPlayHistory      []netease.Track
 		favoriteTracks         []netease.Track // 独立我喜欢的音乐资产列表
 		recentReadingHistory   []AudiobookItem
+		bookshelfItems         []BookshelfItem // 我的追更书架 (听书+小说跨端持久化)
 
 		trackList  ui.ListState
 	// Where the page and the sidebar are scrolled, kept while Now Playing
@@ -726,4 +727,119 @@ func (a *app) recordReadingHistory(item AudiobookItem) {
 	if len(a.recentReadingHistory) > 100 {
 		a.recentReadingHistory = a.recentReadingHistory[:100]
 	}
+}
+
+// BookshelfItem keeps a user's tracked audiobook or novel with its latest reading/listening progress.
+type BookshelfItem struct {
+	BookID      string    `json:"bookId"`
+	Title       string    `json:"title"`
+	Author      string    `json:"author"`
+	CoverURL    string    `json:"coverUrl"`
+	Category    string    `json:"category"`
+	Type        string    `json:"type"` // "audiobook" or "novel"
+	LastChapter string    `json:"lastChapter,omitempty"`
+	LastIndex   int       `json:"lastIndex,omitempty"`
+	LastTime    time.Time `json:"lastTime,omitempty"`
+	IsFavorite  bool      `json:"isFavorite"` // user actively added to shelf
+}
+
+func bookshelfFilePath() string {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "bookshelf.json")
+}
+
+func (a *app) loadBookshelf() {
+	p := bookshelfFilePath()
+	if p == "" {
+		return
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var items []BookshelfItem
+	if err := json.Unmarshal(b, &items); err == nil {
+		a.bookshelfItems = items
+	}
+}
+
+func (a *app) saveBookshelf() {
+	p := bookshelfFilePath()
+	if p == "" {
+		return
+	}
+	b, err := json.Marshal(a.bookshelfItems)
+	if err == nil {
+		os.MkdirAll(filepath.Dir(p), 0o700)
+		os.WriteFile(p, b, 0o600)
+	}
+}
+
+// updateBookshelfRecord updates or appends a book's reading/listening progress and persists it.
+func (a *app) updateBookshelfRecord(item BookshelfItem) {
+	if item.BookID == "" {
+		return
+	}
+	found := false
+	for i, existing := range a.bookshelfItems {
+		if existing.BookID == item.BookID {
+			if !item.IsFavorite && existing.IsFavorite {
+				item.IsFavorite = true
+			}
+			a.bookshelfItems[i] = item
+			found = true
+			break
+		}
+	}
+	if !found {
+		a.bookshelfItems = append([]BookshelfItem{item}, a.bookshelfItems...)
+	}
+	a.saveBookshelf()
+}
+
+// toggleBookshelfFavorite toggles bookmarking a book into user's 追更书架.
+func (a *app) toggleBookshelfFavorite(item BookshelfItem) bool {
+	if item.BookID == "" {
+		return false
+	}
+	fav := true
+	found := false
+	for i, existing := range a.bookshelfItems {
+		if existing.BookID == item.BookID {
+			fav = !existing.IsFavorite
+			a.bookshelfItems[i].IsFavorite = fav
+			found = true
+			break
+		}
+	}
+	if !found {
+		item.IsFavorite = true
+		a.bookshelfItems = append([]BookshelfItem{item}, a.bookshelfItems...)
+		fav = true
+	}
+	a.saveBookshelf()
+	return fav
+}
+
+// isBookshelfFavorite checks if a book is explicitly added to the shelf.
+func (a *app) isBookshelfFavorite(bookID string) bool {
+	for _, b := range a.bookshelfItems {
+		if b.BookID == bookID && b.IsFavorite {
+			return true
+		}
+	}
+	return false
+}
+
+// getBookshelfProgress returns the last reading/listening chapter info if recorded.
+func (a *app) getBookshelfProgress(bookID string) (lastChapter string, lastIdx int, found bool) {
+	for _, b := range a.bookshelfItems {
+		if b.BookID == bookID && b.LastChapter != "" {
+			return b.LastChapter, b.LastIndex, true
+		}
+	}
+	return "", 0, false
 }

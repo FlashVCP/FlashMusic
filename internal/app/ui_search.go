@@ -278,29 +278,6 @@ func (a *app) loadPlaylistCategories() {
 	}()
 }
 
-func (a *app) loadCategoryPlaylists(cat string) {
-	if cat == "每日推荐" || cat == "" {
-		a.loadHotSearches()
-		return
-	}
-	if len(a.catPlaylists[cat]) > 0 {
-		return
-	}
-	a.catLoading = true
-	a.catErr = ""
-	go func() {
-		pls, _, err := netease.PlaylistsByCat(cat, "hot", 42, 0)
-		a.post(func() {
-			a.catLoading = false
-			if err != nil {
-				a.catErr = "加载歌单失败，请检查网络"
-			} else {
-				a.catPlaylists[cat] = pls
-			}
-		})
-	}()
-}
-
 // searchCategorySelector renders the AlgerMusicPlayer CategorySelector horizontal scrolling pill tabs.
 func (a *app) searchCategorySelector(c *ui.Context) {
 	p := a.pal

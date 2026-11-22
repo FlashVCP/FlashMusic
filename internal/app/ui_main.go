@@ -74,9 +74,6 @@ func (a *app) view(c *ui.Context) {
 				// The bars float over the page, which scrolls under them:
 				// positioned, they paint over it.
 				a.pageTop(c)
-				if a.isMusicPage() {
-					a.musicSearchBar(c)
-				}
 				if !a.hidePlayerBar() {
 					a.playerBar(c)
 				}
@@ -204,7 +201,12 @@ func (a *app) load(r route) {
 			a.scanLocalDirs()
 		}
 	case pageMusicSwipe:
-		a.loadMusicSwipe()
+		if a.searchCat == "" {
+			a.searchCat = "每日推荐"
+		}
+		if len(a.catPlaylists[a.searchCat]) == 0 && !a.catLoading {
+			a.loadCategoryPlaylists(a.searchCat)
+		}
 	case pageMusicMtv:
 		if len(a.mtvList) == 0 && !a.mtvLoading {
 			a.loadMusicMtv()
@@ -287,7 +289,7 @@ func (a *app) sidebar(c *ui.Context) {
 			// 专区 1: 音乐视界 (MUSIC) - 全面深度对齐手机端 5 大频道
 			a.navSectionHeader(c, "音乐视界", "MUSIC", navColorHall)
 			a.navItem(c, iconHome, "音乐大馆", route{page: pageHome}, navColorHall)
-			a.navItem(c, iconMusicWave, "沉浸刷歌", route{page: pageMusicSwipe}, navColorSwipe)
+			a.navItem(c, iconDisc, "精选歌单", route{page: pageMusicSwipe}, navColorSwipe)
 			a.navItem(c, iconFilm, "音乐 MTV", route{page: pageMusicMtv}, navColorMtv)
 			a.navItem(c, iconHeadset, "智能听书", route{page: pageAudiobook}, navColorAudio)
 			a.navItem(c, iconBookOpen, "随心小说", route{page: pageNovel}, navColorNovel)
@@ -533,9 +535,6 @@ func (a *app) insets(c *ui.Context) (top, bottom float32) {
 		// The edge reaches a little below the traffic lights' strip.
 		top += topEdgePad
 	}
-	if a.isMusicPage() {
-		top += musicBarHeight
-	}
 	if a.hidePlayerBar() {
 		return top, 0
 	}
@@ -546,14 +545,14 @@ func (a *app) insets(c *ui.Context) (top, bottom float32) {
 // e.g., when the user is inside the Short Drama theater or playing video content,
 // preventing visual clutter and confusion between music and video controls.
 func (a *app) hidePlayerBar() bool {
-	// 在音乐大馆、我喜欢的音乐、最近播放、听书、小说、歌单等核心音乐页面，底栏播控条绝对常驻浮现
-	if a.route.page == pageHome || a.route.page == pageFavorites || a.route.page == pageHistory ||
+	// 在音乐大馆、精选歌单、我喜欢的音乐、最近播放、听书、小说、歌单等核心音乐页面，底栏播控条绝对常驻浮现
+	if a.route.page == pageHome || a.route.page == pageMusicSwipe || a.route.page == pageFavorites || a.route.page == pageHistory ||
 		a.route.page == pagePlaylist || a.route.page == pageAlbum || a.route.page == pageArtist ||
 		a.route.page == pageCharts || a.route.page == pageAudiobook || a.route.page == pageNovel {
 		return false
 	}
-	// 在全屏视频、短视频、短剧场或沉浸刷歌时隐藏底栏
-	if a.route.page == pageMusicSwipe || a.route.page == pageShortVideos || a.route.page == pageDramas || a.route.page == pageMusicMtv {
+	// 在全屏视频、短视频、短剧场或 MTV 沉浸模式时隐藏底栏
+	if a.route.page == pageShortVideos || a.route.page == pageDramas || a.route.page == pageMusicMtv {
 		return true
 	}
 	if a.dramaPlaying || a.svPlaying || a.mtvPlaying {
@@ -643,74 +642,62 @@ func (a *app) pageTop(c *ui.Context) {
 		Material(glass.ScrollEdge{Hard: true, Background: p.bg})
 	edge.Opacity(edgeShown(edge, a.underTop))
 
-	if len(a.history) > 0 || len(a.forward) > 0 {
-		ui.Row(c.Key("top-nav-btns")).Absolute().Top(0).Left(20).Height(top).AlignItems(ui.Center).Gap(4).Children(func() {
-			back := iconButton(c.Key("back"), iconBack, 18, a.pal.muted, "返回").Disabled(len(a.history) == 0)
+	// 顶栏操作区：左侧前进后退 + 居中精致搜索小胶囊 (彻底消灭独立搜索条与页面大空白)
+	ui.Row(c.Key("top-bar-row")).Absolute().Top(0).Left(16).Right(16).Height(top).AlignItems(ui.Center).Gap(14).Children(func() {
+		// 返回与前进按钮
+		ui.Row(c.Key("top-nav-btns")).AlignItems(ui.Center).Gap(4).Children(func() {
+			back := iconButton(c.Key("back"), iconBack, 17, a.pal.muted, "返回").Disabled(len(a.history) == 0)
 			if len(a.history) == 0 {
 				back.Opacity(0.35)
 			}
 			if back.Clicked() {
 				a.back()
 			}
-			if len(a.forward) > 0 && iconButton(c.Key("forward"), iconForward, 18, a.pal.muted, "前进").Clicked() {
-				a.goForward()
+			if len(a.forward) > 0 {
+				if iconButton(c.Key("forward"), iconForward, 17, a.pal.muted, "前进").Clicked() {
+					a.goForward()
+				}
 			}
 		})
-	}
-}
 
-// musicSearchBar is the Alger-style full-width adaptive search bar positioned below the title bar,
-// only displayed within the music world section.
-func (a *app) musicSearchBar(c *ui.Context) {
-	top := topBar(c)
-	p := a.pal
-	focused := c.Focused(a.topSearchBox)
-	searchBg := p.card
-	borderColor := p.hairline
-	if focused {
-		searchBg = p.bg
-		borderColor = p.accent
-	}
+		// 沉浸小说阅读模式或全屏歌词模式下不展示搜索胶囊
+		if a.novelReaderOpen || a.nowPlaying {
+			return
+		}
 
-	edge := ui.Box(c.Key("music-search-edge")).Absolute().Top(top).Left(0).Right(0).Height(musicBarHeight).
-		Material(glass.ScrollEdge{Hard: true, Background: p.bg})
-	edge.Opacity(edgeShown(edge, a.underTop))
-
-	ui.Row(c.Key("music-search-bar-row")).Absolute().Top(top + 6).Left(20).Right(20).Height(36).
-		AlignItems(ui.Center).Gap(10).Children(func() {
-		// Search Input Wrap with Grow(1) to adapt smoothly to full window width (Alger style)
-		searchWrap := ui.Row(c.Key("music-search-wrap")).Grow(1).Height(36).Padding(0, 14, 0, 14).
-			Gap(10).Radius(999).Background(searchBg).Border(1.5, borderColor).AlignItems(ui.Center)
+		// Alger 风格精致小胶囊搜索框 (宽 280px, 高 28px)
+		focused := c.Focused(a.topSearchBox)
+		searchBg := p.card
+		borderColor := p.hairline
 		if focused {
-			searchWrap.Shadow(0, 0, 0, 3, p.accent.Alpha(0.2))
+			searchBg = p.bg
+			borderColor = p.accent
+		}
+
+		searchWrap := ui.Row(c.Key("compact-search-wrap")).Width(280).Height(28).Padding(0, 10, 0, 10).
+			Gap(8).Radius(14).Background(searchBg).Border(1, borderColor).AlignItems(ui.Center)
+		if focused {
+			searchWrap.Shadow(0, 0, 0, 2, p.accent.Alpha(0.2))
 		}
 		searchWrap.Children(func() {
 			iconCol := p.muted
 			if focused {
 				iconCol = p.accent
 			}
-			searchIconBtn := iconButton(c.Key("music-search-icon"), iconSearch, 15, iconCol, "搜索").Size(22, 22)
-			if searchIconBtn.Clicked() {
-				val := strings.TrimSpace(a.query)
-				if val == "" && len(a.hotSearches) > 0 && a.hotSearches[0].SearchWord != "" {
-					val = a.hotSearches[0].SearchWord
-					a.query = val
-				}
-				a.search(val)
-			}
+			ui.Icon(c, iconSearch).Size(13, 13).TextColor(iconCol)
 
-			placeholder := "搜索音乐、歌手、歌单"
+			placeholder := "搜索音乐、歌手、歌单..."
 			if len(a.hotSearches) > 0 && a.hotSearches[0].SearchWord != "" {
 				placeholder = a.hotSearches[0].SearchWord
 			}
 
-			in := ui.TextInputBase(c.Key("top-search-input"), &a.query).
+			in := ui.TextInputBase(c.Key("compact-search-input"), &a.query).
 				Placeholder(placeholder).
-				FontSize(13.5).Label("搜索").Grow(1).MinWidth(0)
+				FontSize(12).Label("搜索").Grow(1).MinWidth(0)
 			in.Bind(&a.topSearchBox)
 			if in.Submitted() {
 				val := strings.TrimSpace(a.query)
-				if val == "" && placeholder != "搜索音乐、歌手、歌单" {
+				if val == "" && placeholder != "搜索音乐、歌手、歌单..." {
 					val = placeholder
 					a.query = val
 				}
@@ -718,7 +705,7 @@ func (a *app) musicSearchBar(c *ui.Context) {
 			}
 
 			if a.query != "" {
-				if iconButton(c.Key("music-search-clear"), iconX, 11, p.muted, "清空").Size(18, 18).Clicked() {
+				if iconButton(c.Key("compact-search-clear"), iconX, 10, p.muted, "清空").Size(16, 16).Clicked() {
 					a.query = ""
 					a.search("")
 				}

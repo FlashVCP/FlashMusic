@@ -166,61 +166,100 @@ func (a *app) novelPage(c *ui.Context) {
 	}
 
 	if a.novelCategory == "" {
-		a.novelCategory = "全部"
+		a.novelCategory = "📚 我的书架"
 	}
 
-	ui.Scroll(c.Key("novel-page")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
+	ui.Scroll(c.Key("novel-page")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+4, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
 		a.startMark(c)
 		defer a.endMark(c)
 
-		// 1. Header
-		ui.Row(c.Key("novel-header")).AlignItems(ui.Center).Gap(14).Margin(0, 0, 16, 0).Children(func() {
+		// 1. Header (紧凑贴顶，消灭空白)
+		ui.Row(c.Key("novel-header")).AlignItems(ui.Center).Gap(12).Margin(0, 0, 12, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Icon(c, iconBookOpen).Size(22, 22).TextColor(navColorNovel)
-				ui.Text(c, "随心小说").FontSize(20).FontWeight(700).TextColor(p.text)
+				ui.Icon(c, iconBookOpen).Size(20, 20).TextColor(navColorNovel)
+				ui.Text(c, "随心小说").FontSize(18).FontWeight(750).TextColor(p.text)
 			})
 
-			ui.Box(c).Padding(3, 8, 3, 8).Radius(6).Background(navColorNovel.Alpha(0.12)).
+			ui.Box(c).Padding(2, 8, 2, 8).Radius(6).Background(navColorNovel.Alpha(0.12)).
 				Border(1, navColorNovel.Alpha(0.25)).Children(func() {
-				ui.Text(c, "📖 点击卡片立即沉浸阅读 · 随心听书 · 追更书架").FontSize(11).FontWeight(600).TextColor(navColorNovel)
+				ui.Text(c, "📖 沉浸阅读 · 随心听书 · 追更书架").FontSize(11).FontWeight(600).TextColor(navColorNovel)
 			})
 
 			ui.Spacer(c)
 
 			// 搜索框
-			searchBox := ui.Row(c.Key("novel-search")).Height(32).PaddingX(12).Gap(8).Radius(16).
-				AlignItems(ui.Center).Width(240).Background(p.card).Border(1, p.hairline)
+			searchBox := ui.Row(c.Key("novel-search")).Height(30).PaddingX(12).Gap(8).Radius(15).
+				AlignItems(ui.Center).Width(220).Background(p.card).Border(1, p.hairline)
 			searchBox.Children(func() {
-				ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.faint)
-				ui.TextInput(c.Key("novel-query-in"), &a.novelQuery).Placeholder("搜索小说、作者...").FontSize(12.5).Grow(1)
+				ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.faint)
+				ui.TextInput(c.Key("novel-query-in"), &a.novelQuery).Placeholder("搜索小说、作者...").FontSize(12).Grow(1)
 				if a.novelQuery != "" {
-					if iconButton(c.Key("clear-novel-q"), iconX, 12, p.muted, "清除").Size(16, 16).Clicked() {
+					if iconButton(c.Key("clear-novel-q"), iconX, 11, p.muted, "清除").Size(16, 16).Clicked() {
 						a.novelQuery = ""
 					}
 				}
 			})
 		})
 
-		// 2. Categories
-		cats := []string{"全部", "东方仙侠", "玄幻脑洞", "都市日常", "悬疑脑洞", "科幻末世", "传统玄幻"}
-		ui.Row(c.Key("novel-cats")).AlignItems(ui.Center).Gap(8).Margin(0, 0, 20, 0).Children(func() {
-			for _, cat := range cats {
-				name := cat
-				active := a.novelCategory == name
-				btn := pillButton(c.Key("novel-cat-"+name), nil, name, p.hover, p.text)
-				if active {
-					btn.Background(navColorNovel).TextColor(p.onAccent).Border(1, navColorNovel)
-				} else {
-					btn.Background(p.card).TextColor(p.muted).Border(1, p.hairline)
-				}
-				if btn.Clicked() {
-					a.novelCategory = name
-					a.loadNovel()
-				}
+		// 2. Categories (第1项固定为显性的【📚 我的书架】)
+		shelfCount := 0
+		for _, b := range a.bookshelfItems {
+			if b.Type == "novel" {
+				shelfCount++
 			}
+		}
+		shelfLabel := fmt.Sprintf("📚 我的书架 (%d)", shelfCount)
+
+		cats := []string{shelfLabel, "全部", "东方仙侠", "玄幻脑洞", "都市日常", "悬疑脑洞", "科幻末世", "传统玄幻"}
+		ui.ScrollHorizontal(c.Key("novel-cats-scroll")).Height(34).Margin(0, 0, 14, 0).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				for _, cat := range cats {
+					name := cat
+					active := a.novelCategory == name || (strings.HasPrefix(name, "📚 我的书架") && strings.HasPrefix(a.novelCategory, "📚 我的书架"))
+					btn := pillButton(c.Key("novel-cat-"+name), nil, name, p.hover, p.text)
+					if active {
+						btn.Background(navColorNovel).TextColor(p.onAccent).Border(1, navColorNovel)
+					} else {
+						btn.Background(p.card).TextColor(p.muted).Border(1, p.hairline)
+					}
+					if btn.Clicked() {
+						a.novelCategory = name
+						if !strings.HasPrefix(name, "📚 我的书架") {
+							a.loadNovel()
+						}
+					}
+				}
+			})
 		})
 
-		// 3. Loading
+		// 3. Bookshelf View or Mall View
+		isShelfMode := strings.HasPrefix(a.novelCategory, "📚 我的书架")
+		if isShelfMode {
+			var myNovels []BookshelfItem
+			for _, b := range a.bookshelfItems {
+				if b.Type == "novel" {
+					myNovels = append(myNovels, b)
+				}
+			}
+			if len(myNovels) == 0 {
+				ui.Column(c).Fill().Center().Padding(60, 0, 60, 0).Gap(12).Children(func() {
+					ui.Icon(c, iconBookOpen).Size(48, 48).TextColor(p.faint)
+					ui.Text(c, "书架还是空的").FontSize(15).FontWeight(600).TextColor(p.muted)
+					ui.Text(c, "在上方分类中挑选小说，点击卡片阅读或点右上角书签即可加入追更书架").FontSize(12.5).TextColor(p.faint)
+				})
+			} else {
+				cols := max(2, a.columns(c, 290))
+				ui.Grid(c.Key("shelf-novel-grid")).Columns(cols).GapX(18).GapY(20).Children(func() {
+					for _, item := range myNovels {
+						book := item
+						a.novelShelfCard(c, book)
+					}
+				})
+			}
+			return
+		}
+
+		// 4. Loading
 		if a.novelLoading && len(a.novelItems) == 0 {
 			ui.Column(c).Fill().Center().Padding(60, 0, 60, 0).Gap(12).Children(func() {
 				ui.Text(c, "正在同步随心小说书城...").FontSize(14).TextColor(p.muted)
@@ -228,9 +267,9 @@ func (a *app) novelPage(c *ui.Context) {
 			return
 		}
 
-		// 4. Bookshelf Grid
-		cols := max(2, a.columns(c, 260))
-		ui.Grid(c.Key("novel-grid")).Columns(cols).GapX(18).GapY(24).Children(func() {
+		// 5. Mall Bookshelf Grid
+		cols := max(2, a.columns(c, 290))
+		ui.Grid(c.Key("novel-grid")).Columns(cols).GapX(18).GapY(20).Children(func() {
 			for _, item := range a.novelItems {
 				book := item
 				a.novelCard(c, book)
@@ -239,22 +278,102 @@ func (a *app) novelPage(c *ui.Context) {
 	})
 }
 
+// novelShelfCard renders an item in user's personal bookshelf.
+func (a *app) novelShelfCard(c *ui.Context, book BookshelfItem) {
+	p := a.pal
+	card := ui.ButtonBase(c.Key("shelf-card-" + book.BookID)).Padding(0, 0, 0, 0).Radius(10).Background(p.card).Border(1, p.hairline).
+		FocusRing(false).Role(ui.RoleButton).Label(book.Title)
+
+	card.Children(func() {
+		ui.Column(c).Padding(12, 12, 12, 12).Gap(10).Children(func() {
+			ui.Row(c).Gap(14).Children(func() {
+				// Cover (3:4 ratio, 92x122)
+				ui.Box(c).Width(92).Height(122).Radius(6).Background(p.cardShade).
+					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					if book.CoverURL != "" {
+						art := a.art.get(book.CoverURL, false)
+						if art != nil && art.bmp != nil {
+							artImage(c, art.bmp, 6, 1)
+						}
+					}
+					// 书签微标
+					ui.Box(c).Absolute().Top(6).Right(6).Padding(2, 5, 2, 5).Radius(4).
+						Background(navColorNovel).Children(func() {
+						ui.Text(c, "在书架").FontSize(9).FontWeight(700).TextColor(p.onAccent)
+					})
+				})
+
+				// Right Info
+				ui.Column(c).Grow(1).Gap(6).Children(func() {
+					ui.Text(c, book.Title).FontSize(14.5).FontWeight(700).TextColor(p.text).MaxLines(1)
+					ui.Text(c, "作者："+book.Author).FontSize(12).TextColor(p.muted).SingleLine()
+
+					// 上次阅读进度
+					progText := "未读"
+					if book.LastChapter != "" {
+						progText = "已读至 " + book.LastChapter
+					}
+					ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(navColorNovel.Alpha(0.12)).Children(func() {
+						ui.Text(c, progText).FontSize(11).FontWeight(600).TextColor(navColorNovel).MaxLines(1)
+					})
+
+					ui.Spacer(c)
+
+					// 续读按钮
+					readBtn := ui.ButtonBase(c.Key("continue-read-" + book.BookID)).Height(28).PaddingX(12).Radius(14).
+						Background(navColorNovel).AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
+					readBtn.Children(func() {
+						ui.Text(c, "📖 继续阅读").FontSize(11.5).FontWeight(600).TextColor(p.onAccent)
+					})
+					if readBtn.Clicked() {
+						item := NovelItem{BookID: book.BookID, Title: book.Title, Author: book.Author, CoverURL: book.CoverURL, Category: book.Category}
+						a.openNovelReader(item, book.LastIndex)
+					}
+				})
+			})
+		})
+	})
+
+	if card.Clicked() {
+		item := NovelItem{BookID: book.BookID, Title: book.Title, Author: book.Author, CoverURL: book.CoverURL, Category: book.Category}
+		a.openNovelReader(item, book.LastIndex)
+	}
+}
+
 // novelReaderView renders the distraction-free immersive novel reader.
 func (a *app) novelReaderView(c *ui.Context, top, bottom float32) {
 	p := a.pal
 	book := a.novelActiveBook
 
+	// 记录阅读进度到书架
+	if a.novelActiveChapter != nil {
+		a.updateBookshelfRecord(BookshelfItem{
+			BookID:      book.BookID,
+			Title:       book.Title,
+			Author:      book.Author,
+			CoverURL:    book.CoverURL,
+			Category:    book.Category,
+			Type:        "novel",
+			LastChapter: a.novelActiveChapter.Title,
+			LastIndex:   a.currentChapterIdx,
+			LastTime:    time.Now(),
+		})
+	}
+
+	titleTop := topBar(c)
+
 	ui.Column(c).Fill().Children(func() {
-		// 顶部导航栏
-		ui.Row(c.Key("reader-toolbar")).Height(50).PaddingX(24).Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(16).Children(func() {
+		// 顶部导航栏 (向下避让标题栏 titleTop，彻底解决顶到顶了)
+		ui.Row(c.Key("reader-toolbar")).Height(48).Margin(titleTop, 0, 0, 0).PaddingX(20).
+			Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(14).Children(func() {
 			backBtn := pillButton(c.Key("back-to-shelf"), iconBack, "返回书架", p.hover, p.text).FocusRing(false)
 			if backBtn.Clicked() {
 				a.novelReaderOpen = false
 			}
 
-			ui.Text(c, "《"+book.Title+"》").FontSize(15).FontWeight(700).TextColor(p.text)
+			ui.Text(c, "《"+book.Title+"》").FontSize(14.5).FontWeight(700).TextColor(p.text)
 			if a.novelActiveChapter != nil {
-				ui.Text(c, "•  "+a.novelActiveChapter.Title).FontSize(13.5).FontWeight(600).TextColor(navColorNovel)
+				ui.Text(c, "•  "+a.novelActiveChapter.Title).FontSize(13).FontWeight(600).TextColor(navColorNovel)
 			}
 
 			ui.Spacer(c)
@@ -396,17 +515,20 @@ func (a *app) novelReaderView(c *ui.Context, top, bottom float32) {
 	})
 }
 
-// novelCard renders an ebook novel card.
+// novelCard renders an ebook novel card with upgraded cover and bookshelf action.
 func (a *app) novelCard(c *ui.Context, book NovelItem) {
 	p := a.pal
+	isFav := a.isBookshelfFavorite(book.BookID)
+	lastCh, lastIdx, hasProg := a.getBookshelfProgress(book.BookID)
+
 	card := ui.ButtonBase(c.Key("card-" + book.BookID)).Padding(0, 0, 0, 0).Radius(10).Background(p.card).Border(1, p.hairline).
 		FocusRing(false).Role(ui.RoleButton).Label(book.Title)
 
 	card.Children(func() {
 		ui.Column(c).Padding(12, 12, 12, 12).Gap(10).Children(func() {
-			ui.Row(c).Gap(12).Children(func() {
-				// Cover (3:4 ratio)
-				ui.Box(c).Width(72).Height(96).Radius(6).Background(p.cardShade).
+			ui.Row(c).Gap(14).Children(func() {
+				// Cover (3:4 ratio, 92x122)
+				ui.Box(c).Width(92).Height(122).Radius(6).Background(p.cardShade).
 					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					if book.CoverURL != "" {
 						art := a.art.get(book.CoverURL, false)
@@ -414,11 +536,41 @@ func (a *app) novelCard(c *ui.Context, book NovelItem) {
 							artImage(c, art.bmp, 6, 1)
 						}
 					}
+					// 追更书架微标 / 加入书架按钮
+					favBg := ui.RGB(0, 0, 0).Alpha(0.65)
+					favText := "+ 书架"
+					favCol := ui.RGB(255, 255, 255)
+					if isFav {
+						favBg = navColorNovel
+						favText = "已入架"
+						favCol = p.onAccent
+					}
+					favBtn := ui.ButtonBase(c.Key("fav-btn-" + book.BookID)).Absolute().Top(6).Right(6).
+						Padding(2, 6, 2, 6).Radius(4).Background(favBg).FocusRing(false)
+					favBtn.Children(func() {
+						ui.Text(c, favText).FontSize(9).FontWeight(700).TextColor(favCol)
+					})
+					if favBtn.Clicked() {
+						item := BookshelfItem{
+							BookID:   book.BookID,
+							Title:    book.Title,
+							Author:   book.Author,
+							CoverURL: book.CoverURL,
+							Category: book.Category,
+							Type:     "novel",
+						}
+						added := a.toggleBookshelfFavorite(item)
+						if added {
+							a.toast = "已加入追更书架"
+						} else {
+							a.toast = "已从书架移除"
+						}
+					}
 				})
 
 				// Right Info
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					ui.Text(c, book.Title).FontSize(14).FontWeight(650).TextColor(p.text).MaxLines(2)
+					ui.Text(c, book.Title).FontSize(14).FontWeight(700).TextColor(p.text).MaxLines(1)
 					ui.Text(c, "作者："+book.Author).FontSize(12).TextColor(p.muted).SingleLine()
 
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
@@ -437,6 +589,13 @@ func (a *app) novelCard(c *ui.Context, book NovelItem) {
 					if book.WordCount > 0 {
 						ui.Text(c, fmt.Sprintf("📝 %d 万字", book.WordCount/10000)).FontSize(11).TextColor(p.faint)
 					}
+
+					// 上次阅读进度
+					if hasProg {
+						ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(navColorNovel.Alpha(0.12)).Children(func() {
+							ui.Text(c, "上次读至 "+lastCh).FontSize(10.5).FontWeight(600).TextColor(navColorNovel).MaxLines(1)
+						})
+					}
 				})
 			})
 
@@ -448,6 +607,10 @@ func (a *app) novelCard(c *ui.Context, book NovelItem) {
 	})
 
 	if card.Clicked() {
-		a.openNovelReader(book, 0)
+		startIdx := 0
+		if hasProg {
+			startIdx = lastIdx
+		}
+		a.openNovelReader(book, startIdx)
 	}
 }
