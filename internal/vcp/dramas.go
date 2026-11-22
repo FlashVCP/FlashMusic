@@ -45,6 +45,7 @@ func (d *DownloadedFilesList) UnmarshalJSON(data []byte) error {
 // DramaItem represents a short drama series metadata record.
 type DramaItem struct {
 	ID              int64               `json:"id"`
+	CloudDramaID    string              `json:"cloud_drama_id,omitempty"`
 	Title           string              `json:"title"`
 	Category        string              `json:"category"`
 	Tags            []string            `json:"tags"`

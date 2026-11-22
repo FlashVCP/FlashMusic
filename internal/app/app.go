@@ -446,7 +446,6 @@ func Run() error {
 		podcastTab: &podcastTab{},
 		route:      route{page: pageHome},
 		activeDramaTab:      0,
-		dramaTotalCount:     23546,
 		dramaPage:           1,
 			nowPlaying:          false,
 			npPane:              paneLyrics,

@@ -22,8 +22,8 @@ func TestDramaEmbedAndFetch(t *testing.T) {
 		t.Fatalf("FetchAudienceDramas failed: %v", err)
 	}
 	t.Logf("Cloud Audience Total: %d, Page: %d, Items: %d", pageRes.Total, pageRes.Page, len(pageRes.Items))
-	if pageRes.Total != 23546 {
-		t.Errorf("Expected 23546 total dramas, got %d", pageRes.Total)
+	if pageRes.Total < len(pageRes.Items) {
+		t.Errorf("Catalog total %d is smaller than the returned page", pageRes.Total)
 	}
 	if len(pageRes.Items) != 30 {
 		t.Errorf("Expected 30 items per page, got %d", len(pageRes.Items))
@@ -34,8 +34,8 @@ func TestDramaEmbedAndFetch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search failed: %v", err)
 	}
-	t.Logf("Search '典狱长' Total: %d, First: %s", searchRes.Total, searchRes.Items[0].Title)
-	if searchRes.Total == 0 {
-		t.Errorf("Expected to find '典狱长' in 23546 catalog")
+	if searchRes.Total == 0 || len(searchRes.Items) == 0 {
+		t.Fatal("Expected to find '典狱长' in the Station catalog")
 	}
+	t.Logf("Search '典狱长' Total: %d, First: %s", searchRes.Total, searchRes.Items[0].Title)
 }

@@ -2,6 +2,7 @@ package vcp
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -49,6 +50,16 @@ func (q *StationCatalogQuery) validate() error {
 		return stationError("invalid catalog sort")
 	}
 	return nil
+}
+
+func (q StationCatalogQuery) params(operator string) url.Values {
+	query := url.Values{"operatorId": {operator}, "page": {fmt.Sprint(q.Page)}, "pageSize": {fmt.Sprint(q.PageSize)}, "sort": {q.Sort}}
+	for key, value := range map[string]string{"category": q.Category, "tag": q.Tag, "search": q.Search} {
+		if value != "" {
+			query.Set(key, value)
+		}
+	}
+	return query
 }
 
 func FetchStationCatalogQuery(operatorID string, q StationCatalogQuery) ([]StationCatalogDramaItem, int64, error) {

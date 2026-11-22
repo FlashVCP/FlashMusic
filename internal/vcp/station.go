@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net"
 	"net/http"
@@ -267,7 +268,41 @@ type AudiencePageResult struct {
 	Items      []*DramaItem `json:"items"`
 }
 
-// FetchAudienceDramas queries the cloud catalog with pagination, filters, and full-text search.
+func stableDramaUIID(cloudID string) int64 {
+	if n, err := strconv.ParseInt(strings.TrimSpace(cloudID), 10, 64); err == nil && n > 0 {
+		return n
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(cloudID))
+	id := int64(h.Sum64() & 0x7fffffffffffffff)
+	if id == 0 {
+		id = 1
+	}
+	return id
+}
+
+func mapStationAudienceCategory(dramaType string) string {
+	t := strings.TrimSpace(dramaType)
+	switch t {
+	case "", "全部", "演员":
+		return ""
+	case "AI剧":
+		return "AI 剧"
+	default:
+		return t
+	}
+}
+
+func mapStationAudienceSort(ranking string) string {
+	switch strings.TrimSpace(ranking) {
+	case "热播榜", "必看榜", "收藏榜", "臻果榜":
+		return "featured"
+	default:
+		return "recent"
+	}
+}
+
+// FetchAudienceDramas queries the open FlashVCP Station catalog with pagination, filters, and search.
 func FetchAudienceDramas(dramaType, ranking, category, search string, page, pageSize int) (*AudiencePageResult, error) {
 	if page < 1 {
 		page = 1
@@ -275,86 +310,33 @@ func FetchAudienceDramas(dramaType, ranking, category, search string, page, page
 	if pageSize < 1 {
 		pageSize = 30
 	}
-	cloudHost := resolveMediaHost()
-	reqURL := fmt.Sprintf("%s/api/v1/audience/dramas?page=%d&page_size=%d&type=%s&ranking=%s&category=%s&search=%s",
-		cloudHost, page, pageSize, url.QueryEscape(dramaType), url.QueryEscape(ranking), url.QueryEscape(category), url.QueryEscape(search))
+	if pageSize > 100 {
+		pageSize = 100
+	}
 
-	resp, err := httpClient.Get(reqURL)
+	operator := StationOperatorID()
+
+	cleanTag := CleanTaxonomyGenre(category)
+	q := StationCatalogQuery{
+		Page:     page,
+		PageSize: pageSize,
+		Category: mapStationAudienceCategory(dramaType),
+		Tag:      cleanTag,
+		Search:   strings.TrimSpace(search),
+		Sort:     mapStationAudienceSort(ranking),
+	}
+
+	result, err := FetchStationTheaterPage(context.Background(), GetStationEndpoint(), operator, q, "")
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("audience api returned status %d", resp.StatusCode)
+	for _, item := range result.Items {
+		SaveDrama(item)
 	}
 
-	var rawRes struct {
-		Code       int                 `json:"code"`
-		Message    string              `json:"message"`
-		Total      int                 `json:"total"`
-		Page       int                 `json:"page"`
-		PageSize   int                 `json:"page_size"`
-		TotalPages int                 `json:"total_pages"`
-		Items      []AudienceDramaItem `json:"items"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&rawRes); err != nil {
-		return nil, err
-	}
-
-	result := &AudiencePageResult{
-		Total:      rawRes.Total,
-		Page:       rawRes.Page,
-		PageSize:   rawRes.PageSize,
-		TotalPages: rawRes.TotalPages,
-		Items:      make([]*DramaItem, 0, len(rawRes.Items)),
-	}
-
-	dramasMu.Lock()
-	for _, ai := range rawRes.Items {
-		id, err := strconv.ParseInt(ai.SeriesID, 10, 64)
-		if err != nil || id <= 0 {
-			continue
-		}
-		cleanTitle := strings.Trim(ai.Title, "[]")
-		cat := ai.Category
-		if cat == "" {
-			cat = "红果精选🔥"
-		}
-		item := &DramaItem{
-			ID:           id,
-			Title:        cleanTitle,
-			Category:     cat,
-			Tags:         ai.Tags,
-			PlayCount:    ai.HeatScore,
-			EpisodeCount: ai.EpisodeCnt,
-			CoverURL:     ai.CoverURL,
-			Description:  ai.Intro,
-			Origin:       OriginCloud,
-			StreamMode:   "云端平台 L1/L2 门控直出",
-		}
-		result.Items = append(result.Items, item)
-
-		// 存入全局在存映射，保证后续播放/选集能够快速命中
-		found := false
-		for i, cd := range cachedDramas {
-			if cd != nil && cd.ID == id {
-				cachedDramas[i] = item
-				found = true
-				break
-			}
-		}
-		if !found {
-			cachedDramas = append(cachedDramas, item)
-		}
-	}
-	dramasMu.Unlock()
-
-	// 同步更新全局 stationStatus.CloudDramas
-	if rawRes.Total > 0 {
+	if result.Total > 0 {
 		stationMu.Lock()
-		stationStatus.CloudDramas = rawRes.Total
+		stationStatus.CloudDramas = result.Total
 		stationMu.Unlock()
 	}
 
@@ -882,12 +864,7 @@ func (a *StationAdapter) FetchStationCatalogQuery(ctx context.Context, operatorI
 		return nil, 0, err
 	}
 	page, pageSize := filter.Page, filter.PageSize
-	query := url.Values{"operatorId": {operator}, "page": {fmt.Sprint(page)}, "pageSize": {fmt.Sprint(pageSize)}, "sort": {filter.Sort}}
-	for key, value := range map[string]string{"category": filter.Category, "tag": filter.Tag, "search": filter.Search} {
-		if value != "" {
-			query.Set(key, value)
-		}
-	}
+	query := filter.params(operator)
 	var data struct {
 		List     []StationCatalogDramaItem `json:"list"`
 		Total    *int64                    `json:"total"`
