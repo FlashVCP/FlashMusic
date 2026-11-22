@@ -41,6 +41,7 @@ func (a *app) boot() {
 	if len(a.localDirs) > 0 {
 		a.scanLocalDirs()
 	}
+	a.loadFavorites()
 
 	// Short dramas load only through the Station catalog on navigation.
 	go vcp.GetShortVideos()

@@ -49,9 +49,10 @@ type Track struct {
 	Privilege *Privilege `json:"privilege"`
 	// A podcast's episode plays as a track of its audio, ID, with the
 	// episode's ProgramID, the PodcastID it is in, and what it is about.
-	ProgramID   int64  `json:"programId,omitempty"`
-	PodcastID   int64  `json:"podcastId,omitempty"`
-	Description string `json:"description,omitempty"`
+	ProgramID       int64  `json:"programId,omitempty"`
+	PodcastID       int64  `json:"podcastId,omitempty"`
+	Description     string `json:"description,omitempty"`
+	DirectStreamURL string `json:"directStreamUrl,omitempty"` // 直通播放音频流 (如听书/TTS等)
 }
 
 // Privilege is what NetEase lets the listener signed in, or nobody, do

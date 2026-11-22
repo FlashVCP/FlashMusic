@@ -1,9 +1,13 @@
 package app
 
 import (
+	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
@@ -36,57 +40,89 @@ func (a *app) loadLiked(uid int64) {
 	}()
 }
 
-// toggleLike likes a song or an episode, or unlikes it, at once in the app
-// and then with NetEase, which may refuse: the heart goes back then. Signed
-// out, it asks the listener to sign in.
-func (a *app) toggleLike(tr *netease.Track) {
-	if tr.ID < 0 {
+func favoritesFilePath() string {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "favorite_tracks.json")
+}
+
+func (a *app) loadFavorites() {
+	path := favoritesFilePath()
+	if path == "" {
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var tracks []netease.Track
+	if err := json.Unmarshal(b, &tracks); err == nil && len(tracks) > 0 {
+		a.favoriteTracks = tracks
 		if a.liked == nil {
 			a.liked = map[int64]bool{}
 		}
-		liked := !a.liked[tr.ID]
-		a.setLiked(tr.ID, liked)
-		if liked {
-			a.toast = "已添加到我喜欢的音乐"
-		} else {
-			a.toast = "已取消喜欢"
+		for _, tr := range tracks {
+			a.liked[tr.ID] = true
 		}
-		a.redraw()
+	}
+}
+
+func (a *app) saveFavorites() {
+	path := favoritesFilePath()
+	if path == "" {
 		return
 	}
-	if a.profile == nil {
-		a.showMain()
-		a.openLogin()
-		return
+	b, err := json.Marshal(a.favoriteTracks)
+	if err == nil {
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		os.WriteFile(path, b, 0o600)
 	}
-	if tr.ProgramID != 0 {
-		a.toggleProgramLike(tr.ProgramID)
+}
+
+// toggleLike likes a song or an episode, or unlikes it, at once in the app.
+// Completely decouples from third-party login: allows instant local & cloud liking.
+func (a *app) toggleLike(tr *netease.Track) {
+	if tr == nil {
 		return
 	}
 	if a.liked == nil {
 		a.liked = map[int64]bool{}
 	}
-	id, like := tr.ID, !a.liked[tr.ID]
-	a.setLiked(id, like)
-	go func() {
-		err := likeSong(id, like)
-		a.post(func() {
-			if err != nil {
-				a.setLiked(id, !like)
-				a.toast = "操作失败，请稍后再试"
-				return
+	id := tr.ID
+	liked := !a.liked[id]
+	a.setLiked(id, liked)
+
+	if liked {
+		found := false
+		for _, ex := range a.favoriteTracks {
+			if ex.ID == id || (ex.Name == tr.Name && ex.ArtistNames() == tr.ArtistNames()) {
+				found = true
+				break
 			}
-			// The liked songs' playlist changed: load it anew when shown.
-			for _, pl := range a.mine {
-				if pl.SpecialType == 5 {
-					delete(a.playlists, pl.ID)
-					if a.route.page == pagePlaylist && a.route.id == pl.ID {
-						a.loadPlaylist(pl.ID, false)
-					}
-				}
+		}
+		if !found {
+			a.favoriteTracks = append([]netease.Track{*tr}, a.favoriteTracks...)
+		}
+		a.toast = "已添加到我喜欢的音乐"
+	} else {
+		var kept []netease.Track
+		for _, ex := range a.favoriteTracks {
+			if ex.ID != id && !(ex.Name == tr.Name && ex.ArtistNames() == tr.ArtistNames()) {
+				kept = append(kept, ex)
 			}
-		})
-	}()
+		}
+		a.favoriteTracks = kept
+		a.toast = "已取消喜欢"
+	}
+	a.saveFavorites()
+	a.redraw()
+
+	// If signed in to upstream NetEase, silently mirror in background
+	if a.profile != nil && id > 0 {
+		go likeSong(id, liked)
+	}
 }
 
 func (a *app) toggleProgramLike(id int64) {

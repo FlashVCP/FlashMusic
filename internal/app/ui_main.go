@@ -255,6 +255,21 @@ func (a *app) goForward() {
 	a.show(r)
 }
 
+var (
+	navColorHall    = ui.RGB(16, 185, 129)  // 翡翠绿 (Emerald) - 音乐大馆
+	navColorSwipe   = ui.RGB(139, 92, 246)  // 潮酷紫 (Purple) - 沉浸刷歌
+	navColorMtv     = ui.RGB(6, 182, 212)   // 影视动感青 (Cyan) - 音乐 MTV
+	navColorAudio   = ui.RGB(245, 158, 11)  // 琥珀暖金 (Amber) - 智能听书
+	navColorNovel   = ui.RGB(16, 149, 107)  // 文墨雅致翠 (Jade) - 随心小说
+
+	navColorHeart   = ui.RGB(239, 68, 68)   // 炽热心跳红 (Red) - 我喜欢的音乐
+	navColorHistory = ui.RGB(2, 132, 199)   // 时光琉璃青 (Sky) - 最近播放 / 最近阅读
+	navColorLocal   = ui.RGB(100, 116, 139) // 沉静冷钢灰 (Slate) - 本地音乐
+
+	navColorVod     = ui.RGB(236, 72, 153)  // 极光粉紫 (Pink) - 视界中心
+	navColorNode    = ui.RGB(20, 184, 166)  // 科技青 (Teal) - 边缘节点
+)
+
 func (a *app) sidebar(c *ui.Context) {
 	// Under the window buttons where they sit over the sidebar, as the
 	// traffic lights do; elsewhere, as close to the top as to the sides.
@@ -270,42 +285,37 @@ func (a *app) sidebar(c *ui.Context) {
 
 		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(3).Children(func() {
 			// 专区 1: 音乐视界 (MUSIC) - 全面深度对齐手机端 5 大频道
-			a.navSectionHeader(c, "音乐视界", "MUSIC")
-			a.navItem(c, iconHome, "音乐大馆", route{page: pageHome})
-			a.navItem(c, iconMusicWave, "沉浸刷歌", route{page: pageMusicSwipe})
-			a.navItem(c, iconFilm, "音乐 MTV", route{page: pageMusicMtv})
-			a.navItem(c, iconHeadset, "智能听书", route{page: pageAudiobook})
-			a.navItem(c, iconBookOpen, "随心小说", route{page: pageNovel})
+			a.navSectionHeader(c, "音乐视界", "MUSIC", navColorHall)
+			a.navItem(c, iconHome, "音乐大馆", route{page: pageHome}, navColorHall)
+			a.navItem(c, iconMusicWave, "沉浸刷歌", route{page: pageMusicSwipe}, navColorSwipe)
+			a.navItem(c, iconFilm, "音乐 MTV", route{page: pageMusicMtv}, navColorMtv)
+			a.navItem(c, iconHeadset, "智能听书", route{page: pageAudiobook}, navColorAudio)
+			a.navItem(c, iconBookOpen, "随心小说", route{page: pageNovel}, navColorNovel)
 			if a.searched.query != "" {
-				a.navItem(c, iconSearch, "搜索："+a.searched.query, a.searched)
+				a.navItem(c, iconSearch, "搜索："+a.searched.query, a.searched, navColorHall)
 			}
 
 			// 专区 2: 我的资产 (MY LIBRARY) - 云端与本地资产统一归集
-			a.navSectionHeader(c, "我的资产", "MY LIBRARY")
-			favID := a.myFavoritesId()
-			if favID != 0 {
-				a.navItem(c, iconHeartFill, "我喜欢的音乐", route{page: pagePlaylist, id: favID})
-			} else {
-				a.navItem(c, iconHeartFill, "我喜欢的音乐", route{page: pageHome})
-			}
-			a.navItem(c, iconClock, "最近播放 / 最近阅读", route{page: pageHistory})
+			a.navSectionHeader(c, "我的资产", "MY LIBRARY", navColorHeart)
+			a.navItem(c, iconHeartFill, "我喜欢的音乐", route{page: pageFavorites}, navColorHeart)
+			a.navItem(c, iconClock, "最近播放 / 最近阅读", route{page: pageHistory}, navColorHistory)
 			a.localNavGroup(c)
 			a.myPlaylists(c, "自建歌单", a.mine, true, &a.mineCollapsed)
 			a.myPlaylists(c, "收藏歌单", a.saved, false, &a.savedCollapsed)
 
 			// 专区 3: 视界中心 (Video & Live)
-			a.navSectionHeader(c, "视界中心", "VOD·LIVE")
-			a.navItem(c, iconClapperboard, "微短剧场", route{page: pageDramas})
-			a.navItem(c, iconSparkle, "潮流短视频", route{page: pageShortVideos})
-			a.navItem(c, iconBroadcast, "互动直播", route{page: pageLive})
-			a.navItem(c, iconMic, "语音空间", route{page: pageVoiceRoom})
-			a.navItem(c, iconTv, "院线影视", route{page: pageCinema})
+			a.navSectionHeader(c, "视界中心", "VOD·LIVE", navColorVod)
+			a.navItem(c, iconClapperboard, "微短剧场", route{page: pageDramas}, navColorVod)
+			a.navItem(c, iconSparkle, "潮流短视频", route{page: pageShortVideos}, navColorVod)
+			a.navItem(c, iconBroadcast, "互动直播", route{page: pageLive}, navColorVod)
+			a.navItem(c, iconMic, "语音空间", route{page: pageVoiceRoom}, navColorVod)
+			a.navItem(c, iconTv, "院线影视", route{page: pageCinema}, navColorVod)
 
 			// 专区 4: 边缘节点 (Cloud Node)
-			a.navSectionHeader(c, "边缘节点", "")
-			a.navItem(c, iconServer, "节点看板", route{page: pageNodeBoard})
-			a.navItem(c, iconFolder, "缓存空间", route{page: pageNodeStorage})
-			a.navItem(c, iconCoins, "收益中心", route{page: pageNodeEarnings})
+			a.navSectionHeader(c, "边缘节点", "NODE", navColorNode)
+			a.navItem(c, iconServer, "节点看板", route{page: pageNodeBoard}, navColorNode)
+			a.navItem(c, iconFolder, "缓存空间", route{page: pageNodeStorage}, navColorNode)
+			a.navItem(c, iconCoins, "收益中心", route{page: pageNodeEarnings}, navColorNode)
 		})
 
 		// What plays, as a card at the foot of the sidebar, over who listens.
@@ -316,37 +326,56 @@ func (a *app) sidebar(c *ui.Context) {
 	})
 }
 
-func (a *app) navSectionHeader(c *ui.Context, label string, tag string) {
+func (a *app) navSectionHeader(c *ui.Context, label string, tag string, tagColor ui.Color) {
 	p := a.pal
-	ui.Row(c.Key("sec-"+label)).AlignItems(ui.Center).Margin(14, 8, 4, 8).Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(11).FontWeight(700).TextColor(p.faint)
+	ui.Row(c.Key("sec-"+label)).AlignItems(ui.Center).Margin(16, 8, 5, 8).Gap(8).Children(func() {
+		ui.Text(c, label).FontSize(11.5).FontWeight(700).TextColor(p.text.Alpha(0.65))
 		if tag != "" {
-			ui.Box(c).Padding(1, 5, 1, 5).Radius(4).Background(p.press).Children(func() {
-				ui.Text(c, tag).FontSize(9.5).FontWeight(600).TextColor(p.accent)
+			ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(tagColor.Alpha(0.12)).Border(0.8, tagColor.Alpha(0.3)).Children(func() {
+				ui.Text(c, tag).FontSize(9).FontWeight(700).TextColor(tagColor)
 			})
 		}
 	})
 }
 
-func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route) {
+func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route, itemColor ui.Color) {
 	p := a.pal
 	selected := a.route.page == r.page && !a.nowPlaying
-	b := ui.ButtonBase(c.Key(label)).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
+	b := ui.ButtonBase(c.Key(label)).Height(35).PaddingX(8).Gap(8).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
+	
 	bg := ui.Transparent
+	border := ui.Transparent
 	switch {
 	case selected:
-		bg = p.press
+		bg = itemColor.Alpha(0.12)
+		border = itemColor.Alpha(0.25)
 	case b.Hovered():
-		bg = p.hover
+		bg = itemColor.Alpha(0.06)
 	}
 	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	color := p.text
 	if selected {
-		color = p.accent
+		b.Border(1, border)
 	}
+
+	textColor := p.text
+	iconColor := itemColor.Mix(p.text, 0.4)
+	fontWeight := 500
+	if selected {
+		textColor = itemColor
+		iconColor = itemColor
+		fontWeight = 700
+	}
+
 	b.Children(func() {
-		ui.Icon(c, icon).Size(17, 17).TextColor(color)
-		ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.text)
+		// 左侧高光垂直指示条 (Active Indicator)
+		if selected {
+			ui.Box(c).Width(3.5).Height(16).Radius(2).Background(itemColor)
+		} else {
+			ui.Box(c).Width(3.5).Height(16) // 透明占位，保证所有栏目图标对齐
+		}
+
+		ui.Icon(c, icon).Size(17, 17).TextColor(iconColor)
+		ui.Text(c, label).FontSize(13.5).FontWeight(fontWeight).TextColor(textColor)
 	})
 	if b.Clicked() {
 		a.open(r)
@@ -357,24 +386,40 @@ func (a *app) localNavGroup(c *ui.Context) {
 	p := a.pal
 	selectedParent := a.route.page == pageLocal && !a.nowPlaying
 
-	b := ui.ButtonBase(c.Key("nav-local-music")).Height(34).PaddingX(10).Gap(10).Radius(8).
+	b := ui.ButtonBase(c.Key("nav-local-music")).Height(35).PaddingX(8).Gap(8).Radius(8).
 		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Role(ui.RoleDisclosure).Label("本地音乐")
 
 	bg := ui.Transparent
+	border := ui.Transparent
 	if selectedParent {
-		bg = p.press
+		bg = navColorLocal.Alpha(0.12)
+		border = navColorLocal.Alpha(0.25)
 	} else if b.Hovered() {
-		bg = p.hover
+		bg = navColorLocal.Alpha(0.06)
 	}
 	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	color := p.text
 	if selectedParent {
-		color = p.accent
+		b.Border(1, border)
+	}
+
+	textColor := p.text
+	iconColor := navColorLocal.Mix(p.text, 0.4)
+	fontWeight := 500
+	if selectedParent {
+		textColor = navColorLocal
+		iconColor = navColorLocal
+		fontWeight = 700
 	}
 
 	b.Children(func() {
-		ui.Icon(c, iconFolder).Size(17, 17).TextColor(color)
-		ui.Text(c, "本地音乐").FontSize(13.5).FontWeight(600).TextColor(p.text).Grow(1)
+		if selectedParent {
+			ui.Box(c).Width(3.5).Height(16).Radius(2).Background(navColorLocal)
+		} else {
+			ui.Box(c).Width(3.5).Height(16)
+		}
+
+		ui.Icon(c, iconFolder).Size(17, 17).TextColor(iconColor)
+		ui.Text(c, "本地音乐").FontSize(13.5).FontWeight(fontWeight).TextColor(textColor).Grow(1)
 		arrow := iconDown
 		if a.localCollapsed {
 			arrow = iconForward
@@ -718,6 +763,8 @@ func (a *app) content(c *ui.Context) {
 		a.novelPage(c)
 	case pageHistory:
 		a.historyPage(c)
+	case pageFavorites:
+		a.favoritesPage(c)
 	// 视界中心 (Video & Live)
 	case pageDramas:
 		a.dramasPage(c)

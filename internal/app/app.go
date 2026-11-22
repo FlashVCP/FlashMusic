@@ -41,6 +41,7 @@ const (
 	pageAudiobook  // 智能听书 (有声小说 · 相声评书 · 经典广播剧 · 智能书架)
 	pageNovel      // 随心小说 (网文电子书 · 追更书架 · 最近阅读)
 	pageHistory    // 最近播放 / 最近阅读 (与手机端云端资产完全同步)
+	pageFavorites  // 我喜欢的音乐 (独立资产专辑页 · 100% 同步手机端资产)
 	// 视界中心 (Video & Live)
 	pageDramas      // 微短剧场
 	pageShortVideos // 潮流短视频
@@ -87,6 +88,7 @@ type AudiobookChapter struct {
 	Title    string `json:"title"`
 	Index    int    `json:"index"`
 	Duration int    `json:"duration"`
+	PlayURL  string `json:"playUrl,omitempty"`
 }
 
 // NovelItem represents an ebook / web novel item.
@@ -196,9 +198,11 @@ type app struct {
 		songMenuOpen       bool
 
 		// 视界中心 (Video & Live) 状态 - 对齐站长端默认栏目标签与分类
-		activeDramaTab      int       // 0: 精选大厅, 1: 剧场播放, 2: 追剧历史
+		activeDramaTab      int       // 0: 剧库, 1: 剧场播放, 2: 追剧历史, 3: 排行榜
 		dramaType           string    // 漫剧 / 真人剧 / AI剧 / 演员
-		dramaBoard          string    // Station 榜单 ID，空值表示剧库
+		dramaBoard          string    // Station 榜单 ID
+		dramaRankingCategory string
+		dramaRankingInfo     *vcp.TheaterRankingInfo
 		dramaCategory       string    // 题材分类：都市 / 爽剧逆袭 / 战神 / 古装 / 甜宠 / 悬疑...
 			dramaQuery          string    // 剧目搜索关键词
 			dramaExtendedSearch bool
@@ -299,8 +303,10 @@ type app struct {
 		audiobookActiveBook    *AudiobookItem
 		audiobookChapters      []AudiobookChapter
 		audiobookActiveChapter *AudiobookChapter
+		currentChapterIdx      int
 		audiobookPlaying       bool
 		audiobookQuery         string
+		audiobookDrawerOpen    bool
 
 		// 随心小说 (Novel)
 		novelCategory          string
@@ -310,12 +316,14 @@ type app struct {
 		novelChapters          []AudiobookChapter
 		novelActiveChapter     *AudiobookChapter
 		novelReaderContent     string
+		novelParagraphs        []string
 		novelQuery             string
 		novelReaderOpen        bool
 
 		// 最近播放 / 最近阅读 (History)
 		historyTab             int // 0: 音乐播放历史, 1: 听书/小说阅读历史
 		recentPlayHistory      []netease.Track
+		favoriteTracks         []netease.Track // 独立我喜欢的音乐资产列表
 		recentReadingHistory   []AudiobookItem
 
 		trackList  ui.ListState

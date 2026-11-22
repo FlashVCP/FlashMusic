@@ -844,6 +844,22 @@ func (p *Player) open(t netease.Track, level string) (*netease.Stream, stream, e
 		return info, s, nil
 	}
 
+	if t.DirectStreamURL != "" {
+		info := &netease.Stream{
+			URL:    t.DirectStreamURL,
+			Level:  "exhigh",
+			Type:   "mp3",
+			Source: "audiobook",
+		}
+		dl := p.Cache.download(t.ID, info)
+		s, err := openStream(dl, t.Duration)
+		if err != nil {
+			dl.Close()
+			return nil, nil, err
+		}
+		return info, s, nil
+	}
+
 	dl, info, ok := p.Cache.lookup(t.ID, level)
 	if !ok {
 		// 核心对齐：优先向 FlashVCP 统一网关请求专线路由 play-intent！

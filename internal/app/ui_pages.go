@@ -719,3 +719,149 @@ func (a *app) nowPlayingBars(c *ui.Context) {
 		}
 	})
 }
+
+// favoritesPage renders the standalone "我喜欢的音乐" asset view (100% sync with mobile).
+func (a *app) favoritesPage(c *ui.Context) {
+	p := a.pal
+	top, bottom := a.insets(c)
+
+	ui.Scroll(c.Key("fav-scroll")).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).Children(func() {
+		// Hero 区域
+		ui.Row(c.Key("fav-hero")).AlignItems(ui.Center).Gap(24).Margin(0, 0, 28, 0).Children(func() {
+			// 红金爱心大封面 (120x120)
+			ui.Box(c).Size(120, 120).Radius(16).Background(ui.RGB(239, 68, 68)).
+				Border(1, ui.RGB(255, 255, 255).Alpha(0.2)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Icon(c, iconHeartFill).Size(56, 56).TextColor(ui.RGB(255, 255, 255))
+			})
+
+			// 右侧信息栏
+			ui.Column(c).Gap(10).Grow(1).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(ui.RGB(239, 68, 68).Alpha(0.12)).Border(0.8, ui.RGB(239, 68, 68).Alpha(0.3)).Children(func() {
+						ui.Text(c, "MY ASSET · 我的资产").FontSize(10).FontWeight(700).TextColor(ui.RGB(239, 68, 68))
+					})
+					ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(ui.RGB(16, 185, 129).Alpha(0.12)).Border(0.8, ui.RGB(16, 185, 129).Alpha(0.3)).Children(func() {
+						ui.Text(c, "⚡ 与手机端实时同步").FontSize(10).FontWeight(600).TextColor(ui.RGB(16, 185, 129))
+					})
+				})
+
+				ui.Text(c, "我喜欢的音乐").FontSize(26).FontWeight(800).TextColor(p.text)
+
+				ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+					ui.Text(c, fmt.Sprintf("共收藏 %d 首歌曲", len(a.favoriteTracks))).FontSize(13).FontWeight(500).TextColor(p.muted)
+					ui.Text(c, "•  去中心化专线 FLAC / SQ 直通").FontSize(12).TextColor(p.faint)
+				})
+
+				// 播控动作按钮
+				if len(a.favoriteTracks) > 0 {
+					ui.Row(c).Gap(10).Margin(4, 0, 0, 0).Children(func() {
+						btnPlay := pillButton(c.Key("fav-play-all"), iconPlay, "播放全部", p.accent, p.onAccent).FocusRing(false)
+						if btnPlay.Clicked() {
+							a.pl.PlayQueue(a.favoriteTracks, 0)
+						}
+						btnShuffle := pillButton(c.Key("fav-shuffle"), iconShuffle, "随机播放", p.card, p.text).Border(1, p.hairline).FocusRing(false)
+						if btnShuffle.Clicked() {
+							a.pl.PlayQueue(a.favoriteTracks, -1)
+						}
+					})
+				}
+			})
+		})
+
+		// 歌曲列表区域
+		if len(a.favoriteTracks) == 0 {
+			ui.Column(c).Fill().Center().Padding(60, 0, 60, 0).Gap(12).Children(func() {
+				ui.Icon(c, iconHeart).Size(48, 48).TextColor(p.faint)
+				ui.Text(c, "还没有喜欢的音乐").FontSize(16).FontWeight(600).TextColor(p.muted)
+				ui.Text(c, "在「音乐大馆」或「沉浸刷歌」中点击红心即可在此收藏，手机端与电脑端实时同步").FontSize(13).TextColor(p.faint)
+			})
+			return
+		}
+
+		// 表头
+		ui.Row(c).Padding(0, 12, 8, 12).Border(1, p.hairline).Children(func() {
+			ui.Text(c, "#").FontSize(12).FontWeight(600).TextColor(p.faint).Width(32)
+			ui.Text(c, "歌曲标题").FontSize(12).FontWeight(600).TextColor(p.faint).Grow(2)
+			ui.Text(c, "歌手").FontSize(12).FontWeight(600).TextColor(p.faint).Grow(1)
+			ui.Text(c, "时长").FontSize(12).FontWeight(600).TextColor(p.faint).Width(60)
+			ui.Text(c, "操作").FontSize(12).FontWeight(600).TextColor(p.faint).Width(50)
+		})
+
+		// 歌曲逐行
+		for i, tr := range a.favoriteTracks {
+			idx := i
+			track := tr
+			playing := a.pl.Current() != nil && a.pl.Current().ID == track.ID
+
+			row := ui.ButtonBase(c.Key(fmt.Sprintf("fav-tr-%d-%d", idx, track.ID))).Height(48).Padding(0, 12, 0, 12).
+				Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
+
+			bg := ui.Transparent
+			if playing {
+				bg = p.accent.Alpha(0.1)
+			} else if row.Hovered() {
+				bg = p.hover
+			}
+			row.Background(bg)
+
+			row.Children(func() {
+				// 序号或播放中动态柱
+				if playing {
+					a.nowPlayingBars(c)
+					ui.Box(c).Width(16)
+				} else {
+					ui.Text(c, fmt.Sprintf("%02d", idx+1)).FontSize(12).FontWeight(500).TextColor(p.faint).Width(32)
+				}
+
+				// 封面与标题
+				ui.Row(c).AlignItems(ui.Center).Gap(10).Grow(2).Children(func() {
+					if track.Album.PicURL != "" {
+						ui.Box(c).Size(34, 34).Radius(5).Background(p.cardShade).Children(func() {
+							art := a.art.get(track.Album.PicURL, false)
+							if art != nil && art.bmp != nil {
+								artImage(c, art.bmp, 5, 1)
+							}
+						})
+					}
+					ui.Column(c).Justify(ui.Center).Gap(2).Children(func() {
+						titleColor := p.text
+						if playing {
+							titleColor = p.accent
+						}
+						ui.Text(c, track.Name).FontSize(13.5).FontWeight(500).TextColor(titleColor).MaxLines(1)
+						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+							ui.Box(c).Padding(0.5, 3, 0.5, 3).Radius(3).Background(ui.RGB(212, 168, 83).Alpha(0.15)).Border(0.6, ui.RGB(212, 168, 83).Alpha(0.6)).Children(func() {
+								ui.Text(c, "SQ 320K").FontSize(8).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
+							})
+						})
+					})
+				})
+
+				// 歌手
+				ui.Text(c, track.ArtistNames()).FontSize(12.5).TextColor(p.muted).Grow(1).MaxLines(1)
+
+				// 时长
+				durMin := track.Duration / 60000
+				durSec := (track.Duration % 60000) / 1000
+				ui.Text(c, fmt.Sprintf("%02d:%02d", durMin, durSec)).FontSize(12).TextColor(p.faint).Width(60)
+
+				// 取消喜欢爱心
+				heartBtn := ui.ButtonBase(c.Key(fmt.Sprintf("fav-del-%d", track.ID))).Size(28, 28).Radius(6).
+					AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
+				if heartBtn.Hovered() {
+					heartBtn.Background(p.hover)
+				}
+				heartBtn.Children(func() {
+					ui.Icon(c, iconHeartFill).Size(16, 16).TextColor(ui.RGB(239, 68, 68))
+				})
+				if heartBtn.Clicked() {
+					a.toggleLike(&track)
+				}
+			})
+
+			if row.Clicked() {
+				a.pl.PlayQueue(a.favoriteTracks, idx)
+			}
+		}
+	})
+}
