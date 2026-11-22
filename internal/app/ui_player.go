@@ -399,10 +399,38 @@ func (a *app) playerBar(c *ui.Context) {
 				ui.Column(c).Shrink(1).MinWidth(0).Gap(3).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 						ui.Text(c, tr.Name).FontSize(13.5).FontWeight(600).SingleLine()
-						// Alger-style SQ audio badge
-						ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(p.accent.Alpha(0.15)).
-							Border(1, p.accent.Alpha(0.35)).Children(func() {
-							ui.Text(c, "SQ 320K").FontSize(9.5).FontWeight(700).TextColor(p.accent)
+						
+						// 动态专线与音质真实徽标
+						badgeLabel := "SQ 320K"
+						badgeFg := p.accent
+						badgeBg := p.accent.Alpha(0.15)
+						if st := pl.Stream(); st != nil {
+							switch {
+							case st.Source == "audiobook":
+								badgeLabel = "📻 有声专线"
+								badgeFg = ui.RGB(245, 158, 11)
+								badgeBg = ui.RGB(245, 158, 11).Alpha(0.15)
+							case st.Level == "lossless" || st.Level == "hires" || st.Type == "flac":
+								badgeLabel = "FLAC · VIP母带"
+								badgeFg = ui.RGB(245, 180, 30)
+								badgeBg = ui.RGB(230, 160, 20).Alpha(0.18)
+							case st.Source == "cold":
+								badgeLabel = "SQ · 4000万冷库"
+								badgeFg = ui.RGB(6, 182, 212)
+								badgeBg = ui.RGB(6, 182, 212).Alpha(0.15)
+							case st.Source == "edge-cache":
+								badgeLabel = "SQ · 极速专线"
+								badgeFg = ui.RGB(16, 185, 129)
+								badgeBg = ui.RGB(16, 185, 129).Alpha(0.15)
+							default:
+								badgeLabel = "SQ 320K · 专线直通"
+								badgeFg = p.accent
+								badgeBg = p.accent.Alpha(0.15)
+							}
+						}
+						ui.Box(c).Padding(1, 5, 1, 5).Radius(4).Background(badgeBg).
+							Border(0.8, badgeFg.Alpha(0.4)).Children(func() {
+							ui.Text(c, badgeLabel).FontSize(9).FontWeight(750).TextColor(badgeFg)
 						})
 					})
 					// What it is waiting on shows in place of the artists.

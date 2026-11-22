@@ -259,6 +259,46 @@ func (a *app) novelReaderView(c *ui.Context, top, bottom float32) {
 
 			ui.Spacer(c)
 
+			// 字号调节 A- / A+
+			if a.novelFontSize <= 0 {
+				a.novelFontSize = 16
+			}
+			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+				btnDec := ui.ButtonBase(c.Key("font-dec")).Height(28).PaddingX(8).Radius(6).
+					Background(p.cardShade).Border(1, p.hairline).AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
+				btnDec.Children(func() {
+					ui.Text(c, "A-").FontSize(11).FontWeight(700).TextColor(p.text)
+				})
+				if btnDec.Clicked() && a.novelFontSize > 13 {
+					a.novelFontSize--
+				}
+
+				ui.Text(c, fmt.Sprintf("%d", int(a.novelFontSize))).FontSize(12).FontWeight(600).TextColor(p.muted).Width(24).Center()
+
+				btnInc := ui.ButtonBase(c.Key("font-inc")).Height(28).PaddingX(8).Radius(6).
+					Background(p.cardShade).Border(1, p.hairline).AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
+				btnInc.Children(func() {
+					ui.Text(c, "A+").FontSize(12).FontWeight(700).TextColor(p.text)
+				})
+				if btnInc.Clicked() && a.novelFontSize < 24 {
+					a.novelFontSize++
+				}
+			})
+
+			// 护眼羊皮纸 / 暗夜模式切换
+			themeBtn := ui.ButtonBase(c.Key("theme-toggle")).Height(28).PaddingX(10).Radius(6).
+				Background(p.cardShade).Border(1, p.hairline).AlignItems(ui.Center).Gap(6).FocusRing(false)
+			themeLabel := "📜 护眼羊皮纸"
+			if a.novelParchmentTheme {
+				themeLabel = "🌙 沉浸暗夜"
+			}
+			themeBtn.Children(func() {
+				ui.Text(c, themeLabel).FontSize(11.5).FontWeight(600).TextColor(p.text)
+			})
+			if themeBtn.Clicked() {
+				a.novelParchmentTheme = !a.novelParchmentTheme
+			}
+
 			// 核心操作：【🎧 AI 听书 / 立即朗读】按钮
 			listenBtn := pillButton(c.Key("reader-listen-btn"), iconHeadset, "🎧 AI 听书 · 立即朗读", navColorAudio, p.onAccent).FocusRing(false)
 			if listenBtn.Clicked() {
@@ -286,17 +326,27 @@ func (a *app) novelReaderView(c *ui.Context, top, bottom float32) {
 			}
 		})
 
+		// 决定阅读器配色
+		cardBg := p.card
+		textColor := p.text
+		borderColor := p.hairline
+		if a.novelParchmentTheme {
+			cardBg = ui.RGB(246, 241, 230)
+			textColor = ui.RGB(54, 43, 37)
+			borderColor = ui.RGB(226, 216, 200)
+		}
+
 		// 正文阅读流 (居中最大宽度 780px，经典羊皮纸护眼风格)
 		ui.Scroll(c.Key("novel-content-scroll")).Grow(1).Padding(24, pagePad, bottom+48, pagePad).Children(func() {
 			ui.Column(c).Fill().AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Width(760).Padding(32, 40, 48, 40).Radius(12).Background(p.card).Border(1, p.hairline).Children(func() {
+				ui.Box(c).Width(760).Padding(32, 40, 48, 40).Radius(12).Background(cardBg).Border(1, borderColor).Children(func() {
 					ui.Column(c).Fill().Gap(18).Children(func() {
 						// 章节标题
 						chTitle := "正文加载中..."
 						if a.novelActiveChapter != nil {
 							chTitle = a.novelActiveChapter.Title
 						}
-						ui.Text(c, chTitle).FontSize(22).FontWeight(800).TextColor(p.text).Margin(0, 0, 12, 0)
+						ui.Text(c, chTitle).FontSize(22).FontWeight(800).TextColor(textColor).Margin(0, 0, 12, 0)
 
 						if len(a.novelParagraphs) == 0 {
 							ui.Column(c).Fill().Center().Padding(60, 0, 60, 0).Gap(12).Children(func() {
@@ -306,7 +356,7 @@ func (a *app) novelReaderView(c *ui.Context, top, bottom float32) {
 							for idx, para := range a.novelParagraphs {
 								text := "　　" + para
 								ui.Text(c.Key(fmt.Sprintf("para-%d", idx)), text).
-									FontSize(15.5).FontWeight(400).TextColor(p.text.Alpha(0.9)).LineHeight(1.8)
+									FontSize(a.novelFontSize).FontWeight(400).TextColor(textColor.Alpha(0.92)).LineHeight(1.8)
 							}
 						}
 

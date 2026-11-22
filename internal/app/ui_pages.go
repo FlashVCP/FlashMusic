@@ -202,6 +202,21 @@ func (a *app) homeHeading(c *ui.Context, now time.Time) {
 	})
 }
 
+func getChartUpdateCycle(title string) string {
+	switch {
+	case strings.Contains(title, "飙升") || strings.Contains(title, "新歌") || strings.Contains(title, "热歌"):
+		return "每日更新"
+	case strings.Contains(title, "原创"):
+		return "每周四更新"
+	case strings.Contains(title, "抖音") || strings.Contains(title, "网络"):
+		return "每周五更新"
+	case strings.Contains(title, "流行") || strings.Contains(title, "欧美") || strings.Contains(title, "韩语") || strings.Contains(title, "日语"):
+		return "每周更新"
+	default:
+		return "官方实时"
+	}
+}
+
 func (a *app) serverChartCard(c *ui.Context, ch *vcp.MusicChart) {
 	p := a.pal
 	active := a.activeServerChartID == ch.ID
@@ -209,23 +224,40 @@ func (a *app) serverChartCard(c *ui.Context, ch *vcp.MusicChart) {
 	bg := p.card
 	borderCol := p.hairline
 	if active {
-		bg = p.press
-		borderCol = p.accent
+		bg = navColorHall.Alpha(0.12)
+		borderCol = navColorHall
 	} else if card.Hovered() {
 		bg = p.hover
+		borderCol = navColorHall.Alpha(0.5)
 	}
 	card.Background(bg).Border(1.5, borderCol).Padding(8, 8, 10, 8)
 
 	card.Children(func() {
 		ui.Column(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			// Square Cover
+			// Square Cover with Cycle Badge
 			ui.Box(c).Size(120, 120).Radius(8).Background(p.cardShade).Children(func() {
 				if ch.CoverURL != "" {
 					a.coverFill(c, ch.CoverURL, 240, 8)
 				}
+				// 周期标签微徽章 (右上角浮动)
+				cycle := getChartUpdateCycle(ch.Title)
+				ui.Box(c).Absolute().Top(6).Right(6).Padding(2, 6, 2, 6).Radius(4).
+					Background(ui.RGB(0, 0, 0).Alpha(0.65)).Children(func() {
+					ui.Text(c, cycle).FontSize(9.5).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
+				})
+				if active {
+					ui.Box(c).Absolute().Bottom(6).Right(6).Size(24, 24).Radius(12).
+						Background(navColorHall).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.onAccent)
+					})
+				}
 			})
 			// Title & Tracks count
-			ui.Text(c, ch.Title).FontSize(13).FontWeight(700).TextColor(p.text).MaxLines(1).Center()
+			titleCol := p.text
+			if active {
+				titleCol = navColorHall
+			}
+			ui.Text(c, ch.Title).FontSize(13).FontWeight(700).TextColor(titleCol).MaxLines(1).Center()
 			subText := "专线精选"
 			if ch.TrackCount > 0 {
 				subText = fmt.Sprintf("%d 首音轨", ch.TrackCount)

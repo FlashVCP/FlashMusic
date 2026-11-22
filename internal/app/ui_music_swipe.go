@@ -13,10 +13,12 @@ import (
 // loadMusicSwipe ensures playback has started when entering swipe mode.
 func (a *app) loadMusicSwipe() {
 	if a.pl.Current() == nil {
-		if len(a.daily) > 0 {
+		if len(a.serverChartTracks) > 0 {
+			a.pl.PlayQueue(a.serverChartTracks, 0)
+		} else if len(a.daily) > 0 {
 			a.pl.PlayQueue(a.daily, 0)
 		} else {
-			a.freshenHome()
+			a.loadHome()
 		}
 	}
 }
@@ -31,19 +33,21 @@ func (a *app) musicSwipePage(c *ui.Context) {
 	if tr == nil {
 		ui.Box(c.Key("swipe-empty")).Fill().Center().Background(p.bg).Children(func() {
 			ui.Column(c).AlignItems(ui.Center).Gap(16).Children(func() {
-				ui.Icon(c, iconMusicWave).Size(48, 48).TextColor(p.accent)
+				ui.Icon(c, iconMusicWave).Size(48, 48).TextColor(navColorSwipe)
 				ui.Text(c, "沉浸刷歌 · Alger 大屏歌词流").FontSize(22).FontWeight(700).TextColor(p.text)
-				ui.Text(c, "全屏沉浸歌词瀑布流 · 母带黑胶大屏挂机神器").FontSize(13.5).TextColor(p.muted)
+				ui.Text(c, "全屏沉浸歌词瀑布流 · 母带黑胶大屏挂机神器 · 官方华语热榜直通").FontSize(13.5).TextColor(p.muted)
 				btn := ui.ButtonBase(c.Key("start-swipe")).Height(40).PaddingX(24).Radius(20).
-					Background(p.accent).AlignItems(ui.Center).Justify(ui.Center)
+					Background(navColorSwipe).AlignItems(ui.Center).Justify(ui.Center)
 				btn.Children(func() {
 					ui.Text(c, "🎵 立即开始心动刷歌").FontSize(14).FontWeight(600).TextColor(p.onAccent)
 				})
 				if btn.Clicked() {
-					if len(a.daily) > 0 {
+					if len(a.serverChartTracks) > 0 {
+						a.pl.PlayQueue(a.serverChartTracks, 0)
+					} else if len(a.daily) > 0 {
 						a.pl.PlayQueue(a.daily, 0)
 					} else {
-						a.freshenHome()
+						a.loadHome()
 					}
 				}
 			})

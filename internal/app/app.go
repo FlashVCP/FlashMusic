@@ -215,7 +215,9 @@ type app struct {
 					dramaAutoNext       bool      // 自动连播开关 (默认 true)
 					dramaMiniPiP        bool      // 右下角迷你悬浮画中画 (PiP) 模式 (离开影院时无缝浮窗播放)
 				dramaDrawerScroll   ui.ScrollState
-				dramaHistory        []int64   // 追剧历史剧目 ID 列表
+				dramaLibrary       dramaLibrary
+				dramaPlayback      dramaPlaybackSession
+				dramaFollowingView bool
 			dramaLastEpisodeMap map[string]int // 记忆每部剧上次播放/选中的集数
 			dramaWatchedEps     map[string]map[int]bool // 已看过的短剧集数记录
 			dramaPlaying        bool      // 是否正在播放短剧视频
@@ -304,6 +306,7 @@ type app struct {
 		audiobookChapters      []AudiobookChapter
 		audiobookActiveChapter *AudiobookChapter
 		currentChapterIdx      int
+		audiobookSegmentIdx    int // 选集分段索引 (0: 1-50集, 1: 51-100集...)
 		audiobookPlaying       bool
 		audiobookQuery         string
 		audiobookDrawerOpen    bool
@@ -319,6 +322,8 @@ type app struct {
 		novelParagraphs        []string
 		novelQuery             string
 		novelReaderOpen        bool
+		novelFontSize          float32 // 阅读器正文字号 (默认 16px)
+		novelParchmentTheme    bool    // 护眼羊皮纸模式开关
 
 		// 最近播放 / 最近阅读 (History)
 		historyTab             int // 0: 音乐播放历史, 1: 听书/小说阅读历史
@@ -571,6 +576,7 @@ func Run() error {
 					_ = a.win.SetIcon(brandIconPNG)
 				}
 				a.loadWatchedDramaEpisodes()
+				a.dramaLibrary = loadDramaLibrary(dramaLibraryPath())
 
 				// Ensure stale legacy window state (<= 1366 or <= 800) is upgraded to match AlgerMusicPlayer's spacious layout
 				if curW, curH := a.win.Size(); curW <= 1366 || curH <= 800 {
@@ -624,6 +630,8 @@ func Run() error {
 			})
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		a.captureDramaProgress()
+		a.flushDramaLibrary()
 		a.closeNodeService()
 		a.cancelStationPlayback()
 		a.quitting = true

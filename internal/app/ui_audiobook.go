@@ -127,6 +127,7 @@ func (a *app) playAudiobook(book AudiobookItem, chIdx int) {
 			a.audiobookChapters = chapters
 			a.audiobookActiveChapter = &targetCh
 			a.currentChapterIdx = chIdx
+			a.audiobookSegmentIdx = chIdx / 50
 
 			// 构造虚拟曲目并直接起播！
 			h := int64(0)
@@ -274,11 +275,47 @@ func (a *app) audiobookDrawer(c *ui.Context, top, bottom float32) {
 				})
 			})
 
-			// 选集表头
+			// 选集表头与快速分段
 			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Margin(4, 0, 4, 0).Children(func() {
 				ui.Text(c, fmt.Sprintf("章节选集 (%d)", len(a.audiobookChapters))).FontSize(13).FontWeight(650).TextColor(p.text)
 				ui.Text(c, "点击即刻换集").FontSize(11).TextColor(p.faint)
 			})
+
+			// 超长章节快速分段选择器 (1-50集, 51-100集...)
+			if len(a.audiobookChapters) > 50 {
+				segCount := (len(a.audiobookChapters) + 49) / 50
+				ui.ScrollHorizontal(c.Key("ab-seg-scroll")).Height(32).Margin(0, 0, 4, 0).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						for s := 0; s < segCount; s++ {
+							segIdx := s
+							startNum := segIdx*50 + 1
+							endNum := min((segIdx+1)*50, len(a.audiobookChapters))
+							label := fmt.Sprintf("%d-%d集", startNum, endNum)
+							active := a.audiobookSegmentIdx == segIdx
+
+							btn := ui.ButtonBase(c.Key(fmt.Sprintf("seg-btn-%d", segIdx))).Height(26).PaddingX(8).
+								Radius(13).FocusRing(false).AlignItems(ui.Center).Justify(ui.Center)
+							bg := p.cardShade
+							borderCol := p.hairline
+							textCol := p.muted
+							if active {
+								bg = navColorAudio.Alpha(0.15)
+								borderCol = navColorAudio
+								textCol = navColorAudio
+							} else if btn.Hovered() {
+								bg = p.hover
+							}
+							btn.Background(bg).Border(1, borderCol)
+							btn.Children(func() {
+								ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(textCol)
+							})
+							if btn.Clicked() {
+								a.audiobookSegmentIdx = segIdx
+							}
+						}
+					})
+				})
+			}
 
 			// 章节列表
 			if len(a.audiobookChapters) == 0 {
@@ -286,9 +323,16 @@ func (a *app) audiobookDrawer(c *ui.Context, top, bottom float32) {
 					ui.Text(c, "正在加载章节目录...").FontSize(12.5).TextColor(p.muted)
 				})
 			} else {
-				ui.Scroll(c.Key("ab-chapters-scroll")).Grow(1).Gap(4).Children(func() {
-					for idx, ch := range a.audiobookChapters {
-						chIndex := idx
+				startIdx := a.audiobookSegmentIdx * 50
+				if startIdx >= len(a.audiobookChapters) {
+					startIdx = 0
+				}
+				endIdx := min(startIdx+50, len(a.audiobookChapters))
+				curSlice := a.audiobookChapters[startIdx:endIdx]
+
+				ui.Scroll(c.Key(fmt.Sprintf("ab-ch-scroll-%d", a.audiobookSegmentIdx))).Grow(1).Gap(4).Children(func() {
+					for idx, ch := range curSlice {
+						chIndex := startIdx + idx
 						chapter := ch
 						isCurrent := a.currentChapterIdx == chIndex
 
