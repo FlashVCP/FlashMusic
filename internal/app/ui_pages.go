@@ -240,7 +240,16 @@ func (a *app) serverChartCard(c *ui.Context, ch *vcp.MusicChart) {
 }
 
 func (a *app) homePage(c *ui.Context) {
-	if len(a.serverCharts) == 0 && !a.homeLoading {
+	if len(a.serverCharts) == 0 {
+		if a.homeLoading {
+			top, bottom := a.insets(c)
+			ui.Scroll(c.Key("home-loading")).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).Children(func() {
+				ui.Column(c).Fill().Center().Padding(120, 0, 120, 0).Gap(14).Children(func() {
+					ui.Text(c, "⚡ 正在同步 FlashVCP 统一曲库网关 16 大官方权威榜单...").FontSize(15).FontWeight(600).TextColor(a.pal.muted)
+				})
+			})
+			return
+		}
 		a.centered(c, a.homeErr, a.loadHome)
 		return
 	}

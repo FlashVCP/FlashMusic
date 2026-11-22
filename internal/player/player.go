@@ -874,10 +874,11 @@ func (p *Player) open(t netease.Track, level string) (*netease.Stream, stream, e
 				format = "mp3"
 			}
 			info = &netease.Stream{
-				URL:    intent.URL,
-				Level:  level,
-				Type:   format,
-				Source: intent.Source,
+				URL:     intent.URL,
+				Level:   level,
+				Type:    format,
+				Source:  intent.Source,
+				Headers: intent.Headers,
 			}
 		} else {
 			var err error

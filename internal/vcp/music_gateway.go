@@ -74,8 +74,10 @@ func queryDirectPlayIntent(trackID, quality string) (*MusicPlayIntentResult, err
 		quality = "lossless"
 	}
 	payload := map[string]any{
-		"trackId": trackID,
-		"quality": quality,
+		"trackId":        trackID,
+		"clientRegion":   "CN",
+		"quality":        quality,
+		"excludeSources": []string{"youtube-audio"},
 	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {

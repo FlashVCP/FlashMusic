@@ -26,7 +26,7 @@ func TestMusicGatewayIntegration(t *testing.T) {
 	firstTrack := tracks[0]
 	t.Logf("First track in chart: %s - %s (trackId=%s)", firstTrack.Title, firstTrack.Artist, firstTrack.TrackID)
 
-	// 3. 测试该歌曲请求服务端 play-intent 专线调度
+	// 3. 测试该歌曲请求服务端 play-intent 专线调度 (自动排除 youtube-audio 等国内不可直连/m4a源)
 	intent, err := ResolvePlayIntent(firstTrack.TrackID, firstTrack.Title, firstTrack.Artist, "lossless")
 	if err != nil {
 		t.Fatalf("ResolvePlayIntent failed: %v", err)
@@ -59,4 +59,12 @@ func TestMusicGatewayIntegration(t *testing.T) {
 		t.Fatalf("ResolvePlayIntent with legacy id failed: %v", err)
 	}
 	t.Logf("Legacy ID fallback resolved! source=%s url=%s", legacyIntent.Source, legacyIntent.URL[:50])
+
+	// 7. 测试《当》和《Nocturne No. 20》
+	dangIntent, err := ResolvePlayIntent("0", "当", "动力火车", "lossless")
+	if err != nil {
+		t.Logf("Dang resolution error: %v", err)
+	} else {
+		t.Logf("Dang resolved: source=%s format=%s url=%s", dangIntent.Source, dangIntent.Format, dangIntent.URL[:50])
+	}
 }

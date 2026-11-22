@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"log"
 	"runtime"
 	"strconv"
 	"strings"
@@ -155,6 +156,10 @@ func (a *app) open(r route) {
 	} else if a.svPlaying {
 		a.stopVideo()
 	}
+	if r.page != pageMusicMtv && a.mtvPlaying {
+		a.mtvPlaying = false
+		a.stopVideo()
+	}
 	a.history, a.forward = append(a.history, a.route), nil
 	a.show(r)
 }
@@ -175,7 +180,11 @@ func (a *app) show(r route) {
 func (a *app) load(r route) {
 	switch r.page {
 	case pageHome:
-		a.freshenHome()
+		if len(a.serverCharts) == 0 && !a.homeLoading {
+			a.loadHome()
+		} else {
+			a.freshenHome()
+		}
 	case pagePlaylist:
 		a.loadPlaylist(r.id, false)
 	case pageSearch:
@@ -773,6 +782,7 @@ func (a *app) loadHome() {
 	go func() {
 		charts, err := vcp.FetchCharts()
 		if err != nil || len(charts) == 0 {
+			log.Printf("❌ [MusicGateway] FetchCharts error: %v", err)
 			a.post(func() {
 				a.homeLoading = false
 				a.homeErr = "无法连接服务端音乐网关，请检查网络"
@@ -785,14 +795,18 @@ func (a *app) loadHome() {
 			activeID = charts[0].ID
 		}
 
+		log.Printf("⚡ [MusicGateway] Loading chart tracks for %s (fetched %d charts)", activeID, len(charts))
 		sTracks, errTracks := vcp.FetchChartTracks(activeID, 1, 50)
 		var converted []netease.Track
 		if errTracks == nil {
 			for _, st := range sTracks {
 				converted = append(converted, musicTrackToTrack(st))
 			}
+		} else {
+			log.Printf("❌ [MusicGateway] FetchChartTracks error: %v", errTracks)
 		}
 
+		log.Printf("⚡ [MusicGateway] Successfully loaded %d tracks for %s", len(converted), activeID)
 		a.post(func() {
 			a.homeLoading = false
 			a.serverCharts = charts

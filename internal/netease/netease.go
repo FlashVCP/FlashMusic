@@ -439,6 +439,8 @@ type Stream struct {
 	Peak float64 `json:"peak"`
 	// Source indicates the dedicated server line (e.g. "go-netease", "go-qq", "go-migu", "cold", "edge-cache").
 	Source string `json:"source,omitempty"`
+	// Headers holds required upstream request headers like Referer.
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // Levels are the stream levels, from the lowest.

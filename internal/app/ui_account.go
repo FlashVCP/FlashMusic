@@ -44,6 +44,7 @@ func (a *app) boot() {
 
 	// Short dramas load only through the Station catalog on navigation.
 	go vcp.GetShortVideos()
+	go a.loadHome()
 
 	a.homeLoading = true
 	go func() {
