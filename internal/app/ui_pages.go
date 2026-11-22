@@ -9,6 +9,7 @@ import (
 
 	"netease-music-mygo/internal/netease"
 	"netease-music-mygo/internal/player"
+	"netease-music-mygo/internal/vcp"
 )
 
 const pagePad = 40
@@ -201,74 +202,128 @@ func (a *app) homeHeading(c *ui.Context, now time.Time) {
 	})
 }
 
+func (a *app) serverChartCard(c *ui.Context, ch *vcp.MusicChart) {
+	p := a.pal
+	active := a.activeServerChartID == ch.ID
+	card := ui.ButtonBase(c.Key("svc-chart-" + ch.ID)).Width(140).Radius(10).FocusRing(false).Label(ch.Title)
+	bg := p.card
+	borderCol := p.hairline
+	if active {
+		bg = p.press
+		borderCol = p.accent
+	} else if card.Hovered() {
+		bg = p.hover
+	}
+	card.Background(bg).Border(1.5, borderCol).Padding(8, 8, 10, 8)
+
+	card.Children(func() {
+		ui.Column(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			// Square Cover
+			ui.Box(c).Size(120, 120).Radius(8).Background(p.cardShade).Children(func() {
+				if ch.CoverURL != "" {
+					a.coverFill(c, ch.CoverURL, 240, 8)
+				}
+			})
+			// Title & Tracks count
+			ui.Text(c, ch.Title).FontSize(13).FontWeight(700).TextColor(p.text).MaxLines(1).Center()
+			subText := "专线精选"
+			if ch.TrackCount > 0 {
+				subText = fmt.Sprintf("%d 首音轨", ch.TrackCount)
+			}
+			ui.Text(c, subText).FontSize(11).TextColor(p.muted).SingleLine().Center()
+		})
+	})
+
+	if card.Clicked() {
+		a.selectServerChart(ch.ID)
+	}
+}
+
 func (a *app) homePage(c *ui.Context) {
-	loading := len(a.featured) == 0 && len(a.charts) == 0
-	if loading && !a.homeLoading {
+	if len(a.serverCharts) == 0 && !a.homeLoading {
 		a.centered(c, a.homeErr, a.loadHome)
 		return
 	}
-	now := c.Now()
-	top, bottom := a.insets(c)
-	ui.Scroll(c.Key("home")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
-		a.startMark(c)
-		defer a.endMark(c)
-		a.homeSubNav(c, now)
-		if loading {
-			a.homeSkeleton(c, a.pageShimmer(c))
-			return
-		}
-		a.dailyCard(c, now)
+	top, _ := a.insets(c)
+	p := a.pal
 
-		recCols := a.columns(c, 210)
-
-		// 1. 今日为你推荐
-		if len(a.recPlaylists) > 0 {
-			recPills := []string{"为你推荐", "官方精选", "流行", "轻音乐", "经典华语", "摇滚电音"}
-			a.sectionHeader(c, "今日为你推荐", recPills, a.recCategory, func(cat string) {
-				a.recCategory = cat
-			}, func() {
-				a.open(route{page: pagePlaylist, id: a.recPlaylists[0].ID})
+	header := func(c *ui.Context) {
+		// 1. Sleek Header
+		ui.Row(c.Key("home-server-hdr")).AlignItems(ui.Center).Gap(14).Margin(top+pageGap, 0, 18, 0).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Icon(c, iconHome).Size(22, 22).TextColor(p.accent)
+				ui.Text(c, "音乐大馆").FontSize(22).FontWeight(800).TextColor(p.text)
 			})
+			ui.Box(c).Padding(3, 8, 3, 8).Radius(6).Background(p.accent.Alpha(0.12)).Border(1, p.accent.Alpha(0.25)).Children(func() {
+				ui.Text(c, "⚡ FlashVCP 官方权威专线曲库 · 4000万冷库 & VIP母带直通").FontSize(11).FontWeight(600).TextColor(p.accent)
+			})
+		})
 
-			displayRec := filterPlaylists(a.recPlaylists, a.recCategory)
-			maxCount := min(len(displayRec), recCols*2)
-			ui.Grid(c).Columns(recCols).GapX(20).GapY(28).Children(func() {
-				for i := range displayRec[:maxCount] {
-					a.playlistCard(c.Key(displayRec[i].ID), &displayRec[i])
+		// 2. 16 大官方权威榜单横向滚动条
+		if len(a.serverCharts) > 0 {
+			ui.Column(c.Key("charts-section")).Margin(0, 0, 20, 0).Gap(10).Children(func() {
+				ui.Text(c, "官方权威大榜 (16大专线大馆)").FontSize(14).FontWeight(700).TextColor(p.muted)
+				ui.ScrollHorizontal(c.Key("charts-scroll")).Height(185).Children(func() {
+					ui.Row(c).Gap(14).Children(func() {
+						for i := range a.serverCharts {
+							ch := &a.serverCharts[i]
+							a.serverChartCard(c, ch)
+						}
+					})
+				})
+			})
+		}
+
+		// 3. 当前选中大榜的标题与控制条
+		var curTitle = "精选曲目"
+		for _, ch := range a.serverCharts {
+			if ch.ID == a.activeServerChartID {
+				curTitle = ch.Title
+				break
+			}
+		}
+
+		ui.Row(c.Key("active-chart-bar")).AlignItems(ui.Center).Margin(0, 0, 16, 0).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, curTitle).FontSize(20).FontWeight(800).TextColor(p.text)
+				count := len(a.serverChartTracks)
+				sub := fmt.Sprintf("共 %d 首精选音轨 · 专线实时取流", count)
+				if a.serverChartLoading {
+					sub = "正在同步服务端专线音轨..."
 				}
+				ui.Text(c, sub).FontSize(12).TextColor(p.muted)
 			})
-		}
 
-		// 2. 官方榜单
-		a.sectionHeader(c, "官方权威榜单", nil, "", nil, func() {
-			a.open(route{page: pageCharts})
-		})
-		official := a.charts[:min(4, len(a.charts))]
-		chartCols := min(4, max(2, a.columns(c, 260)))
-		ui.Grid(c).Columns(chartCols).Gap(20).Children(func() {
-			for i := range official {
-				a.chartCard(c.Key(official[i].ID), &official[i])
+			ui.Spacer(c)
+
+			// 播放全部 & 随机播放按钮
+			if len(a.serverChartTracks) > 0 {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					playAll := ui.ButtonBase(c.Key("btn-play-all")).Height(34).PaddingX(16).Gap(6).Radius(17).
+						Background(p.accent).AlignItems(ui.Center).FocusRing(false)
+					playAll.Children(func() {
+						ui.Icon(c, iconPlay).Size(14, 14).TextColor(p.onAccent)
+						ui.Text(c, "播放全部").FontSize(13).FontWeight(700).TextColor(p.onAccent)
+					})
+					if playAll.Clicked() {
+						a.pl.PlayQueue(a.serverChartTracks, 0)
+					}
+
+					shuffleBtn := ui.ButtonBase(c.Key("btn-shuffle")).Height(34).PaddingX(14).Gap(6).Radius(17).
+						Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).FocusRing(false)
+					shuffleBtn.Children(func() {
+						ui.Icon(c, iconShuffle).Size(14, 14).TextColor(p.text)
+						ui.Text(c, "随机播放").FontSize(13).FontWeight(500).TextColor(p.text)
+					})
+					if shuffleBtn.Clicked() {
+						a.pl.PlayQueue(a.serverChartTracks, -1)
+					}
+				})
 			}
 		})
+	}
 
-		// 3. 推荐歌单
-		featPills := []string{"全部", "华语", "流行", "欧美", "二次元", "民谣", "电子"}
-		a.sectionHeader(c, "推荐歌单", featPills, a.featCategory, func(cat string) {
-			a.featCategory = cat
-		}, func() {
-			if len(a.featured) > 0 {
-				a.open(route{page: pagePlaylist, id: a.featured[0].ID})
-			}
-		})
-
-		displayFeat := filterPlaylists(a.featured, a.featCategory)
-		maxFeat := min(len(displayFeat), recCols*3)
-		ui.Grid(c).Columns(recCols).GapX(20).GapY(28).Children(func() {
-			for i := range displayFeat[:maxFeat] {
-				a.playlistCard(c.Key(displayFeat[i].ID), &displayFeat[i])
-			}
-		})
-	})
+	a.trackRows(c, a.serverChartTracks, true, header)
 }
 
 func weekday(t time.Time) string {

@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
+	"netease-music-mygo/internal/vcp"
 )
 
 const sidebarWidth = 232
@@ -742,30 +744,82 @@ func (a *app) centered(c *ui.Context, err string, retry func()) {
 
 // Loading what the pages show.
 
+func musicTrackToTrack(mt vcp.MusicTrack) netease.Track {
+	var id int64
+	if n, err := strconv.ParseInt(mt.TrackID, 10, 64); err == nil && n > 0 {
+		id = n
+	} else {
+		h := int64(0)
+		for _, ch := range mt.TrackID {
+			h = h*31 + int64(ch)
+		}
+		if h < 0 {
+			h = -h
+		}
+		id = h
+	}
+	return netease.Track{
+		ID:       id,
+		Name:     mt.Title,
+		Artists:  []netease.Artist{{Name: mt.Artist}},
+		Album:    netease.Album{Name: mt.Album, PicURL: mt.CoverURL},
+		Duration: mt.DurationMs,
+	}
+}
+
 func (a *app) loadHome() {
 	a.homeLoading, a.homeErr = true, ""
-	signedIn := a.profile != nil
 	at := time.Now()
 	go func() {
-		featured, err1 := netease.FeaturedPlaylists(30)
-		charts, err2 := netease.Charts()
-		daily, _ := netease.DailySongs()
-		var rec []netease.Playlist
-		if signedIn {
-			rec, _ = netease.RecommendedPlaylists()
+		charts, err := vcp.FetchCharts()
+		if err != nil || len(charts) == 0 {
+			a.post(func() {
+				a.homeLoading = false
+				a.homeErr = "无法连接服务端音乐网关，请检查网络"
+			})
+			return
 		}
+
+		activeID := a.activeServerChartID
+		if activeID == "" {
+			activeID = charts[0].ID
+		}
+
+		sTracks, errTracks := vcp.FetchChartTracks(activeID, 1, 50)
+		var converted []netease.Track
+		if errTracks == nil {
+			for _, st := range sTracks {
+				converted = append(converted, musicTrackToTrack(st))
+			}
+		}
+
 		a.post(func() {
 			a.homeLoading = false
-			if err1 != nil && err2 != nil {
-				// Loading the new day's again, what shows stays, to try
-				// once more.
-				if len(a.featured) == 0 && len(a.charts) == 0 {
-					a.homeErr = "无法连接在线音乐服务，请检查网络"
-				}
-				return
-			}
-			a.featured, a.charts, a.daily, a.recPlaylists = featured, charts, daily, rec
+			a.serverCharts = charts
+			a.activeServerChartID = activeID
+			a.serverChartTracks = converted
 			a.homeAt = at
+		})
+	}()
+}
+
+func (a *app) selectServerChart(chartID string) {
+	if a.activeServerChartID == chartID && len(a.serverChartTracks) > 0 {
+		return
+	}
+	a.activeServerChartID = chartID
+	a.serverChartLoading = true
+	go func() {
+		sTracks, err := vcp.FetchChartTracks(chartID, 1, 50)
+		var converted []netease.Track
+		if err == nil {
+			for _, st := range sTracks {
+				converted = append(converted, musicTrackToTrack(st))
+			}
+		}
+		a.post(func() {
+			a.serverChartLoading = false
+			a.serverChartTracks = converted
 		})
 	}()
 }

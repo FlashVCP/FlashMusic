@@ -157,6 +157,13 @@ type app struct {
 	homeLoading bool
 	homeAt      time.Time // when what the home page shows was asked for
 
+	// 服务端统一曲库体系 (100% 对齐手机端)
+	serverCharts        []vcp.MusicChart
+	activeServerChartID  string
+	serverChartTracks   []netease.Track
+	serverChartLoading  bool
+	serverChartErr      string
+
 	playlists  map[int64]*netease.Playlist
 	loadingPl  map[int64]bool
 	plErr      map[int64]string

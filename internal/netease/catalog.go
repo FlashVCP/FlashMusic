@@ -1,7 +1,6 @@
 package netease
 
 import (
-	"fmt"
 	"net/url"
 	"strconv"
 
@@ -45,8 +44,9 @@ func SearchPage(query string, kind SearchType, limit, offset int) (SearchResult,
 			var tracks []Track
 			for _, st := range sTracks {
 				var id int64
-				fmt.Sscanf(st.TrackID, "%d", &id)
-				if id == 0 {
+				if n, err := strconv.ParseInt(st.TrackID, 10, 64); err == nil && n > 0 {
+					id = n
+				} else {
 					// generate stable positive hash id
 					h := int64(0)
 					for _, ch := range st.TrackID {
