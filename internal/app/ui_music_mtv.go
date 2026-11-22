@@ -23,14 +23,14 @@ func (a *app) loadMusicMtv() {
 		apiURL := fmt.Sprintf("https://open.flashvcp.org/api/music/mvs?area=%s&page=1&limit=36", url.QueryEscape(area))
 		req, err := http.NewRequest("GET", apiURL, nil)
 		if err != nil {
-			a.postUI(func() { a.mtvLoading = false })
+			a.post(func() { a.mtvLoading = false })
 			return
 		}
 		req.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
 
 		resp, err := client.Do(req)
 		if err != nil {
-			a.postUI(func() { a.mtvLoading = false })
+			a.post(func() { a.mtvLoading = false })
 			return
 		}
 		defer resp.Body.Close()
@@ -42,12 +42,12 @@ func (a *app) loadMusicMtv() {
 			} `json:"data"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&result); err == nil && len(result.Data.Mvs) > 0 {
-			a.postUI(func() {
+			a.post(func() {
 				a.mtvList = result.Data.Mvs
 				a.mtvLoading = false
 			})
 		} else {
-			a.postUI(func() { a.mtvLoading = false })
+			a.post(func() { a.mtvLoading = false })
 		}
 	}()
 }
@@ -85,7 +85,7 @@ func (a *app) playMtvIntent(mv MTVItem) {
 				streamURL = result.Data.PlayURL
 			}
 			if streamURL != "" {
-				a.postUI(func() {
+				a.post(func() {
 					a.playVideo(streamURL)
 				})
 			}

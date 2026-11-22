@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -47,25 +48,35 @@ type MusicChart struct {
 
 var musicHttpClient = &http.Client{Timeout: 10 * time.Second}
 
-// ResolvePlayIntent requests the server dedicated line routing for a track.
-func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntentResult, error) {
+// cleanMusicTitle strips bracketed subtitles like (影视剧《...》插曲) to improve search accuracy.
+func cleanMusicTitle(title string) string {
+	t := title
+	for {
+		start := strings.IndexAny(t, "(（[【")
+		if start == -1 {
+			break
+		}
+		end := strings.IndexAny(t[start:], ")）]】")
+		if end == -1 {
+			break
+		}
+		t = strings.TrimSpace(t[:start] + t[start+end+len(")")-1:])
+	}
+	t = strings.TrimSpace(t)
+	if t == "" {
+		return title
+	}
+	return t
+}
+
+func queryDirectPlayIntent(trackID, quality string) (*MusicPlayIntentResult, error) {
 	if quality == "" {
 		quality = "lossless"
 	}
-
 	payload := map[string]any{
+		"trackId": trackID,
 		"quality": quality,
 	}
-	if trackID != "" {
-		payload["trackId"] = trackID
-	}
-	if title != "" {
-		payload["title"] = title
-	}
-	if artist != "" {
-		payload["artist"] = artist
-	}
-
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -99,6 +110,52 @@ func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntent
 		return nil, fmt.Errorf("server play-intent unavailable: code %d", res.Code)
 	}
 	return &res.Data, nil
+}
+
+// ResolvePlayIntent requests the server dedicated line routing for a track.
+// Handles both 64-bit server track IDs and legacy third-party IDs seamlessly.
+func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntentResult, error) {
+	// 1. 若 trackID 是服务端标准 64 位数字 ID (长度通常 >= 18)，优先直接请求
+	if len(trackID) >= 18 {
+		if res, err := queryDirectPlayIntent(trackID, quality); err == nil && res != nil && res.URL != "" {
+			return res, nil
+		}
+	}
+
+	// 2. 若 trackID 缺失、或者为较短的第三方老 ID、或者直接查 404，通过全网统一倒排引擎智能匹配
+	var searchQueries []string
+	cleanT := cleanMusicTitle(title)
+	if title != "" && artist != "" {
+		searchQueries = append(searchQueries, title+" "+artist)
+		if cleanT != title {
+			searchQueries = append(searchQueries, cleanT+" "+artist)
+		}
+	} else if title != "" {
+		searchQueries = append(searchQueries, title)
+		if cleanT != title {
+			searchQueries = append(searchQueries, cleanT)
+		}
+	}
+
+	for _, q := range searchQueries {
+		tracks, err := SearchMusic(q, 1, 3)
+		if err == nil && len(tracks) > 0 {
+			for _, tr := range tracks {
+				if tr.TrackID != "" {
+					if res, err := queryDirectPlayIntent(tr.TrackID, quality); err == nil && res != nil && res.URL != "" {
+						return res, nil
+					}
+				}
+			}
+		}
+	}
+
+	// 3. 兜底尝试原始 trackID
+	if trackID != "" {
+		return queryDirectPlayIntent(trackID, quality)
+	}
+
+	return nil, fmt.Errorf("no matching stream found for title=%q artist=%q", title, artist)
 }
 
 // SearchMusic queries the server 40M+ cold catalog and VIP lines.

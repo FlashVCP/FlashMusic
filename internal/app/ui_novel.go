@@ -21,14 +21,14 @@ func (a *app) loadNovel() {
 		apiURL := fmt.Sprintf("https://open.flashvcp.org/api/v1/station/audiobooks?kind=novel&offset=0&limit=24&board=%s", url.QueryEscape(board))
 		req, err := http.NewRequest("GET", apiURL, nil)
 		if err != nil {
-			a.postUI(func() { a.novelLoading = false })
+			a.post(func() { a.novelLoading = false })
 			return
 		}
 		req.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
 
 		resp, err := client.Do(req)
 		if err != nil {
-			a.postUI(func() { a.novelLoading = false })
+			a.post(func() { a.novelLoading = false })
 			return
 		}
 		defer resp.Body.Close()
@@ -40,7 +40,7 @@ func (a *app) loadNovel() {
 			} `json:"data"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&result); err == nil && len(result.Data.Items) > 0 {
-			a.postUI(func() {
+			a.post(func() {
 				if cat != "" && cat != "全部" {
 					var filtered []NovelItem
 					for _, it := range result.Data.Items {
@@ -59,7 +59,7 @@ func (a *app) loadNovel() {
 				a.novelLoading = false
 			})
 		} else {
-			a.postUI(func() { a.novelLoading = false })
+			a.post(func() { a.novelLoading = false })
 		}
 	}()
 }

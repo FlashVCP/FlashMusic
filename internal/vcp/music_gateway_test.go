@@ -52,4 +52,11 @@ func TestMusicGatewayIntegration(t *testing.T) {
 		t.Fatalf("ResolvePlayIntent for Jay Chou failed: %v", err)
 	}
 	t.Logf("Jay Chou play-intent resolved! source=%s br=%d url=%s", jayIntent.Source, jayIntent.Bitrate, jayIntent.URL[:50])
+
+	// 6. 测试老第三方 ID + 标题歌手 自动倒排解析取流
+	legacyIntent, err := ResolvePlayIntent("186016", "晴天", "周杰伦", "lossless")
+	if err != nil {
+		t.Fatalf("ResolvePlayIntent with legacy id failed: %v", err)
+	}
+	t.Logf("Legacy ID fallback resolved! source=%s url=%s", legacyIntent.Source, legacyIntent.URL[:50])
 }
