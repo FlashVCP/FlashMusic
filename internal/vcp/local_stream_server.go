@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,6 +66,78 @@ func FetchDramaEpisodeVIDs(dramaID string) ([]string, error) {
 	return FetchDramaEpisodeVIDsContext(context.Background(), dramaID)
 }
 
+// fetchOfficialEpisodeVIDs requests the official novel/player/multi_video_detail/v1/ API
+// to extract real episode video IDs with high reliability.
+func fetchOfficialEpisodeVIDs(ctx context.Context, seriesID string) ([]string, error) {
+	payload := map[string]interface{}{
+		"biz_param": map[string]interface{}{
+			"detail_page_version":       0,
+			"disable_digg_stat":         false,
+			"disable_video_relate_book": false,
+			"need_all_video_definition": false,
+			"need_mp4_align":            false,
+			"source":                    7,
+			"use_os_player":             false,
+			"use_server_dns":            false,
+		},
+		"series_id": seriesID,
+	}
+	payloadBytes, _ := json.Marshal(payload)
+
+	for _, host := range []string{"api5-normal-sinfonlinea.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com"} {
+		reqURL := fmt.Sprintf("https://%s/novel/player/multi_video_detail/v1/?aid=8662&app_name=novelread&version_code=74532", host)
+		req, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(payloadBytes))
+		if err != nil {
+			continue
+		}
+		req.Header.Set("User-Agent", "com.phoenix.read/74532 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)")
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		req.Header.Set("Accept", "application/json")
+
+		resp, err := directApiClient.Do(req)
+		if err != nil {
+			continue
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		resp.Body.Close()
+		if err != nil || len(body) == 0 || resp.StatusCode != http.StatusOK {
+			continue
+		}
+
+		var root struct {
+			Data map[string]struct {
+				VideoData struct {
+					VideoList []struct {
+						Vid      string `json:"vid"`
+						VidIndex int    `json:"vid_index"`
+					} `json:"video_list"`
+				} `json:"video_data"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &root); err != nil {
+			continue
+		}
+		entry, ok := root.Data[seriesID]
+		if !ok || len(entry.VideoData.VideoList) == 0 {
+			continue
+		}
+		sort.Slice(entry.VideoData.VideoList, func(i, j int) bool {
+			return entry.VideoData.VideoList[i].VidIndex < entry.VideoData.VideoList[j].VidIndex
+		})
+		var vids []string
+		for _, v := range entry.VideoData.VideoList {
+			vid := strings.TrimSpace(v.Vid)
+			if vid != "" {
+				vids = append(vids, vid)
+			}
+		}
+		if len(vids) > 0 {
+			return vids, nil
+		}
+	}
+	return nil, fmt.Errorf("official multi_video_detail failed for %s", seriesID)
+}
+
 // FetchDramaEpisodeVIDsContext queries official site with cancellation support and singleflight deduplication.
 func FetchDramaEpisodeVIDsContext(ctx context.Context, dramaID string) ([]string, error) {
 	if ctx == nil {
@@ -109,11 +182,24 @@ func FetchDramaEpisodeVIDsContext(ctx context.Context, dramaID string) ([]string
 		vidFlightMu.Unlock()
 	}()
 
-	reqURL := fmt.Sprintf("https://hongguoduanju.com/player/%s", dramaID)
-	// Use an independent bounded request context so cancelling one caller does not poison other shared waiters
+	// 1. Primary pipeline: official multi_video_detail API
 	reqCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, "GET", reqURL, nil)
+
+	if vids, err := fetchOfficialEpisodeVIDs(reqCtx, dramaID); err == nil && len(vids) > 0 {
+		vidListCacheMu.Lock()
+		vidListCache[dramaID] = vids
+		vidListCacheMu.Unlock()
+		fl.vids = vids
+		return vids, nil
+	}
+
+	// 2. Secondary fallback: web scraping
+	reqURL := fmt.Sprintf("https://hongguoduanju.com/player/%s", dramaID)
+	// Use an independent bounded request context so cancelling one caller does not poison other shared waiters
+	reqCtx2, cancel2 := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel2()
+	req, err := http.NewRequestWithContext(reqCtx2, "GET", reqURL, nil)
 	if err != nil {
 		fl.err = err
 		return nil, err
@@ -813,6 +899,16 @@ func (s *LocalStreamServer) handleResolveStream(w http.ResponseWriter, r *http.R
 	cacheOnly := r.URL.Query().Get("cache_only") == "1"
 
 	cleanDramaID := strings.TrimSpace(dramaIDStr)
+	if trimmed := strings.TrimPrefix(cleanDramaID, "drama-"); trimmed != cleanDramaID && numericIDRegex.MatchString(trimmed) {
+		cleanDramaID = trimmed
+	} else if !numericIDRegex.MatchString(cleanDramaID) {
+		s.seriesMapMu.RLock()
+		mapped := s.seriesMap[cleanDramaID]
+		s.seriesMapMu.RUnlock()
+		if mapped != "" {
+			cleanDramaID = mapped
+		}
+	}
 	epNum, _ := strconv.Atoi(epStr)
 	if epNum <= 0 {
 		epNum = 1
@@ -820,7 +916,13 @@ func (s *LocalStreamServer) handleResolveStream(w http.ResponseWriter, r *http.R
 
 	var streamRes *StreamResult
 	var err error
-	if cleanDramaID != "" {
+	rawKeyID := strings.TrimSpace(dramaIDStr)
+	if rawKeyID != "" {
+		if cached, ok := globalTTLCache.Get(rawKeyID, epNum); ok && cached != nil {
+			streamRes = cached
+		}
+	}
+	if streamRes == nil && cleanDramaID != "" && cleanDramaID != rawKeyID {
 		if cached, ok := globalTTLCache.Get(cleanDramaID, epNum); ok && cached != nil {
 			streamRes = cached
 		}
@@ -1585,15 +1687,25 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       return stationPlayback;
     }
 
-    function resolvePlaybackRoutes() {
-      if (!stationPlaybackTicket) return resolveEpisodeStreams();
+    async function resolvePlaybackRoutes() {
+      const directPromise = resolveEpisodeStreams();
+      directPlayback = directPromise.catch(() => null);
+
+      if (!stationPlaybackTicket) return directPromise;
+
+      // 优先给本地四层原生出流引擎 1.2 秒时间窗
+      const timer = new Promise(resolve => setTimeout(resolve, 1200));
+      const fastDirect = await Promise.race([directPromise.catch(() => null), timer]);
+      if (fastDirect && fastDirect.streams && Object.keys(fastDirect.streams).length > 0) {
+        return fastDirect;
+      }
+
       const remote = stationStream().then(result => {
         if (!result) throw new Error('Station 播放网关暂不可用');
         return result;
       });
-      const direct = resolveEpisodeStreams();
-      directPlayback = direct.catch(() => null);
-      return Promise.any([direct, remote]).catch(error => {
+
+      return Promise.any([directPromise, remote]).catch(error => {
         throw error.errors && error.errors[0] ? error.errors[0] : error;
       });
     }
@@ -2109,6 +2221,17 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epNum + '&cache_only=1');
         if (cData && cData.code === 0 && cData.streams && Object.keys(cData.streams).length > 0) {
           const filtered = filterCompatibleStreams(cData);
+          if (Object.keys(filtered.streams).length > 0) {
+            return filtered;
+          }
+        }
+      } catch (_) {}
+
+      // 1.1 Fast path: Go native waterfall engine resolve (Tier 1~3 with local CENC decrypt)
+      try {
+        const nativeData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epNum);
+        if (nativeData && nativeData.code === 0 && nativeData.streams && Object.keys(nativeData.streams).length > 0) {
+          const filtered = filterCompatibleStreams(nativeData);
           if (Object.keys(filtered.streams).length > 0) {
             return filtered;
           }
@@ -3129,6 +3252,14 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         try {
           const res = await resolvePlaybackRoutes();
           launchResolvedStream(res, preferredQ, false, playbackOptions);
+          if (res.stationGateway && directPlayback) {
+            directPlayback.then(directRes => {
+              if (directRes && directRes.streams && Object.keys(directRes.streams).length > 0 && !firstFrameDrawn) {
+                console.log('⚡ 平滑升级至本地原生多管线直拉流:', directRes);
+                launchResolvedStream(directRes, preferredQ, false, playbackOptions);
+              }
+            }).catch(() => {});
+          }
           return;
         } catch (err) {
           console.warn('Attempt ' + attempt + ' failed:', err);

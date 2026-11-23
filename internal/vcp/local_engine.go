@@ -1,6 +1,7 @@
 package vcp
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,7 +11,6 @@ import (
 	"log"
 	"math/big"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -299,85 +299,12 @@ type SchemeAResolveResponse struct {
 	TTLSeconds     int               `json:"ttl_seconds"`
 }
 
-// ResolveLocalDramaStream queries the in-memory TTL cache (and optional dev loopback 8901 if running).
-// Notice: In Scheme-A, production clients NEVER depend on centralized station backend for video stream resolution.
+// ResolveLocalDramaStream queries the in-memory TTL cache and executes the 4-tier Waterfall Fallback engine directly in Go.
+// Tier 1: video_tab (7.4.5.32 native)
+// Tier 2: multi_video_model (multi-vid resilient)
+// Tier 3: SDK video_model (official SDK pipeline)
+// Tier 4: Station Gateway / DePIN Cloud Cache
 func ResolveLocalDramaStream(dramaID int64, epNum int, vid string) (*StreamResult, error) {
-	seriesIDStr := fmt.Sprintf("%d", dramaID)
-	// 护城河 1: 内存 TTL 缓存快速命中 (0ms)
-	if cached, ok := globalTTLCache.Get(seriesIDStr, epNum); ok && cached != nil {
-		return cached, nil
-	}
-
-	metaHost := resolveMetadataHost()
-	// 仅在开发者本机显式运行 127.0.0.1:8901 时提供开发调试通道；异地生产用户客户端 100% 走客户端规则引擎直连红果官方
-	if metaHost != "http://127.0.0.1:8901" {
-		return nil, fmt.Errorf("cache_miss_use_client_rule_engine")
-	}
-
-	if vid == "" {
-		vid = GetEpisodeVID(seriesIDStr, epNum)
-	}
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	reqURL := fmt.Sprintf("%s/api/v1/scheme-a/resolve?drama_id=%d&ep=%d&vid=%s", metaHost, dramaID, epNum, url.QueryEscape(vid))
-
-	var lastErr error
-	for attempt := 1; attempt <= 2; attempt++ {
-		resp, err := client.Get(reqURL)
-		if err != nil {
-			lastErr = err
-			time.Sleep(800 * time.Millisecond)
-			continue
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			lastErr = fmt.Errorf("local scheme-a HTTP %d", resp.StatusCode)
-			if attempt == 1 {
-				time.Sleep(1000 * time.Millisecond)
-				continue
-			}
-			return nil, lastErr
-		}
-
-		var res SchemeAResolveResponse
-		if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
-			return nil, err
-		}
-		if res.Code != 0 || (res.PlayURL == "" && len(res.Streams) == 0) {
-			lastErr = fmt.Errorf("empty streams returned from local engine")
-			if attempt == 1 {
-				time.Sleep(1000 * time.Millisecond)
-				continue
-			}
-			return nil, lastErr
-		}
-
-		streams := res.Streams
-		if streams == nil {
-			streams = make(map[string]string)
-		}
-		if streams["1080p"] == "" && res.PlayURL != "" {
-			streams["1080p"] = res.PlayURL
-		}
-
-		ttl := time.Duration(res.TTLSeconds) * time.Second
-		if ttl <= 0 {
-			ttl = 2 * time.Hour
-		}
-		globalTTLCache.Set(seriesIDStr, epNum, streams, res.ContentKeyHex, ttl)
-
-		result := &StreamResult{
-			SeriesID:       seriesIDStr,
-			Episode:        epNum,
-			DefaultQuality: "1080p",
-			Streams:        streams,
-			ContentKeyHex:  res.ContentKeyHex,
-			ExpireAt:       time.Now().Add(ttl),
-			Source:         "SchemeALocal",
-		}
-		return result, nil
-	}
-	return nil, lastErr
+	return ResolveLocalDramaStreamWithFallback(context.Background(), dramaID, epNum, vid)
 }
 

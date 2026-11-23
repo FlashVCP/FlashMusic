@@ -40,6 +40,16 @@ func TestCencMp4HeaderParsing(t *testing.T) {
 	}
 }
 
+func TestDeriveContentKey(t *testing.T) {
+	spade := "zuMtm1TjLZpX4i6bVOIumFXgLJlW4CyaV+MtmVbjLZhR4A=="
+	key := DeriveContentKey(spade)
+	expected := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if key != expected {
+		t.Fatalf("DeriveContentKey = %q; expected %q", key, expected)
+	}
+	t.Logf("✅ DeriveContentKey successfully derived key: %s", key)
+}
+
 func min(a, b int) int {
 	if a < b {
 		return a

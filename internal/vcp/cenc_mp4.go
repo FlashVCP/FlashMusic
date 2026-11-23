@@ -3,11 +3,13 @@ package vcp
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
+	"math/bits"
 	"sort"
 	"strings"
 )
@@ -482,4 +484,58 @@ func DecryptCencChunk(data []byte, start int64, key []byte, prep *PreparedCenc) 
 	}
 
 	return result, nil
+}
+
+// DeriveContentKey extracts and derives the 16-byte (32 hex characters) AES-CTR CENC key
+// from the official spade_a key payload purely in-memory using bitwise reverse engineering.
+func DeriveContentKey(spadeA string) string {
+	s := strings.TrimSpace(spadeA)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "-", "+")
+	s = strings.ReplaceAll(s, "_", "/")
+	switch len(s) % 4 {
+	case 2:
+		s += "=="
+	case 3:
+		s += "="
+	}
+	raw, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(raw) < 3 {
+		return ""
+	}
+	v8 := len(raw) - int(raw[0]^raw[1]^raw[2]) + 47
+	if v8 > len(raw)-1 {
+		v8 = len(raw) - 1
+	}
+	if v8 < 33 {
+		return ""
+	}
+	work := make([]byte, v8)
+	copy(work, raw[1:1+v8])
+	a := byte(85)
+	b := byte(246)
+	for i := 0; i < v8; i++ {
+		old := work[i]
+		previous := b
+		if i&1 != 0 {
+			previous = a
+			a = old
+		} else {
+			b = old
+		}
+		pop := byte(bits.OnesCount(uint(i)))
+		work[i] = byte(int(-21) - int(pop) + int(previous^old))
+	}
+	if len(work) < 33 {
+		return ""
+	}
+	hexKey := strings.ToLower(string(work[1:33]))
+	for _, c := range hexKey {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return ""
+		}
+	}
+	return hexKey
 }

@@ -1,0 +1,642 @@
+package vcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	officialAppVersionCode = "74532"
+	officialAppVersionName = "7.4.5.32"
+	officialPlaybackUA     = "com.phoenix.read/74532 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)"
+
+	tabModelURL          = "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/"
+	playbackModelURLA    = "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1"
+	playbackModelURLB    = "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1"
+	sdkShortplayModelURL = "https://api3-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/"
+)
+
+var defRegex = regexp.MustCompile(`(?i)(\d{3,4})p`)
+
+// candidateStream holds an extracted stream candidate with resolution and decryption info.
+type candidateStream struct {
+	mainURL    string
+	backupURLs []string
+	codec      string
+	height     int
+	quality    string
+	keyHex     string
+	kid        string
+}
+
+func decodeBase64URLMaybe(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
+		return s
+	}
+	dec, err := base64.StdEncoding.DecodeString(s)
+	if err == nil {
+		decStr := strings.TrimSpace(string(dec))
+		if strings.HasPrefix(decStr, "http://") || strings.HasPrefix(decStr, "https://") {
+			return decStr
+		}
+	}
+	return s
+}
+
+func parseVideoModelToStreamResult(modelMap map[string]interface{}, seriesID string, epNum int) *StreamResult {
+	if modelMap == nil {
+		return nil
+	}
+	rawVideoList, ok := modelMap["video_list"]
+	if !ok || rawVideoList == nil {
+		return nil
+	}
+
+	var listVariants []map[string]interface{}
+	switch vl := rawVideoList.(type) {
+	case []interface{}:
+		for _, item := range vl {
+			if m, ok := item.(map[string]interface{}); ok {
+				listVariants = append(listVariants, m)
+			}
+		}
+	case map[string]interface{}:
+		for _, item := range vl {
+			if m, ok := item.(map[string]interface{}); ok {
+				listVariants = append(listVariants, m)
+			}
+		}
+	}
+
+	if len(listVariants) == 0 {
+		return nil
+	}
+
+	var candidates []candidateStream
+	for _, v := range listVariants {
+		mainURL := decodeBase64URLMaybe(fmt.Sprint(v["main_url"]))
+		if !strings.HasPrefix(mainURL, "http://") && !strings.HasPrefix(mainURL, "https://") {
+			continue
+		}
+		var backupURLs []string
+		for _, bKey := range []string{"backup_url_1", "backup_url_2", "backup_url_3"} {
+			if rawB, exists := v[bKey]; exists {
+				bu := decodeBase64URLMaybe(fmt.Sprint(rawB))
+				if strings.HasPrefix(bu, "http://") || strings.HasPrefix(bu, "https://") {
+					backupURLs = append(backupURLs, bu)
+				}
+			}
+		}
+
+		rawCodec := strings.ToLower(fmt.Sprint(v["codec_type"]))
+		normalizedCodec := "h264"
+		if strings.Contains(rawCodec, "265") || strings.Contains(rawCodec, "hevc") || strings.Contains(rawCodec, "bytevc1") {
+			normalizedCodec = "hevc"
+		} else if strings.Contains(rawCodec, "266") || strings.Contains(rawCodec, "bytevc2") {
+			normalizedCodec = "bytevc2"
+		}
+
+		spadeA := ""
+		rawKid := ""
+		if encInfo, ok := v["encrypt_info"].(map[string]interface{}); ok && encInfo != nil {
+			if sa, ok := encInfo["spade_a"]; ok {
+				spadeA = fmt.Sprint(sa)
+			}
+			if k, ok := encInfo["kid"]; ok {
+				rawKid = fmt.Sprint(k)
+			}
+		}
+		if spadeA == "" {
+			if sa, ok := v["spade_a"]; ok {
+				spadeA = fmt.Sprint(sa)
+			}
+		}
+		if rawKid == "" {
+			if k, ok := v["kid"]; ok {
+				rawKid = fmt.Sprint(k)
+			}
+		}
+
+		var keyHex string
+		if spadeA != "" {
+			keyHex = DeriveContentKey(spadeA)
+		}
+
+		var height int
+		defStr := ""
+		if vMeta, ok := v["video_meta"].(map[string]interface{}); ok && vMeta != nil {
+			if h, ok := vMeta["vheight"].(float64); ok {
+				height = int(h)
+			}
+			if d, ok := vMeta["definition"]; ok {
+				defStr = fmt.Sprint(d)
+			}
+		}
+		if height <= 0 {
+			if h, ok := v["vheight"].(float64); ok {
+				height = int(h)
+			}
+		}
+		if defStr == "" {
+			if d, ok := v["definition"]; ok {
+				defStr = fmt.Sprint(d)
+			}
+		}
+		if height <= 0 && defStr != "" {
+			if m := defRegex.FindStringSubmatch(defStr); len(m) > 1 {
+				height, _ = strconv.Atoi(m[1])
+			}
+		}
+
+		quality := "540P"
+		if height >= 1000 {
+			quality = "1080P"
+		} else if height >= 700 {
+			quality = "720P"
+		}
+
+		candidates = append(candidates, candidateStream{
+			mainURL:    mainURL,
+			backupURLs: backupURLs,
+			codec:      normalizedCodec,
+			height:     height,
+			quality:    quality,
+			keyHex:     keyHex,
+			kid:        rawKid,
+		})
+	}
+
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	// Filter out bytevc2 if other codecs are available
+	var compatible []candidateStream
+	for _, c := range candidates {
+		if c.codec != "bytevc2" {
+			compatible = append(compatible, c)
+		}
+	}
+	if len(compatible) > 0 {
+		candidates = compatible
+	}
+
+	streams := make(map[string]string)
+	codecs := make(map[string]string)
+	backupURLs := make(map[string][]string)
+	contentKeyHex := ""
+
+	for _, c := range candidates {
+		if _, exists := streams[c.quality]; !exists {
+			streams[c.quality] = c.mainURL
+			codecs[c.quality] = c.codec
+			if len(c.backupURLs) > 0 {
+				backupURLs[c.quality] = c.backupURLs
+			}
+			if contentKeyHex == "" && c.keyHex != "" {
+				contentKeyHex = c.keyHex
+			}
+		}
+	}
+
+	defaultQuality := "1080P"
+	if _, ok := streams["1080P"]; !ok {
+		if _, ok := streams["720P"]; ok {
+			defaultQuality = "720P"
+		} else {
+			defaultQuality = "540P"
+		}
+	}
+
+	return &StreamResult{
+		SeriesID:       seriesID,
+		Episode:        epNum,
+		DefaultQuality: defaultQuality,
+		Streams:        streams,
+		Codecs:         codecs,
+		BackupURLs:     backupURLs,
+		ContentKeyHex:  contentKeyHex,
+		ExpireAt:       time.Now().Add(2 * time.Hour),
+		Cached:         false,
+		Source:         "LocalMultiPipeline",
+	}
+}
+
+// Tier 1: 官方 7.4.5 video_tab 路由 (GET)
+func resolveTier1VideoTab(ctx context.Context, client *http.Client, device *ClientDeviceIdentity, vid string, seriesID string, epNum int) (*StreamResult, error) {
+	q := url.Values{
+		"aid":                       {"8662"},
+		"app_name":                  {"novelread"},
+		"version_code":              {officialAppVersionCode},
+		"version_name":              {officialAppVersionName},
+		"manifest_version_code":     {officialAppVersionCode},
+		"update_version_code":       {officialAppVersionCode},
+		"channel":                   {"vivo_8662_64"},
+		"device_platform":          {"android"},
+		"os":                       {"android"},
+		"os_version":               {"12"},
+		"device_type":              {"PGT-AN10"},
+		"device_brand":             {"HONOR"},
+		"language":                 {"zh"},
+		"video_id":                 {vid},
+		"video_id_type":            {"0"},
+		"device_level":             {"1"},
+		"need_all_video_definition": {"1"},
+		"need_mp4_align":           {"0"},
+		"use_os_player":            {"0"},
+		"video_platform":           {"1024"},
+		"source":                   {"0"},
+		"from_video_id":            {""},
+		"device_id":                {device.DeviceID},
+		"iid":                      {device.IID},
+		"_rticket":                 {strconv.FormatInt(time.Now().UnixMilli(), 10)},
+	}
+
+	reqURL := tabModelURL + "?" + q.Encode()
+	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", officialPlaybackUA)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("video_tab HTTP %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil || len(body) == 0 {
+		return nil, fmt.Errorf("video_tab empty body")
+	}
+
+	var root map[string]interface{}
+	if err := json.Unmarshal(body, &root); err != nil {
+		return nil, fmt.Errorf("video_tab json parse error: %w", err)
+	}
+
+	dataMap, _ := root["data"].(map[string]interface{})
+	if dataMap == nil {
+		return nil, fmt.Errorf("video_tab missing data")
+	}
+	vmdMap, _ := dataMap["video_model_data"].(map[string]interface{})
+	if vmdMap == nil {
+		return nil, fmt.Errorf("video_tab missing video_model_data")
+	}
+	entry, _ := vmdMap[vid].(map[string]interface{})
+	if entry == nil {
+		return nil, fmt.Errorf("video_tab missing entry for vid %s", vid)
+	}
+
+	var modelMap map[string]interface{}
+	switch vm := entry["video_model"].(type) {
+	case string:
+		if strings.TrimSpace(vm) != "" {
+			decoded := vm
+			if dec, err := base64.StdEncoding.DecodeString(vm); err == nil && len(dec) > 0 {
+				decoded = string(dec)
+			}
+			_ = json.Unmarshal([]byte(decoded), &modelMap)
+		}
+	case map[string]interface{}:
+		modelMap = vm
+	}
+	if modelMap == nil && entry["video_list"] != nil {
+		modelMap = entry
+	}
+
+	sr := parseVideoModelToStreamResult(modelMap, seriesID, epNum)
+	if sr == nil || len(sr.Streams) == 0 {
+		return nil, fmt.Errorf("video_tab no playable streams")
+	}
+	sr.Source = "Tier1-VideoTab"
+	return sr, nil
+}
+
+// Tier 2: 官方 multi_video_model/player/v1 路由 (POST)
+func resolveTier2MultiVideoModel(ctx context.Context, client *http.Client, device *ClientDeviceIdentity, vid string, seriesID string, epNum int) (*StreamResult, error) {
+	payload := map[string]interface{}{
+		"biz_param": map[string]interface{}{
+			"detail_page_version":       0,
+			"device_level":              3,
+			"disable_digg_stat":         false,
+			"disable_video_relate_book": false,
+			"need_all_video_definition": true,
+			"need_mp4_align":            false,
+			"use_os_player":             false,
+			"use_server_dns":            false,
+			"video_platform":            1024,
+		},
+		"mixed_video_id_map": map[string]interface{}{
+			"1004": []string{vid},
+		},
+		"dr_scene": "player",
+	}
+
+	payloadBytes, _ := json.Marshal(payload)
+
+	for _, baseURL := range []string{playbackModelURLA, playbackModelURLB} {
+		q := url.Values{
+			"aid":             {"8662"},
+			"app_name":        {"novelread"},
+			"version_code":    {officialAppVersionCode},
+			"version_name":    {officialAppVersionName},
+			"channel":         {"vivo_8662_64"},
+			"device_platform": {"android"},
+			"device_type":     {"PGT-AN10"},
+			"device_id":       {device.DeviceID},
+			"iid":             {device.IID},
+			"os_version":      {"12"},
+			"_rticket":        {strconv.FormatInt(time.Now().UnixMilli(), 10)},
+		}
+
+		reqURL := baseURL + "?" + q.Encode()
+		req, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(payloadBytes))
+		if err != nil {
+			continue
+		}
+		req.Header.Set("User-Agent", officialPlaybackUA)
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		req.Header.Set("Accept", "application/json")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+		resp.Body.Close()
+		if err != nil || len(body) == 0 {
+			continue
+		}
+
+		var root map[string]interface{}
+		if err := json.Unmarshal(body, &root); err != nil {
+			continue
+		}
+
+		dataMap, _ := root["data"].(map[string]interface{})
+		if dataMap == nil {
+			continue
+		}
+
+		bucket := dataMap
+		if b1004, ok := dataMap["1004"].(map[string]interface{}); ok && b1004 != nil {
+			bucket = b1004
+		}
+		entry, _ := bucket[vid].(map[string]interface{})
+		if entry == nil {
+			continue
+		}
+
+		var modelMap map[string]interface{}
+		switch vm := entry["video_model"].(type) {
+		case string:
+			decoded := vm
+			if dec, err := base64.StdEncoding.DecodeString(vm); err == nil && len(dec) > 0 {
+				decoded = string(dec)
+			}
+			_ = json.Unmarshal([]byte(decoded), &modelMap)
+		case map[string]interface{}:
+			modelMap = vm
+		}
+		if modelMap == nil && entry["video_list"] != nil {
+			modelMap = entry
+		}
+
+		sr := parseVideoModelToStreamResult(modelMap, seriesID, epNum)
+		if sr != nil && len(sr.Streams) > 0 {
+			sr.Source = "Tier2-MultiVideoModel"
+			return sr, nil
+		}
+	}
+	return nil, fmt.Errorf("multi_video_model unavailable")
+}
+
+// Tier 3: 官方 SDK video_model/v1 路由 (POST)
+func resolveTier3SDKVideoModel(ctx context.Context, client *http.Client, device *ClientDeviceIdentity, vid string, seriesID string, epNum int) (*StreamResult, error) {
+	q := url.Values{
+		"aid":             {"1967"},
+		"app_name":        {"novelapp"},
+		"version_code":    {"72132"},
+		"version_name":    {"7.2.1.32"},
+		"channel":         {"update_64"},
+		"device_platform": {"android"},
+		"device_type":     {"Xiaomi"},
+		"device_id":       {device.DeviceID},
+		"iid":             {device.IID},
+		"os_version":      {"13"},
+		"_rticket":        {strconv.FormatInt(time.Now().UnixMilli(), 10)},
+	}
+
+	payload := map[string]interface{}{
+		"video_id":     vid,
+		"content_type": 1004,
+		"biz_param": map[string]interface{}{
+			"detail_page_version":       0,
+			"device_level":              3,
+			"disable_digg_stat":         false,
+			"disable_video_relate_book": false,
+			"from_video_id":             "",
+			"need_all_video_definition": true,
+			"need_mp4_align":            false,
+			"source":                    4,
+			"use_os_player":             false,
+			"use_server_dns":            false,
+			"video_platform":            3,
+		},
+	}
+	payloadBytes, _ := json.Marshal(payload)
+
+	reqURL := sdkShortplayModelURL + "?" + q.Encode()
+	req, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(payloadBytes))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "com.dragon.read")
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil || len(body) == 0 {
+		return nil, fmt.Errorf("sdk video_model empty body")
+	}
+
+	var root map[string]interface{}
+	if err := json.Unmarshal(body, &root); err != nil {
+		return nil, err
+	}
+	dataMap, _ := root["data"].(map[string]interface{})
+	if dataMap == nil {
+		return nil, fmt.Errorf("sdk video_model missing data")
+	}
+
+	var modelMap map[string]interface{}
+	if vm, ok := dataMap["video_model"].(string); ok && vm != "" {
+		decoded := vm
+		if dec, err := base64.StdEncoding.DecodeString(vm); err == nil && len(dec) > 0 {
+			decoded = string(dec)
+		}
+		_ = json.Unmarshal([]byte(decoded), &modelMap)
+	} else if vm, ok := dataMap["video_model"].(map[string]interface{}); ok {
+		modelMap = vm
+	}
+	if modelMap == nil && dataMap["video_list"] != nil {
+		modelMap = dataMap
+	}
+
+	sr := parseVideoModelToStreamResult(modelMap, seriesID, epNum)
+	if sr != nil && len(sr.Streams) > 0 {
+		sr.Source = "Tier3-SDKVideoModel"
+		return sr, nil
+	}
+	return nil, fmt.Errorf("sdk video_model no streams")
+}
+
+// Tier 4: 云端 Station / 边缘节点预热回退 (DePIN / Hong Kong / Cloud Gateway)
+func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaID int64, epNum int, vid string) (*StreamResult, error) {
+	metaHost := resolveMetadataHost()
+	if metaHost == "" {
+		metaHost = GetStationEndpoint()
+	}
+	if metaHost == "" {
+		metaHost = "https://open.flashvcp.org"
+	}
+	metaHost = strings.TrimRight(metaHost, "/")
+
+	reqURL := fmt.Sprintf("%s/api/v1/scheme-a/resolve?drama_id=%d&ep=%d&vid=%s", metaHost, dramaID, epNum, url.QueryEscape(vid))
+	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("station gateway HTTP %d", resp.StatusCode)
+	}
+
+	var res SchemeAResolveResponse
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return nil, err
+	}
+	if res.Code != 0 || (res.PlayURL == "" && len(res.Streams) == 0) {
+		return nil, fmt.Errorf("empty streams from station gateway")
+	}
+
+	streams := res.Streams
+	if streams == nil {
+		streams = make(map[string]string)
+	}
+	if streams["1080P"] == "" && res.PlayURL != "" {
+		streams["1080P"] = res.PlayURL
+	}
+
+	ttl := time.Duration(res.TTLSeconds) * time.Second
+	if ttl <= 0 {
+		ttl = 2 * time.Hour
+	}
+
+	seriesIDStr := fmt.Sprintf("%d", dramaID)
+	return &StreamResult{
+		SeriesID:       seriesIDStr,
+		Episode:        epNum,
+		DefaultQuality: "1080P",
+		Streams:        streams,
+		ContentKeyHex:  res.ContentKeyHex,
+		ExpireAt:       time.Now().Add(ttl),
+		Source:         "Tier4-StationGateway",
+	}, nil
+}
+
+// ResolveLocalDramaStreamWithFallback runs the 4-tier Waterfall Fallback engine directly in Go:
+// Tier 1: video_tab (Official 7.4.5.32 primary)
+// Tier 2: multi_video_model (Official multi-vid fallback)
+// Tier 3: video_model (Official SDK pipeline)
+// Tier 4: Station Gateway / DePIN Cloud Cache
+func ResolveLocalDramaStreamWithFallback(ctx context.Context, dramaID int64, epNum int, vid string) (*StreamResult, error) {
+	seriesIDStr := fmt.Sprintf("%d", dramaID)
+
+	// 1. Fast path: Memory TTL Cache (0ms)
+	if cached, ok := globalTTLCache.Get(seriesIDStr, epNum); ok && cached != nil {
+		return cached, nil
+	}
+
+	if vid == "" {
+		vid = GetEpisodeVID(seriesIDStr, epNum)
+	}
+	if vid == "" {
+		vid = seriesIDStr
+	}
+
+	device, err := GetOrCreateDeviceIdentity()
+	if err != nil || device == nil {
+		device = &ClientDeviceIdentity{
+			DeviceID: "3427591118174731",
+			IID:      "3427591118424587",
+		}
+	}
+
+	httpClient := &http.Client{Timeout: 8 * time.Second}
+
+	// 2. Tier 1: video_tab
+	if sr, err := resolveTier1VideoTab(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
+		globalTTLCache.SetWithMetadata(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, 2*time.Hour)
+		log.Printf("⚡ [LocalWaterfall] Tier-1 video_tab resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+		return sr, nil
+	}
+
+	// 3. Tier 2: multi_video_model
+	if sr, err := resolveTier2MultiVideoModel(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
+		globalTTLCache.SetWithMetadata(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, 2*time.Hour)
+		log.Printf("⚡ [LocalWaterfall] Tier-2 multi_video_model resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+		return sr, nil
+	}
+
+	// 4. Tier 3: SDK video_model
+	if sr, err := resolveTier3SDKVideoModel(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
+		globalTTLCache.SetWithMetadata(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, 2*time.Hour)
+		log.Printf("⚡ [LocalWaterfall] Tier-3 SDK video_model resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+		return sr, nil
+	}
+
+	// 5. Tier 4: Station Gateway
+	if sr, err := resolveTier4StationGateway(ctx, httpClient, dramaID, epNum, vid); err == nil && sr != nil {
+		globalTTLCache.SetWithMetadata(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, 2*time.Hour)
+		log.Printf("⚡ [LocalWaterfall] Tier-4 Station Gateway resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+		return sr, nil
+	}
+
+	return nil, fmt.Errorf("all 4 local waterfall resolution pipelines exhausted for drama %d ep %d", dramaID, epNum)
+}
