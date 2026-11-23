@@ -1,6 +1,7 @@
 package vcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -257,7 +258,8 @@ func VerifyRuleSignature(data []byte, sigHex string) bool {
 	if err != nil || len(sigBytes) != ed25519.SignatureSize {
 		return false
 	}
-	return ed25519.Verify(pubKeyBytes, data, sigBytes)
+	normalized := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	return ed25519.Verify(pubKeyBytes, normalized, sigBytes)
 }
 
 // PrefetchNextEpisodeSegment performs lookahead dual-buffer prefetching for the next episode.

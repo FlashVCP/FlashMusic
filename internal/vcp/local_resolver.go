@@ -137,11 +137,14 @@ func parseVideoModelToStreamResult(modelMap map[string]interface{}, seriesID str
 			keyHex = DeriveContentKey(spadeA)
 		}
 
-		var height int
+		var width, height int
 		defStr := ""
 		if vMeta, ok := v["video_meta"].(map[string]interface{}); ok && vMeta != nil {
 			if h, ok := vMeta["vheight"].(float64); ok {
 				height = int(h)
+			}
+			if w, ok := vMeta["vwidth"].(float64); ok {
+				width = int(w)
 			}
 			if d, ok := vMeta["definition"]; ok {
 				defStr = fmt.Sprint(d)
@@ -150,6 +153,11 @@ func parseVideoModelToStreamResult(modelMap map[string]interface{}, seriesID str
 		if height <= 0 {
 			if h, ok := v["vheight"].(float64); ok {
 				height = int(h)
+			}
+		}
+		if width <= 0 {
+			if w, ok := v["vwidth"].(float64); ok {
+				width = int(w)
 			}
 		}
 		if defStr == "" {
@@ -163,11 +171,27 @@ func parseVideoModelToStreamResult(modelMap map[string]interface{}, seriesID str
 			}
 		}
 
+		maxDim := height
+		if width > maxDim {
+			maxDim = width
+		}
+		minDim := height
+		if width > 0 && (minDim <= 0 || width < minDim) {
+			minDim = width
+		}
+
 		quality := "540P"
-		if height >= 1000 {
+		lowerDef := strings.ToLower(defStr)
+		if maxDim >= 1800 || minDim >= 1000 || strings.Contains(lowerDef, "1080") {
 			quality = "1080P"
-		} else if height >= 700 {
+		} else if maxDim >= 1200 || minDim >= 700 || strings.Contains(lowerDef, "720") {
 			quality = "720P"
+		} else if maxDim >= 900 || minDim >= 500 || strings.Contains(lowerDef, "540") {
+			quality = "540P"
+		} else if maxDim >= 800 || minDim >= 450 || strings.Contains(lowerDef, "480") {
+			quality = "480P"
+		} else if strings.Contains(lowerDef, "360") {
+			quality = "360P"
 		}
 
 		candidates = append(candidates, candidateStream{
@@ -211,6 +235,31 @@ func parseVideoModelToStreamResult(modelMap map[string]interface{}, seriesID str
 			if contentKeyHex == "" && c.keyHex != "" {
 				contentKeyHex = c.keyHex
 			}
+		}
+	}
+
+	// 100% 对齐移动端兜底策略：若未显式标记 1080P，使用最高画质作为 1080P 兜底
+	primaryQuality := "1080P"
+	primaryURL := streams["1080P"]
+	if primaryURL == "" {
+		primaryURL = streams["720P"]
+		primaryQuality = "720P"
+	}
+	if primaryURL == "" {
+		primaryURL = streams["540P"]
+		primaryQuality = "540P"
+	}
+	if primaryURL == "" {
+		for k, u := range streams {
+			primaryURL = u
+			primaryQuality = k
+			break
+		}
+	}
+	if _, ok := streams["1080P"]; !ok && primaryURL != "" {
+		streams["1080P"] = primaryURL
+		if codecs["1080P"] == "" {
+			codecs["1080P"] = codecs[primaryQuality]
 		}
 	}
 

@@ -2482,7 +2482,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           return { quality: pk.toUpperCase(), rawKey: pk, url: buildStreamPlayUrl(s[pk], res.content_key_hex, getBackupList(res, pk)) };
         }
       }
-      const order = ['540P', '540p', '480P', '480p', '360P', '360p', '720P', '720p', '1080P', '1080p'];
+      const order = ['1080P', '1080p', '720P', '720p', '540P', '540p', '480P', '480p', '360P', '360p'];
       for (const q of order) {
         if (s[q] && !exSet.has(q.toUpperCase())) {
           return { quality: q.toUpperCase(), rawKey: q, url: buildStreamPlayUrl(s[q], res.content_key_hex, getBackupList(res, q)) };
@@ -2612,12 +2612,6 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           switchQuality(qItem.quality);
         });
         qualityMenu.appendChild(item);
-      }
-      if (list.length <= 1) {
-        const note = document.createElement('div');
-        note.className = 'ctrl-menu-note';
-        note.textContent = '其余低清源为ByteVC2暂不支持';
-        qualityMenu.appendChild(note);
       }
       btnQuality.textContent = activeQuality || '画质';
     }

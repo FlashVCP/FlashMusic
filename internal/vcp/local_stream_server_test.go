@@ -264,7 +264,7 @@ func TestLocalStreamServerEndpoints(t *testing.T) {
 }
 
 func TestVerifyEd25519Signature(t *testing.T) {
-	script := defaultFactoryRules
+	script := bytes.ReplaceAll(defaultFactoryRules, []byte("\r\n"), []byte("\n"))
 	sigHex := "e391161510b94c4c720afbccfd7d299d95200140f251536792d729e4572a803a2268ca44b8afeda648373e8f4cb1cd108f20a2a450cc93dff261c4ff73c1470d"
 	pubHex := RuleEnginePublicKeyHex
 
