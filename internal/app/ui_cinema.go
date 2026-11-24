@@ -2,266 +2,198 @@ package app
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/vcp"
 )
 
-// cinemaPage renders the Cinema & Movies view driven by station master defaults and APIs.
+var cinemaCategories = []string{"全部", "电影", "电视剧", "动漫", "纪录片"}
+
 func (a *app) cinemaPage(c *ui.Context) {
-	top, bottom := a.insets(c)
+	a.ensureCinema()
+	if a.cinema.selected != nil {
+		a.cinemaPlayerPage(c)
+		return
+	}
+	s := &a.cinema
 	p := a.pal
-
-	if a.cinemaChannel == "" {
-		a.cinemaChannel = "精选影视"
-	}
-	if a.cinemaGenre == "" {
-		a.cinemaGenre = "全部"
-	}
-
-	tax := vcp.GetCinemaTaxonomy()
-	movies := vcp.FilterCinemas(a.cinemaChannel, a.cinemaGenre, a.cinemaQuery)
-
-	ui.Scroll(c.Key("cinema-scroll-page")).TrackScroll(&a.pageScroll).Grow(1).
-		Padding(top+pageGap, pagePad-8, bottom+32, pagePad-8).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
+	top, bottom := a.insets(c)
+	ui.Scroll(c.Key("cinema-library")).TrackScroll(&a.pageScroll).Grow(1).
+		Padding(top+pageGap, pagePad, bottom+24, pagePad).Children(func() {
 		a.startMark(c)
 		defer a.endMark(c)
 
-		// Page Header
-		ui.Row(c.Key("cinema-header")).AlignItems(ui.Center).Gap(14).Margin(0, 0, 16, 0).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Icon(c, iconTv).Size(22, 22).TextColor(p.accent)
-				ui.Text(c, "院线影视").FontSize(20).FontWeight(700).TextColor(p.text)
-			})
-
-			ui.Box(c).Padding(2, 7, 2, 7).Radius(4).Background(p.press).Children(func() {
-				ui.Text(c, "4K 蓝光杜比私享影院 · 站长直供").FontSize(11).FontWeight(600).TextColor(p.accent)
-			})
-
+		ui.Row(c.Key("cinema-header")).Gap(12).AlignItems(ui.Center).Margin(0, 0, 14, 0).Children(func() {
+			ui.Icon(c, iconTv).Size(22, 22).TextColor(p.accent)
+			ui.Text(c, "院线影视").FontSize(22).FontWeight(700).TextColor(p.text)
 			ui.Spacer(c)
-
-			// Movie Search Box
-			searchField := ui.Row(c.Key("cinema-search-box")).Height(32).PaddingX(12).Gap(8).Radius(16).
-				AlignItems(ui.Center).Width(240).Background(p.card).Border(1, p.hairline)
-			searchField.Children(func() {
-				ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.faint)
-				ui.TextInputBase(c.Key("cinema-query"), &a.cinemaQuery).
-					Placeholder("搜索电影、主演、导演...").FontSize(12.5).Label("搜索电影").
-					Grow(1).MinWidth(0)
-
-				if a.cinemaQuery != "" {
-					if iconButton(c.Key("clear-cq"), iconX, 12, p.muted, "清除").Size(16, 16).Clicked() {
-						a.cinemaQuery = ""
-					}
-				}
-			})
-		})
-
-		// Channel Tabs Row (对齐站长管理端默认栏目: 找剧 / 社区 / 漫剧 / 经典电影 / 精选影视 / 4K蓝光 / 纪录片)
-		ui.Row(c.Key("cinema-channels")).AlignItems(ui.Center).Gap(20).Padding(0, 4, 6, 4).Children(func() {
-			for _, ch := range tax.Channels {
-				channelName := ch
-				active := a.cinemaChannel == channelName
-				btn := ui.ButtonBase(c.Key("ch-" + channelName)).Height(32).PaddingX(6).
-					AlignItems(ui.Center).FocusRing(false)
-
-				textColor := p.muted
-				weight := 500
-				size := float32(14)
-				if active {
-					textColor = p.text
-					weight = 700
-					size = 15.5
-				} else if btn.Hovered() {
-					textColor = p.text
-				}
-				btn.Children(func() {
-					ui.Column(c).AlignItems(ui.Center).Gap(4).Children(func() {
-						ui.Text(c, channelName).FontSize(size).FontWeight(weight).TextColor(textColor)
-						if active {
-							ui.Box(c).Width(24).Height(3).Radius(1.5).Background(p.accent)
-						} else {
-							ui.Box(c).Height(3)
-						}
-					})
+			ui.TextInputBase(c.Key("cinema-query"), &s.query).
+				Placeholder("搜索片名或简介").Label("搜索影视").
+				Width(250).Height(34).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline).
+				OnChange(func() { a.filterCinema(true) }).OnSubmit(func() { a.filterCinema(false) })
+			if s.query != "" {
+				a.cinemaButton(c.Key("cinema-clear"), "清除", false).OnClick(func() {
+					s.query = ""
+					a.filterCinema(false)
 				})
-				if btn.Clicked() {
-					a.cinemaChannel = channelName
-				}
 			}
 		})
-
-		// Genre Tags Row (对齐站长管理端默认标签: 全部 / 喜剧 / 动作 / 爱情 / 都市 / 悬疑 / 古装 / 奇幻 / 战争 / 科幻)
-		ui.Row(c.Key("cinema-genres")).AlignItems(ui.Center).Gap(8).Wrap().Margin(4, 0, 10, 0).Children(func() {
-			for _, g := range tax.Genres {
-				genreName := g
-				active := a.cinemaGenre == genreName
-				btn := ui.ButtonBase(c.Key("genre-" + genreName)).Height(26).PaddingX(12).Radius(999).
-					AlignItems(ui.Center).FocusRing(false).Label(genreName)
-
-				if active {
-					btn.Background(p.accent).TextColor(p.onAccent)
-				} else {
-					btn.Background(p.card).TextColor(p.muted).Border(1, p.hairline)
-					if btn.Hovered() {
-						btn.Background(p.hover).TextColor(p.text)
+		ui.Row(c.Key("cinema-categories")).Gap(8).AlignItems(ui.Center).Margin(0, 0, 12, 0).Children(func() {
+			for _, category := range cinemaCategories {
+				a.cinemaButton(c.Key(category), category, s.category == category).OnClick(func() {
+					if s.category != category {
+						s.category = category
+						a.filterCinema(false)
 					}
-				}
-				btn.Children(func() {
-					ui.Text(c, genreName).FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[active])
 				})
-				if btn.Clicked() {
-					a.cinemaGenre = genreName
-				}
 			}
-
 			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf("精选呈现 %d 部院线佳作", len(movies))).FontSize(12).TextColor(p.faint)
+			if s.total > 0 {
+				ui.Textf(c, "共 %d 部", s.total).FontSize(12).TextColor(p.muted)
+			}
 		})
-
-		// Featured Movie Billboard (when on first channel and no query)
-		if (a.cinemaGenre == "全部" || a.cinemaGenre == "") && a.cinemaQuery == "" && len(movies) > 0 {
-			a.cinemaHeroBanner(c, movies[0])
+		if s.catalogErrorPage != 0 {
+			a.cinemaMessage(c.Key("cinema-catalog-error"), "连接站点失败", "重试", func() {
+				a.loadCinema(s.catalogErrorPage, false)
+			})
+		} else if s.catalogBusy {
+			ui.Text(c, "正在加载…").TextColor(p.muted).Margin(0, 0, 10, 0)
+		} else if len(s.list) == 0 {
+			ui.Text(c, "没有找到符合条件的影视").TextColor(p.muted)
 		}
+		ui.Grid(c.Key("cinema-grid")).Columns(a.columns(c, 170)).GapX(16).GapY(20).Children(func() {
+			for _, item := range s.list {
+				a.cinemaCard(c.Key(item.ID), item)
+			}
+		})
+		if s.page > 0 && s.page*cinemaPageSize < s.total && s.catalogErrorPage == 0 {
+			a.cinemaButton(c.Key("cinema-more"), "加载更多", false).Disabled(s.catalogBusy).
+				Margin(16, 0, 0, 0).OnClick(func() { a.loadCinema(s.page+1, false) })
+		}
+	})
+}
 
-		// Movie Grid Cards
-		if len(movies) == 0 {
-			ui.Box(c).Height(180).Center().Children(func() {
-				ui.Text(c, "未找到符合条件的影视资源，换个分类或标签试试吧").FontSize(14).TextColor(p.muted)
+func (a *app) filterCinema(debounce bool) {
+	a.cinema.list, a.cinema.page, a.cinema.total = nil, 0, 0
+	a.loadCinema(1, debounce)
+}
+
+func (a *app) cinemaButton(c *ui.Context, label string, active bool) ui.Element {
+	p := a.pal
+	btn := ui.ButtonBase(c).Label(label).Height(32).PaddingX(10).Radius(7).Center()
+	bg, fg := p.card, p.text
+	if active {
+		bg, fg = p.accent, p.onAccent
+	} else if btn.Hovered() {
+		bg = p.hover
+	}
+	return btn.Background(bg).TextColor(fg).Children(func() {
+		ui.Text(c, label).FontSize(12.5)
+	})
+}
+
+func (a *app) cinemaMessage(c *ui.Context, message, label string, retry func()) {
+	ui.Row(c).AlignItems(ui.Center).Gap(10).Margin(0, 0, 10, 0).Children(func() {
+		ui.Text(c, message).TextColor(a.pal.muted)
+		if retry != nil {
+			a.cinemaButton(c.Key("retry"), label, false).OnClick(retry)
+		}
+	})
+}
+
+func (a *app) cinemaCard(c *ui.Context, item vcp.VodItem) {
+	p := a.pal
+	card := ui.ButtonBase(c).Label(item.Title).AlignItems(ui.Stretch).
+		MinWidth(0).Gap(6).Radius(9)
+	card.OnClick(func() { a.selectCinema(item) })
+	if card.Hovered() {
+		card.Background(p.hover)
+	}
+	card.Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+			ui.Box(c.Key("poster")).Height(184).Radius(9).Clip().Background(p.card).Children(func() {
+				a.coverPosterFill(c, cinemaPosterURL(a.cinema.endpoint, item.Cover), 9)
 			})
+			ui.Text(c, item.Title).FontWeight(650).TextColor(p.text).SingleLine()
+			meta := strings.Trim(strings.Join([]string{item.Category, item.Year, item.Remarks}, " · "), " ·")
+			if meta != "" {
+				ui.Text(c, meta).FontSize(11.5).TextColor(p.muted).SingleLine()
+			}
+		})
+	})
+}
+
+func (a *app) cinemaPlayerPage(c *ui.Context) {
+	s, p := &a.cinema, a.pal
+	top, bottom := a.insets(c)
+	ui.Column(c.Key("cinema-detail")).Grow(1).MinHeight(0).Gap(10).
+		Padding(top+pageGap, pagePad, bottom+16, pagePad).Children(func() {
+		ui.Row(c.Key("cinema-detail-header")).AlignItems(ui.Center).Gap(12).Children(func() {
+			a.cinemaButton(c.Key("cinema-back"), "返回片单", false).OnClick(func() { a.closeCinemaDetail() })
+			ui.Text(c, s.selected.Title).FontSize(19).FontWeight(700).TextColor(p.text).SingleLine()
+		})
+		if s.detailBusy {
+			ui.Text(c, "正在读取选集和播放线路…").TextColor(p.muted)
+			return
+		}
+		if s.detail == nil {
+			a.cinemaMessage(c.Key("cinema-detail-error"), s.status, "重试", func() { a.selectCinema(*s.selected) })
 			return
 		}
 
-		cols := a.columns(c, 190)
-		ui.Grid(c.Key("cinema-grid")).Columns(cols).GapX(18).GapY(28).Children(func() {
-			for _, m := range movies {
-				movie := m
-				a.cinemaCard(c, movie)
-			}
-		})
-	})
-}
-
-func (a *app) cinemaHeroBanner(c *ui.Context, hero *vcp.CinemaItem) {
-	p := a.pal
-	card := ui.Box(c.Key("cinema-hero")).Height(210).Radius(14).
-		Background(p.card).Border(1, p.hairline).Padding(16, 20, 16, 20).Margin(0, 0, 10, 0)
-
-	card.Children(func() {
-		ui.Row(c).Fill().AlignItems(ui.Center).Gap(20).Children(func() {
-			// Poster Cover
-			ui.Box(c).Size(130, 182).Radius(10).Clip().Children(func() {
-				a.coverPosterFill(c, hero.CoverURL, 10)
-			})
-
-			// Info
-			ui.Column(c).Grow(1).Gap(8).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.accent).Children(func() {
-						ui.Text(c, hero.Resolution).FontSize(10.5).FontWeight(700).TextColor(p.onAccent)
-					})
-					ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.hover).Children(func() {
-						ui.Text(c, hero.Genre+" · "+hero.Year).FontSize(11).TextColor(p.muted)
-					})
-					ui.Text(c, hero.Score+" 分 · 杜比全景声").FontSize(12).FontWeight(700).TextColor(ui.Hex("#f59e0b"))
+		_, height := c.Size()
+		videoHeight := max(180, height-top-bottom-pageGap-115)
+		ui.Row(c.Key("cinema-player-layout")).AlignItems(ui.Start).Gap(14).Children(func() {
+			ui.Column(c.Key("cinema-left")).Grow(1).MinWidth(0).MinHeight(0).Gap(8).Children(func() {
+				ui.Box(c.Key("cinema-video")).Height(videoHeight).Radius(9).Clip().Background(ui.RGB(16, 16, 20)).Children(func() {
+					if s.web != nil && !s.web.IsDestroyed() {
+						ui.WebView(c, s.web).Fill()
+					}
 				})
-
-				ui.Text(c, hero.Title).FontSize(23).FontWeight(700).TextColor(p.text)
-				ui.Text(c, "主演: "+hero.Actors+" · 片长: "+hero.Duration).FontSize(12.5).TextColor(p.muted)
-
-				desc := hero.Description
-				if len([]rune(desc)) > 110 {
-					desc = string([]rune(desc)[:110]) + "..."
+				if s.status != "" {
+					var retry func()
+					if s.line >= 0 {
+						retry = func() {
+							s.failed = make(map[int]bool)
+							a.playCinemaLine(s.line)
+						}
+					}
+					a.cinemaMessage(c.Key("cinema-play-status"), s.status, "重试线路", retry)
 				}
-				ui.Text(c, desc).FontSize(12.5).TextColor(p.faint).LineHeight(1.4)
-
-				ui.Row(c).AlignItems(ui.Center).Gap(12).Margin(4, 0, 0, 0).Children(func() {
-					pillButton(c.Key("hero-cinema-play"), iconPlay, "立即播放正片（PC 宽屏大屏）", p.accent, p.onAccent)
-					pillButton(c.Key("hero-cinema-trailer"), iconFilm, "预告片与花絮", p.hover, p.text).Border(1, p.hairline)
+			})
+			ui.Scroll(c.Key("cinema-sidebar")).Width(240).Shrink(0).Height(videoHeight).Padding(4, 4, 4, 6).Children(func() {
+				ui.Text(c, "播放线路").FontWeight(700).TextColor(p.text).Margin(0, 0, 7, 0)
+				for i, line := range s.detail.Sources {
+					name := line.Name
+					if name == "" {
+						name = fmt.Sprintf("线路 %d", i+1)
+					}
+					a.cinemaButton(c.Key(fmt.Sprintf("cinema-line-%d", i)), name, i == s.line).
+						Disabled(s.stream(i, s.episode) == "").Margin(0, 0, 5, 0).OnClick(func() {
+						if s.stream(i, s.episode) != "" && i != s.line {
+							s.failed = make(map[int]bool)
+							a.playCinemaLine(i)
+						}
+					})
+				}
+				ui.Text(c, "选集").FontWeight(700).TextColor(p.text).Margin(12, 0, 7, 0)
+				ui.Grid(c.Key("cinema-episodes")).Columns(3).GapX(6).GapY(6).Children(func() {
+					for _, episode := range s.episodes() {
+						label := fmt.Sprintf("第 %d 集", episode.Number)
+						if episode.Number == 1 && s.detail.Category == "电影" {
+							label = "正片"
+						}
+						a.cinemaButton(c.Key(fmt.Sprintf("cinema-episode-%d", episode.Number)), label, episode.Number == s.episode).
+							OnClick(func() {
+								if episode.Number != s.episode {
+									a.selectCinemaEpisode(episode.Number, 0)
+								}
+							})
+					}
 				})
 			})
 		})
-	})
-}
-
-func (a *app) cinemaCard(c *ui.Context, m *vcp.CinemaItem) {
-	p := a.pal
-
-	card := ui.ButtonBase(c.Key("cinema-card-" + m.ID)).
-		Column().Gap(8).AlignItems(ui.Stretch).Justify(ui.Start).FocusRing(false).Label(m.Title)
-
-	hovered := card.Hovered()
-
-	card.Children(func() {
-		// Poster Container: Standard 2:3 Cinematic Ratio (0.667)
-		art := ui.Box(c).AspectRatio(0.667).Radius(10).Clip()
-		lift := ui.Pose{}
-		if hovered {
-			lift = ui.Pose{Y: -4}
-			art.Shadow(0, 14, 28, -4, p.cardShade)
-			art.Border(1.5, p.accent.Alpha(0.6))
-		} else {
-			art.Shadow(0, 2, 8, -2, p.cardShade)
-			art.Border(1, p.hairline)
-		}
-		art.AnimatePose(lift, ui.Snappy)
-
-		art.Children(func() {
-			a.coverPosterFill(c, m.CoverURL, 10)
-
-			// Top Left Resolution Badge
-			ui.Box(c).Absolute().Top(7).Left(7).Padding(2, 6).Radius(5).
-				Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
-				ui.Text(c, m.Resolution).FontSize(10).FontWeight(700).TextColor(white)
-			})
-
-			// Top Right Gold Score Badge
-			ui.Box(c).Absolute().Top(7).Right(7).Padding(2, 6).Radius(5).
-				Background(ui.Hex("#f59e0b")).Children(func() {
-				ui.Text(c, m.Score).FontSize(10.5).FontWeight(800).TextColor(white)
-			})
-
-			// Center Glowing Play Button on Hover
-			playBtn := ui.Box(c).Absolute().Fill().Center()
-			playPose := ui.Pose{Fade: 0, Scale: 0.8}
-			if hovered {
-				playPose = ui.Pose{Fade: 1, Scale: 1.08}
-			}
-			playBtn.AnimatePose(playPose, ui.Snappy)
-			playBtn.Children(func() {
-				ui.Box(c).Size(44, 44).Radius(22).Background(p.accent).Center().
-					Shadow(0, 4, 16, 0, p.accent.Alpha(0.6)).Children(func() {
-					ui.Icon(c, iconPlay).Size(18, 18).TextColor(p.onAccent).Margin(0, 0, 0, 2)
-				})
-			})
-
-			// Bottom Duration & Year Bar
-			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(36).
-				LinearGradient(ui.LinearGradient{
-					Angle: 180,
-					Stops: []ui.GradientStop{
-						{Color: ui.RGBA(0, 0, 0, 0), At: 0},
-						{Color: ui.RGBA(0, 0, 0, 0.6), At: 0.45},
-						{Color: ui.RGBA(0, 0, 0, 0.88), At: 1},
-					},
-				}).Padding(0, 8, 6, 8).AlignItems(ui.End).Children(func() {
-				ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, m.Duration).FontSize(10.5).FontWeight(600).TextColor(white)
-					ui.Spacer(c)
-					ui.Text(c, m.Year).FontSize(10.5).TextColor(white.Alpha(0.8))
-				})
-			})
-		})
-
-		// Title
-		titleCol := p.text
-		if hovered {
-			titleCol = p.accent
-		}
-		ui.Text(c, m.Title).FontSize(13.5).FontWeight(600).TextColor(titleCol).MaxLines(1)
-
-		// Actors / Genre
-		ui.Text(c, m.Genre+" · "+m.Actors).FontSize(11.5).TextColor(p.muted).SingleLine()
 	})
 }

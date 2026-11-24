@@ -163,6 +163,9 @@ func (a *app) open(r route) {
 
 // show shows the page of r.
 func (a *app) show(r route) {
+	if a.route.page == pageCinema && r.page != pageCinema {
+		a.leaveCinema()
+	}
 	if a.route.page == pageDramas && r.page != pageDramas && !a.dramaPlaying {
 		a.cancelStationPlayback()
 	}
@@ -206,6 +209,12 @@ func (a *app) load(r route) {
 		}
 		if len(a.catPlaylists[a.searchCat]) == 0 && !a.catLoading {
 			a.loadCategoryPlaylists(a.searchCat)
+		}
+	case pageCinema:
+		if a.cinema.endpoint == vcp.GetStationEndpoint() {
+			a.loadCinema(1, false)
+		} else {
+			a.ensureCinema()
 		}
 	case pageMusicMtv:
 		if len(a.mtvList) == 0 && !a.mtvLoading {

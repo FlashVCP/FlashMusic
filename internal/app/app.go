@@ -234,10 +234,7 @@ type app struct {
 			dramaSearchTimer      *time.Timer      // 搜索输入防抖定时器
 
 			// 院线影视 (Cinema) 状态
-			cinemaChannel       string    // 频道：精选影视 / 经典电影 / 漫剧 / 4K蓝光 / 纪录片
-			cinemaGenre         string    // 题材：全部 / 动作 / 喜剧 / 爱情 / 都市 / 悬疑 / 古装 / 奇幻 / 战争 / 科幻
-			cinemaQuery         string    // 影视搜索关键词
-			activeCinemaID      string    // 当前选中的院线电影 ID
+			cinema cinemaState
 
 			// 潮流短视频 (Short Video) 状态 - 对齐母带中心与选品池
 			svCategory   string // 归档分类：全部 / 潮流舞蹈 / 魅惑性感 / 颜值变装 / 秘境探险...
@@ -626,6 +623,7 @@ func Run() error {
 			})
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		a.leaveCinema()
 		a.captureDramaProgress()
 		a.flushDramaLibrary()
 		a.closeNodeService()

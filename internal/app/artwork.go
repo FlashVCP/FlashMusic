@@ -149,6 +149,9 @@ func readCachedDramaCover(url string) ([]byte, error) {
 // loadArt fetches the cover at url, as a bitmap to draw and an image to
 // measure.
 func loadArt(url string) (*ui.Bitmap, image.Image, error) {
+	if strings.HasPrefix(url, cinemaPosterPrefix) {
+		return loadCinemaPoster(url)
+	}
 	if strings.HasPrefix(url, stationPosterPrefix) {
 		return loadStationPoster(url)
 	}

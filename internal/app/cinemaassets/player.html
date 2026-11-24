@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src https: blob:; connect-src https:; base-uri 'none'; form-action 'none'">
+<title>院线影视</title>
+<style>
+  html,body {width:100%;height:100%;margin:0;background:#101014;color:#eeedf1}
+  video {display:block;width:100%;height:100%;object-fit:contain}
+</style>
+<!-- /*HLS_LICENSE*/ -->
+<script>/*HLS_LIBRARY*/</script>
+</head>
+<body>
+<video controls playsinline preload="auto" aria-label="院线影视播放器"></video>
+<script>
+"use strict";
+const config = /*PLAYER_CONFIG*/;
+const video = document.querySelector("video");
+let hls;
+let seq = 0;
+let ready = false;
+let failed = false;
+let pendingSourceFailure = false;
+let wantsPlayback = config.autoplay !== false;
+let timer = 0;
+let frameCallbackPending = false;
+let watchFrameCount = 0;
+let lastReport = 0;
+let confirmedSeconds = config.position;
+let tryUnknownAsHls = !/\.(mp4|webm|mov)(?:$|[?#])/i.test(config.url);
+
+function report(event) {
+  if (failed && event !== "failed") return;
+  document.title = "flashmusic:cinema:" + config.token + ":" + JSON.stringify({
+    seq: ++seq, event, seconds: confirmedSeconds, ready, playing: wantsPlayback
+  });
+}
+
+function capturePosition() {
+  if (ready && !video.seeking && Number.isFinite(video.currentTime)) {
+    confirmedSeconds = video.currentTime;
+  }
+}
+
+function stopWatch() {
+  clearTimeout(timer);
+  timer = 0;
+}
+
+function failAttempt() {
+  if (failed || !wantsPlayback) return;
+  failed = true;
+  stopWatch();
+  report("failed");
+  if (hls) hls.destroy();
+  video.pause();
+}
+
+function sourceFailure() {
+  if (failed || pendingSourceFailure) return;
+  pendingSourceFailure = true;
+  if (!wantsPlayback) {
+    stopWatch();
+    report("unavailable");
+    return;
+  }
+  failAttempt();
+}
+
+function displayedFrameCount() {
+  const quality = video.getVideoPlaybackQuality?.();
+  return quality ? quality.totalVideoFrames - quality.droppedVideoFrames : 0;
+}
+
+function watch() {
+  if (timer || failed || !wantsPlayback || video.ended) return;
+  watchFrameCount = displayedFrameCount();
+  timer = setTimeout(failAttempt, 14000);
+}
+
+function frameDisplayed() {
+  if (!wantsPlayback || video.paused || video.seeking || failed) return;
+  stopWatch();
+  if (!ready) {
+    ready = true;
+    capturePosition();
+    report("ready");
+  }
+}
+
+function observeFrame() {
+  if (!wantsPlayback || video.paused || video.seeking || failed || (ready && !timer)) return;
+  if (video.requestVideoFrameCallback) {
+    if (frameCallbackPending) return;
+    frameCallbackPending = true;
+    video.requestVideoFrameCallback(() => {
+      frameCallbackPending = false;
+      frameDisplayed();
+    });
+  } else if (video.videoWidth > 0 && displayedFrameCount() > watchFrameCount) {
+    frameDisplayed();
+  }
+}
+
+video.addEventListener("loadedmetadata", () => {
+  if (config.position > 0 && Number.isFinite(video.duration)) {
+    video.currentTime = Math.min(config.position, Math.max(0, video.duration - 0.25));
+  }
+  if (!wantsPlayback || failed) return;
+  video.play().catch(error => {
+    if (error.name === "NotAllowedError" && wantsPlayback && video.paused && !failed) {
+      wantsPlayback = false;
+      stopWatch();
+      report("manual");
+    }
+  });
+}, {once:true});
+video.addEventListener("play", () => {
+  if (failed) return;
+  wantsPlayback = true;
+  report("play");
+  if (pendingSourceFailure) {
+    failAttempt();
+    return;
+  }
+  watch();
+  observeFrame();
+});
+video.addEventListener("playing", observeFrame);
+video.addEventListener("waiting", () => {
+  if (video.paused) return;
+  watch();
+  observeFrame();
+});
+video.addEventListener("pause", () => {
+  if (failed || video.ended) return;
+  wantsPlayback = false;
+  stopWatch();
+  capturePosition();
+  report("pause");
+});
+video.addEventListener("seeked", () => {
+  if (ready) {
+    capturePosition();
+    report("seek");
+  }
+  observeFrame();
+});
+video.addEventListener("timeupdate", () => {
+  observeFrame();
+  if (!ready || video.seeking || performance.now() - lastReport < 750) return;
+  lastReport = performance.now();
+  capturePosition();
+  report("progress");
+});
+video.addEventListener("ended", () => {
+  if (!ready) {
+    failAttempt();
+    return;
+  }
+  wantsPlayback = false;
+  stopWatch();
+  capturePosition();
+  report("ended");
+});
+
+function loadHls() {
+  if (!window.Hls || !Hls.isSupported()) return false;
+  tryUnknownAsHls = false;
+  hls = new Hls({enableWorker:false, maxBufferLength:30, backBufferLength:30});
+  hls.on(Hls.Events.ERROR, (_event, data) => {
+    if (data.fatal) sourceFailure();
+  });
+  hls.attachMedia(video);
+  hls.loadSource(config.url);
+  return true;
+}
+
+video.addEventListener("error", () => {
+  if (!ready && tryUnknownAsHls && loadHls()) return;
+  sourceFailure();
+});
+
+report("mounted");
+watch();
+if (!/\.m3u8(?:$|[?#])/i.test(config.url) || !loadHls()) video.src = config.url;
+</script>
+</body>
+</html>
