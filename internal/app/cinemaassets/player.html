@@ -32,7 +32,7 @@ let confirmedSeconds = config.position;
 let tryUnknownAsHls = !/\.(mp4|webm|mov)(?:$|[?#])/i.test(config.url);
 
 function report(event) {
-  if (failed && event !== "failed") return;
+  if (failed && event !== "failed" && event !== "exit-fullscreen") return;
   document.title = "flashmusic:cinema:" + config.token + ":" + JSON.stringify({
     seq: ++seq, event, seconds: confirmedSeconds, ready, playing: wantsPlayback
   });
@@ -43,6 +43,90 @@ function capturePosition() {
     confirmedSeconds = video.currentTime;
   }
 }
+
+function requestPlayback() {
+  wantsPlayback = true;
+  watch();
+  video.play().catch(error => {
+    if (error.name === "NotAllowedError" && wantsPlayback && video.paused && !failed) {
+      wantsPlayback = false;
+      stopWatch();
+      report("manual");
+    }
+  });
+}
+
+function seekBy(seconds) {
+  if (!Number.isFinite(video.duration) || !Number.isFinite(video.currentTime)) return;
+  video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + seconds));
+}
+
+function control(action) {
+  if (failed && action !== "exit-fullscreen") return false;
+  switch (action) {
+    case "toggle-play":
+      if (video.paused) requestPlayback();
+      else video.pause();
+      return true;
+    case "seek-backward":
+      seekBy(-5);
+      return true;
+    case "seek-forward":
+      seekBy(5);
+      return true;
+    case "toggle-fullscreen":
+    case "exit-fullscreen":
+      report(action);
+      return true;
+    default:
+      return false;
+  }
+}
+
+window.__fmCinemaState = () => {
+  const seeking = video.seeking;
+  const position = video.currentTime;
+  const seconds = ready && !seeking && !failed && !pendingSourceFailure && Number.isFinite(position) && position >= 0
+    ? position
+    : confirmedSeconds;
+  return JSON.stringify({
+    token: config.token, seconds, ready, seeking,
+    playing: wantsPlayback && !video.paused && !video.ended && !failed,
+  });
+};
+
+const playbackShortcuts = new Map([
+  [" ", "toggle-play"],
+  ["ArrowLeft", "seek-backward"],
+  ["ArrowRight", "seek-forward"],
+  ["f", "toggle-fullscreen"],
+  ["F", "toggle-fullscreen"],
+  ["Escape", "exit-fullscreen"],
+]);
+
+function interactionTarget(event) {
+  return event.composedPath?.()[0] ?? event.target;
+}
+
+function applyControlEvent(event, action) {
+  if (!control(action)) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+document.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.isComposing || event.repeat ||
+      event.ctrlKey || event.altKey || event.metaKey || document.fullscreenElement) return;
+  const target = interactionTarget(event);
+  if (target !== video && target !== document.body) return;
+  applyControlEvent(event, playbackShortcuts.get(event.key));
+});
+
+video.addEventListener("dblclick", event => {
+  if (event.defaultPrevented || event.button !== 0 || interactionTarget(event) !== video ||
+      document.fullscreenElement) return;
+  applyControlEvent(event, "toggle-fullscreen");
+});
 
 function stopWatch() {
   clearTimeout(timer);
@@ -109,13 +193,7 @@ video.addEventListener("loadedmetadata", () => {
     video.currentTime = Math.min(config.position, Math.max(0, video.duration - 0.25));
   }
   if (!wantsPlayback || failed) return;
-  video.play().catch(error => {
-    if (error.name === "NotAllowedError" && wantsPlayback && video.paused && !failed) {
-      wantsPlayback = false;
-      stopWatch();
-      report("manual");
-    }
-  });
+  requestPlayback();
 }, {once:true});
 video.addEventListener("play", () => {
   if (failed) return;

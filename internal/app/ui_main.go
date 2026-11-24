@@ -31,7 +31,7 @@ func (a *app) view(c *ui.Context) {
 		c.Root().Background(ui.Transparent)
 	}
 	root := ui.Box(c).Fill()
-	if !c.Focused(a.searchBox) && !a.showingNodeService() {
+	if a.route.page != pageCinema && !c.Focused(a.searchBox) && !a.showingNodeService() {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -43,6 +43,11 @@ func (a *app) view(c *ui.Context) {
 	}
 	npOpen, npSettled := a.npState(c)
 	root.Children(func() {
+		if a.route.page == pageCinema && a.cinema.fullscreen && a.win != nil && a.win.IsFullScreen() &&
+			a.cinema.web != nil && !a.cinema.web.IsDestroyed() {
+			ui.WebView(c, a.cinema.web).Fill()
+			return
+		}
 		// 全屏沉浸播放：当窗口全屏且处于视频播放中时，视频画面铺满整个屏幕
 		if a.win != nil && a.win.IsFullScreen() && a.stationCatalog != nil && a.stationCatalog.playbackReady && a.stationWeb != nil {
 			ui.WebView(c, a.stationWeb).Fill()
@@ -96,7 +101,7 @@ func (a *app) view(c *ui.Context) {
 
 func (a *app) shortcuts(c *ui.Context) {
 	// 短剧影院专属盲切快捷键 (Space暂停/播放, ←/→快退快进5秒, ↑/↓切集, F/双击全屏)
-	if a.dramaPlaying || (a.route.page == pageDramas && a.activeDramaTab == 1) {
+	if a.route.page != pageCinema && (a.dramaPlaying || (a.route.page == pageDramas && a.activeDramaTab == 1)) {
 		c.OnShortcut(0, ui.KeySpace, a.toggleDramaPlay)
 		c.OnShortcut(0, ui.KeyLeft, func() { a.dramaSeekRel(-5) })
 		c.OnShortcut(0, ui.KeyRight, func() { a.dramaSeekRel(5) })
@@ -125,6 +130,10 @@ func (a *app) shortcuts(c *ui.Context) {
 	})
 	if a.win != nil && a.win.IsFullScreen() {
 		c.OnShortcut(0, ui.KeyEscape, func() {
+			if a.route.page == pageCinema && a.cinema.fullscreen {
+				a.setCinemaFullscreen(false)
+				return
+			}
 			a.win.SetFullScreen(false)
 			a.redraw()
 		})

@@ -41,6 +41,8 @@ type cinemaState struct {
 	cancelDetail context.CancelFunc
 	detailBusy   bool
 	web          *mygo.WebView
+	fullscreen   bool
+	snapshotting bool
 	token        string
 	playback     cinemaPlaybackBinding
 	episode      int
@@ -190,7 +192,9 @@ func uniqueCinemaItems(list []vcp.VodItem) []vcp.VodItem {
 }
 
 func (a *app) selectCinema(item vcp.VodItem) {
-	a.closeCinemaDetail()
+	if !a.closeCinemaDetail() {
+		return
+	}
 	s := &a.cinema
 	s.selected = &item
 	s.detailBusy = true
@@ -325,14 +329,37 @@ func (s *cinemaState) flushProgress() {
 	s.dirty, s.lastSave = false, time.Now()
 }
 
-func (a *app) closeCinemaDetail() {
+func (s *cinemaState) canSnapshotProgress() bool {
+	return s.detail != nil && !s.playback.failed && !s.playback.ended &&
+		s.playback.matches(s.token, s.episode, s.line)
+}
+
+func (s *cinemaState) applyPlaybackSnapshot(snapshot cinemaProgressSnapshot) {
+	if !s.canSnapshotProgress() || snapshot.Token != s.token || !snapshot.Ready || snapshot.Seeking ||
+		!validCinemaPosition(snapshot.Seconds) {
+		return
+	}
+	s.updatePosition(snapshot.Seconds)
+	s.playback.paused = !snapshot.Playing
+}
+
+func (a *app) closeCinemaDetail() bool {
+	if !a.captureCinemaProgress() {
+		return false
+	}
+	a.resetCinemaDetail()
+	return true
+}
+
+func (a *app) resetCinemaDetail() {
 	s := &a.cinema
 	if s.cancelDetail != nil {
 		s.cancelDetail()
 		s.cancelDetail = nil
 	}
 	s.flushProgress()
-	s.token = ""
+	s.token, s.playback = "", cinemaPlaybackBinding{}
+	a.setCinemaFullscreen(false)
 	if s.web != nil {
 		s.web.Destroy()
 		s.web = nil
@@ -343,7 +370,8 @@ func (a *app) closeCinemaDetail() {
 
 func (a *app) leaveCinema() {
 	s := &a.cinema
-	a.closeCinemaDetail()
+	a.captureCinemaProgress()
+	a.resetCinemaDetail()
 	if s.cancelCatalog != nil {
 		s.cancelCatalog()
 		s.cancelCatalog = nil

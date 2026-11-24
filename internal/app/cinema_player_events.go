@@ -10,6 +10,14 @@ type cinemaReport struct {
 	Playing  bool    `json:"playing"`
 }
 
+type cinemaProgressSnapshot struct {
+	Token   string  `json:"token"`
+	Seconds float64 `json:"seconds"`
+	Ready   bool    `json:"ready"`
+	Seeking bool    `json:"seeking"`
+	Playing bool    `json:"playing"`
+}
+
 type cinemaPlaybackBinding struct {
 	token        string
 	episode      int
@@ -17,6 +25,7 @@ type cinemaPlaybackBinding struct {
 	lastSequence int
 	paused       bool
 	failed       bool
+	ended        bool
 }
 
 func validCinemaPosition(seconds float64) bool {
@@ -36,11 +45,14 @@ func (b *cinemaPlaybackBinding) expireSilentAttempt(token string, episode, line 
 }
 
 func (b *cinemaPlaybackBinding) acceptReport(token string, episode, line int, report cinemaReport) bool {
-	if b.failed || !b.matches(token, episode, line) ||
+	if (b.failed && report.Event != "exit-fullscreen") || !b.matches(token, episode, line) ||
 		report.Sequence <= b.lastSequence || !validCinemaPosition(report.Seconds) {
 		return false
 	}
 	switch report.Event {
+	case "toggle-fullscreen", "exit-fullscreen":
+		b.lastSequence = report.Sequence
+		return true
 	case "mounted":
 		if report.Ready {
 			return false
@@ -53,10 +65,14 @@ func (b *cinemaPlaybackBinding) acceptReport(token string, episode, line int, re
 		if !report.Ready {
 			return false
 		}
+		if report.Event == "seek" {
+			b.ended = false
+		}
 	case "play":
 		if !report.Playing {
 			return false
 		}
+		b.ended = false
 	case "pause", "manual", "unavailable":
 		if report.Playing {
 			return false
@@ -65,6 +81,7 @@ func (b *cinemaPlaybackBinding) acceptReport(token string, episode, line int, re
 		if !report.Ready || report.Playing {
 			return false
 		}
+		b.ended = true
 	case "failed":
 		if !report.Playing {
 			return false

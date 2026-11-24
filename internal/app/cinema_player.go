@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	_ "embed"
 	"encoding/hex"
@@ -32,6 +33,9 @@ func (a *app) selectCinemaEpisode(number int, seconds float64) {
 		s.status = "这集暂时没有可用线路"
 		return
 	}
+	if !a.captureCinemaProgress() {
+		return
+	}
 	s.flushProgress()
 	if !validCinemaPosition(seconds) {
 		seconds = 0
@@ -45,6 +49,9 @@ func (a *app) playCinemaLine(line int) {
 	s := &a.cinema
 	stream := s.stream(line, s.episode)
 	if stream == "" || s.endpoint != vcp.GetStationEndpoint() || a.win == nil {
+		return
+	}
+	if !a.captureCinemaProgress() {
 		return
 	}
 	if s.web == nil || s.web.IsDestroyed() {
@@ -118,14 +125,84 @@ func (a *app) watchCinemaBridgeMount(web *mygo.WebView, token string, episode, l
 			}
 			s.token = ""
 			s.web = nil
+			a.setCinemaFullscreen(false)
 			web.Destroy()
 			s.status = "播放器页面未响应，请重试线路"
 		})
 	})
 }
 
+// captureCinemaProgress reports whether the caller still owns playback after EvalContext pumps UI events.
+func (a *app) captureCinemaProgress() bool {
+	s := &a.cinema
+	if s.snapshotting || s.web == nil || s.web.IsDestroyed() || !s.canSnapshotProgress() {
+		return true
+	}
+	web, token, endpoint := s.web, s.token, s.endpoint
+	episode, line, sequence := s.episode, s.line, s.playback.lastSequence
+	selected, route := s.selected, a.route
+	s.snapshotting = true
+	defer func() { s.snapshotting = false }()
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	value, err := web.Page().EvalContext(ctx, "window.__fmCinemaState?.()")
+	if a.route != route || s.selected != selected || s.web != web || s.token != token ||
+		s.episode != episode || s.line != line || s.endpoint != endpoint || endpoint != vcp.GetStationEndpoint() {
+		return false
+	}
+	if err == nil && sequence == s.playback.lastSequence {
+		raw, ok := value.(string)
+		var snapshot cinemaProgressSnapshot
+		if ok && json.Unmarshal([]byte(raw), &snapshot) == nil {
+			s.applyPlaybackSnapshot(snapshot)
+		}
+	}
+	return true
+}
+
+func (a *app) setCinemaFullscreen(full bool) {
+	s := &a.cinema
+	if full && (a.route.page != pageCinema || s.web == nil || s.web.IsDestroyed()) {
+		return
+	}
+	if !full && !s.fullscreen {
+		return
+	}
+	s.fullscreen = full
+	if a.win != nil && !a.win.IsDestroyed() {
+		a.win.SetFullScreen(full)
+		if s.web != nil && !s.web.IsDestroyed() && s.token != "" {
+			s.web.Focus()
+		}
+		a.redraw()
+	}
+}
+
+func (a *app) requestCinemaFullscreen(event string) {
+	win, web, token := a.win, a.cinema.web, a.cinema.token
+	if win == nil || web == nil || token == "" {
+		return
+	}
+	win.Update(func() {
+		s := &a.cinema
+		if a.win != win || win.IsDestroyed() || a.route.page != pageCinema || s.web != web ||
+			s.token != token || s.endpoint != vcp.GetStationEndpoint() {
+			return
+		}
+		a.setCinemaFullscreen(event == "toggle-fullscreen" && (!s.fullscreen || !win.IsFullScreen()))
+	})
+}
+
 func (a *app) handleCinemaReport(report cinemaReport) {
 	s := &a.cinema
+	if report.Event == "toggle-fullscreen" || report.Event == "exit-fullscreen" {
+		a.requestCinemaFullscreen(report.Event)
+		return
+	}
+	if report.Ready && report.Playing && (report.Event == "ready" || report.Event == "play") &&
+		a.pl != nil && a.pl.Playing() {
+		a.pl.TogglePlay()
+	}
 	if report.Ready {
 		s.updatePosition(report.Seconds)
 	}
@@ -172,6 +249,7 @@ func (a *app) handleCinemaReport(report cinemaReport) {
 		if next := s.nextLine(); next >= 0 {
 			a.playCinemaLine(next)
 		} else {
+			a.setCinemaFullscreen(false)
 			s.status = "当前集的线路暂时不可用"
 		}
 	case "ended":
