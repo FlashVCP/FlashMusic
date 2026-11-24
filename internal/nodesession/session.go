@@ -17,10 +17,12 @@ const (
 
 type Status struct {
 	Stage, NodeID, ApplicationID, SessionID, LeaseID, Error   string
+	RuntimeState                                              string
 	Workload, Capabilities, AdmissionState                    string
 	Eligibility, Reasons, Mode, Transport, ProofID, ProfileID string
 	evidenceUntil                                             time.Time
 	validUntil                                                time.Time
+	leaseUntil                                                time.Time
 }
 
 type agent interface {
@@ -37,7 +39,7 @@ type portal struct {
 	Authenticated       bool
 	SubjectID, TenantID string
 }
-type check struct{ State string }
+type check struct{ State, Detail string }
 type environment struct {
 	Scope, ObservedAt, ValidUntil string
 	Checks                        map[string]check
@@ -116,16 +118,12 @@ func future(s string) bool {
 	return e == nil && v.After(time.Now())
 }
 func checkPreflight(r reply) error {
-	if r.Runtime == nil || r.Runtime.Environment == nil {
-		return errors.New("NODE_PREFLIGHT_MISSING")
+	report, err := localEnvironment(r, time.Now())
+	if err != nil {
+		return err
 	}
-	e := r.Runtime.Environment
-	observed, err := time.Parse(time.RFC3339Nano, e.ObservedAt)
-	if e.Scope != "LOCAL_PREFLIGHT" || err != nil || observed.After(time.Now()) || !future(e.ValidUntil) {
-		return errors.New("NODE_PREFLIGHT_STALE")
-	}
-	for _, k := range []string{"network", "configuration", "cpu", "disk", "directory", "power", "version", "sleep"} {
-		if e.Checks[k].State != "passed" {
+	for _, k := range localEnvironmentKeys {
+		if report.Checks[k].State != "passed" {
 			return errors.New("节点预检未通过：" + k)
 		}
 	}
@@ -209,8 +207,15 @@ func (s *session) live(ctx context.Context, a agent, r reply) (Status, error) {
 	if g != nil && (g.Workload != expectedWorkload || g.CapabilityGrantID == "") {
 		return Status{}, errors.New("NODE_RUNTIME_WORKLOAD_DENIED")
 	}
-	if g == nil || g.OwnerID != s.owner || g.NodeID != s.node || g.BootID != s.boot || g.LeaseID == "" || (s.lease != "" && s.lease != g.LeaseID) || !future(g.ExpiresAt) || g.ProofID != s.proof.ProofID || g.ProfileID == "" {
+	if g == nil || g.OwnerID != s.owner || g.NodeID != s.node || g.BootID != s.boot || g.LeaseID == "" || (s.lease != "" && s.lease != g.LeaseID) || g.ProofID != s.proof.ProofID || g.ProfileID == "" {
 		return Status{}, errors.New("NODE_RUNTIME_GRANT_INVALID")
+	}
+	leaseUntil, err := time.Parse(time.RFC3339Nano, g.ExpiresAt)
+	if err != nil {
+		return Status{}, errors.New("NODE_RUNTIME_GRANT_INVALID")
+	}
+	if !leaseUntil.After(time.Now()) {
+		return Status{}, errors.New("NODE_RUNTIME_LEASE_EXPIRED")
 	}
 	// Cloud may refresh capacity evidence for the same proof while renewing the lease.
 	if g.ProfileID != s.proof.ProfileID || !future(s.proof.ValidUntil) {
@@ -225,12 +230,16 @@ func (s *session) live(ctx context.Context, a agent, r reply) (Status, error) {
 		s.proof = p
 	}
 	s.lease = g.LeaseID
-	deadline, _ := time.Parse(time.RFC3339Nano, g.ExpiresAt)
+	deadline := leaseUntil
 	for _, s := range []string{r.Snapshot.ObservedUntil, s.proof.ValidUntil} {
 		v, _ := time.Parse(time.RFC3339Nano, s)
 		if v.Before(deadline) {
 			deadline = v
 		}
 	}
-	return Status{Stage: "SHARING", ApplicationID: s.app, NodeID: s.node, Workload: g.Workload, SessionID: s.proof.ControlSessionID, LeaseID: g.LeaseID, validUntil: deadline}, nil
+	return Status{
+		Stage: "SHARING", RuntimeState: r.Runtime.State, ApplicationID: s.app, NodeID: s.node,
+		Workload: g.Workload, SessionID: s.proof.ControlSessionID, LeaseID: g.LeaseID,
+		validUntil: deadline, leaseUntil: leaseUntil,
+	}, nil
 }

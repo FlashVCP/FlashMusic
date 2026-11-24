@@ -2,8 +2,12 @@ package app
 
 import (
 	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"netease-music-mygo/internal/nodesession"
 )
 
 // nodeBoardPage renders the DePIN Edge Node Center (Overview tab).
@@ -21,50 +25,35 @@ func (a *app) nodeEarningsPage(c *ui.Context) {
 	a.nodeCenterView(c)
 }
 
-// nodeCenterView renders the unified 5-tab Node Center modeled after FlashMate Desktop & FlashVCP Cloud.
 func (a *app) nodeCenterView(c *ui.Context) {
 	top, bottom := a.insets(c)
-	p := a.pal
-
 	ui.Scroll(c.Key("node-center-container")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad-8, bottom+32, pagePad-8).Gap(14).Children(func() {
 		a.startMark(c)
 		defer a.endMark(c)
+		a.nodeCenterContent(c, false)
+	})
+}
 
-		// Top Header Row
-		ui.Row(c.Key("nc-header-bar")).AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Icon(c, iconServer).Size(22, 22).TextColor(p.accent)
-				ui.Text(c, "边缘节点中心").FontSize(20).FontWeight(700).TextColor(p.text)
-			})
-
-			if a.nodeTab != 0 {
-				ui.Text(c, "演示数据 · 与当前节点会话无关").FontSize(12).TextColor(p.muted)
-			}
-
-			ui.Spacer(c)
-
-			// Refresh State Button
-			refreshBtn := pillButton(c.Key("nc-refresh"), iconReload, "刷新探针", p.hover, p.text).
-				Border(1, p.hairline)
-			if refreshBtn.Clicked() {
-				a.refreshNodeAgentProbe()
-			}
-		})
-
-		// 5 Top Navigation Tabs: 概览 (Overview), 环境健康 (Environment), 共享策略 (Sharing), 资产收益 (Assets), 任务账单 (Tasks)
+func (a *app) nodeCenterContent(c *ui.Context, standalone bool) {
+	p := a.pal
+	ui.Column(c.Key("node-center-content")).Gap(14).Children(func() {
 		tabs := []struct {
 			name string
 			icon *ui.SVG
 		}{
 			{"运行概览", iconServer},
-			{"环境健康 (12项)", iconCheck},
+			{"环境健康", iconCheck},
 			{"共享策略与存储", iconFolder},
 			{"资产与收益 (XFB)", iconCoins},
 			{"云端任务账单", iconNetwork},
+			{"诊断", iconReload},
 		}
 
-		ui.Row(c.Key("nc-tab-bar")).Gap(8).Children(func() {
+		ui.Row(c.Key("nc-tab-bar")).Wrap().Gap(8).Children(func() {
 			for i, t := range tabs {
+				if standalone && i >= 2 && i <= 4 {
+					continue
+				}
 				tabIdx := i
 				active := a.nodeTab == tabIdx
 				btn := pillButton(c.Key(fmt.Sprintf("nc-tab-%d", i)), t.icon, t.name, p.hover, p.text)
@@ -79,7 +68,9 @@ func (a *app) nodeCenterView(c *ui.Context) {
 			}
 		})
 
-		// Active Tab Content
+		if a.nodeTab >= 2 && a.nodeTab <= 4 {
+			ui.Text(c, "演示数据 · 与当前节点会话无关").FontSize(12).TextColor(p.muted)
+		}
 		switch a.nodeTab {
 		case 1:
 			a.nodeEnvironmentTab(c)
@@ -89,14 +80,20 @@ func (a *app) nodeCenterView(c *ui.Context) {
 			a.nodeAssetsTab(c)
 		case 4:
 			a.nodeTaskHistoryTab(c)
+		case 5:
+			a.nodeDiagnosticsTab(c)
 		default:
-			a.nodeOverviewTab(c)
+			a.nodeServiceView(c)
 		}
 	})
 }
 
-func (a *app) nodeOverviewTab(c *ui.Context) {
-	a.nodeServiceView(c)
+func (a *app) nodeDiagnosticsTab(c *ui.Context) {
+	if dir := a.getNodeService().trialDir; filepath.IsAbs(dir) {
+		a.drawNodeRTCTrial(c, dir)
+		return
+	}
+	ui.Text(c, "当前没有准备好的异网测试。").FontSize(13).TextColor(a.pal.muted)
 }
 
 func (a *app) nodeMetricCard(c *ui.Context, label, val, sub string, icon *ui.SVG, iconColor ui.Color) {
@@ -117,73 +114,68 @@ func (a *app) nodeMetricCard(c *ui.Context, label, val, sub string, icon *ui.SVG
 
 // nodeEnvironmentTab renders Tab 1: 12-Probe Environment Health Check (GuidedEnvironment.tsx).
 func (a *app) nodeEnvironmentTab(c *ui.Context) {
-	p := a.pal
-
-	probes := []struct {
-		key   string
-		label string
-		desc  string
-		val   string
-	}{
-		{"network", "网络网关连通性", "IPv4/IPv6 外网访问畅通，DNS 解析正常", "已连接 (100% 可靠)"},
-		{"direct", "直连打洞与 NAT 类型", "Full Cone NAT 优质对等打洞能力", "Full Cone 极佳"},
-		{"upload", "实测上行带宽", "满足 FlashMate 边缘节点最低 10 Mbps 门槛", "实测 48.6 Mbps (优秀)"},
-		{"latency", "往返时延 (RTT)", "至 FlashVCP Cloud 核心节点网络延迟", "14 ms (低延迟)"},
-		{"stability", "连接稳定性", "会话内掉线监控与心跳保活率", "0 次中断 · 99.98%"},
-		{"configuration", "调度策略合规", "共享计划与带宽上限配置合规", "24/7 全天候持续调度"},
-		{"cpu", "CPU 核心与可用算力", "多核并发处理与切片加解密负载", "8 核心可用 (负载 12%)"},
-		{"disk", "磁盘读写吞吐", "高速 NVMe/SATA 连续读写效能", "顺序读 3200 MB/s"},
-		{"directory", "共享存储目录权限", "分片存储盘读写与持久化权限", "I:\\FlashMedia (可读写)"},
-		{"power", "电源供电接入", "检测是否接入 AC 稳定交流电源", "交流电源已接入"},
-		{"version", "协议与 Agent 版本", "Edge Node Protocol 握手协议版本", "EdgeMesh v1.0.4"},
-		{"sleep", "系统防休眠策略", "分发期间后台保活防止掉线", "唤醒策略已生效"},
-	}
-
-	ui.Column(c.Key("tab-environment")).Gap(14).Children(func() {
-		// Summary Banner
-		ui.Box(c.Key("env-banner")).Radius(12).Background(p.card).
-			Border(1, p.hairline).Padding(16, 20, 16, 20).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Icon(c, iconCheck).Size(18, 18).TextColor(ui.Hex("#10b981"))
-						ui.Text(c, "环境体检全部通过 · 具备最佳边缘分发能力").
-							FontSize(15).FontWeight(700).TextColor(p.text)
-					})
-					ui.Text(c, "已通过 12 项硬件、网络与系统环境指标探针检测，网络贡献度系数 1.25x 加成。").
-						FontSize(12.5).TextColor(p.muted)
-				})
-				ui.Spacer(c)
-				recheckBtn := pillButton(c.Key("btn-recheck"), iconReload, "重新体检", p.accent, p.onAccent)
-				if recheckBtn.Clicked() {
-					a.nodeTodayTrafficGB += 0.1
-				}
-			})
+	p := a.getNodeService()
+	pal := a.pal
+	ui.Column(c.Key("tab-environment")).Gap(12).Children(func() {
+		ui.Row(c.Key("environment-actions")).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Text(c, "Agent 本机环境").FontSize(17).FontWeight(700).TextColor(pal.text)
+			ui.Button(c.Key("environment-check"), "检测本机环境").
+				Disabled(p.busy != "" || !nodesession.Available).
+				OnClick(func() { a.runNodeAction("environment") })
 		})
-
-		// 12 Probe Cards (2 Columns Grid)
-		ui.Row(c.Key("probes-grid")).Wrap().Gap(12).Children(func() {
-			for _, probe := range probes {
-				item := probe
-				ui.Box(c.Key("probe-"+item.key)).Width(380).Radius(10).
-					Background(p.card).Border(1, p.hairline).Padding(12, 16, 12, 16).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(22, 22).Radius(11).Background(ui.RGBA(16, 185, 129, 0.15)).
-							Center().Margin(0, 10, 0, 0).Children(func() {
-							ui.Icon(c, iconCheck).Size(13, 13).TextColor(ui.Hex("#10b981"))
-						})
-						ui.Column(c).Grow(1).Gap(2).Children(func() {
-							ui.Row(c).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, item.label).FontSize(13).FontWeight(600).TextColor(p.text)
-								ui.Spacer(c)
-								ui.Text(c, item.val).FontSize(11.5).FontWeight(600).TextColor(ui.Hex("#10b981"))
-							})
-							ui.Text(c, item.desc).FontSize(11.5).TextColor(p.muted)
-						})
-					})
-				})
+		if !nodesession.Available {
+			ui.Text(c, "本构建未启用节点 SDK。").TextColor(pal.muted)
+			return
+		}
+		if p.busy != "" {
+			ui.Text(c, p.busy).TextColor(pal.muted)
+			return
+		}
+		if p.environmentError != "" {
+			ui.Text(c, "环境检测失败 · "+p.environmentError).TextColor(pal.text).Selectable()
+			return
+		}
+		if p.agentExe != strings.TrimSpace(p.exe) || p.agentDir != strings.TrimSpace(p.root) {
+			ui.Text(c, "请先在运行概览确认 Agent 和状态目录，再开始检测。").TextColor(pal.muted)
+			return
+		}
+		report := p.environment
+		if report.ObservedAt.IsZero() {
+			ui.Text(c, "尚未检测。").TextColor(pal.muted)
+			return
+		}
+		if remaining := time.Until(report.ValidUntil); remaining > 0 {
+			c.After(remaining)
+		} else {
+			ui.Text(c, "检测结果已过期，请重新检测。").TextColor(pal.muted)
+			return
+		}
+		ui.Text(c, "检测时间 "+report.ObservedAt.Local().Format("2006-01-02 15:04:05")).
+			FontSize(12).TextColor(pal.muted)
+		for _, item := range []struct{ key, label string }{
+			{"network", "网络接口"}, {"configuration", "共享策略"}, {"cpu", "CPU"},
+			{"disk", "可用空间"}, {"directory", "状态目录"}, {"power", "电源"},
+			{"version", "Agent 版本"}, {"sleep", "共享唤醒状态"},
+		} {
+			entry := report.Checks[item.key]
+			state := "未测"
+			switch entry.State {
+			case "passed":
+				state = "通过"
+			case "attention":
+				state = "需处理"
 			}
-		})
+			value := state
+			if entry.Detail != "" {
+				value += " · " + entry.Detail
+			}
+			ui.Row(c.Key(item.key)).Wrap().Gap(8).Children(func() {
+				ui.Text(c, item.label).Width(102).FontSize(13).TextColor(pal.text)
+				ui.Text(c, value).FontSize(13).TextColor(pal.muted).Selectable()
+			})
+		}
+		ui.Text(c, "公网 NAT、实测上行和往返时延以独立的云端连通性验证为准。").
+			FontSize(12).TextColor(pal.muted)
 	})
 }
 
@@ -217,36 +209,36 @@ func (a *app) nodeSharingTab(c *ui.Context) {
 					{50, "极客挡 (50 Mbps)", "大带宽专享，高速对等网"},
 				}
 
-					ui.Row(c.Key("bw-presets")).Gap(10).Children(func() {
-						for _, pr := range presets {
-							preset := pr
-							active := a.nodeUploadCapMbps == preset.mbps
-							btn := ui.ButtonBase(c.Key(fmt.Sprintf("preset-%d", preset.mbps))).
-								Grow(1).Radius(8).Padding(12, 14, 12, 14).FocusRing(false)
+				ui.Row(c.Key("bw-presets")).Gap(10).Children(func() {
+					for _, pr := range presets {
+						preset := pr
+						active := a.nodeUploadCapMbps == preset.mbps
+						btn := ui.ButtonBase(c.Key(fmt.Sprintf("preset-%d", preset.mbps))).
+							Grow(1).Radius(8).Padding(12, 14, 12, 14).FocusRing(false)
 
-							bg := p.bg
-							borderColor := p.hairline
-							if active {
-								bg = p.accent.Alpha(0.08)
-								borderColor = p.accent
-							} else if btn.Hovered() {
-								bg = p.hover
-							}
-							btn.Background(bg).Border(1, borderColor)
-
-							btn.Children(func() {
-								ui.Column(c).Gap(3).Children(func() {
-									ui.Text(c, preset.label).FontSize(13).FontWeight(700).
-										TextColor(map[bool]ui.Color{true: p.accent, false: p.text}[active])
-									ui.Text(c, preset.desc).FontSize(11).TextColor(p.faint)
-								})
-							})
-
-							if btn.Clicked() {
-								a.nodeUploadCapMbps = preset.mbps
-							}
+						bg := p.bg
+						borderColor := p.hairline
+						if active {
+							bg = p.accent.Alpha(0.08)
+							borderColor = p.accent
+						} else if btn.Hovered() {
+							bg = p.hover
 						}
-					})
+						btn.Background(bg).Border(1, borderColor)
+
+						btn.Children(func() {
+							ui.Column(c).Gap(3).Children(func() {
+								ui.Text(c, preset.label).FontSize(13).FontWeight(700).
+									TextColor(map[bool]ui.Color{true: p.accent, false: p.text}[active])
+								ui.Text(c, preset.desc).FontSize(11).TextColor(p.faint)
+							})
+						})
+
+						if btn.Clicked() {
+							a.nodeUploadCapMbps = preset.mbps
+						}
+					}
+				})
 			})
 		})
 
@@ -372,12 +364,12 @@ func (a *app) nodeAssetsTab(c *ui.Context) {
 					{"FlashMusic 发烧音质月度权益包", "¥20.00", "10.0 XFB", "2026-11-30", "可用"},
 				}
 
-					ui.Row(c.Key("coupons-row")).Gap(12).Children(func() {
-						for _, cp := range coupons {
-							coupon := cp
-							ui.Box(c.Key("cp-"+coupon.title)).Grow(1).Radius(8).
-								Background(p.bg).Border(1, p.hairline).Padding(12, 16, 12, 16).Children(func() {
-								ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key("coupons-row")).Gap(12).Children(func() {
+					for _, cp := range coupons {
+						coupon := cp
+						ui.Box(c.Key("cp-"+coupon.title)).Grow(1).Radius(8).
+							Background(p.bg).Border(1, p.hairline).Padding(12, 16, 12, 16).Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Children(func() {
 								ui.Column(c).Gap(2).Children(func() {
 									ui.Text(c, coupon.title).FontSize(13).FontWeight(600).TextColor(p.text)
 									ui.Text(c, fmt.Sprintf("支持质押储备: %s · 有效期至: %s", coupon.xfbBack, coupon.expiry)).
@@ -607,13 +599,13 @@ func (a *app) voiceRoomPage(c *ui.Context) {
 	p := a.pal
 
 	type VoiceRoom struct {
-		ID      string
-		Title   string
-		Topic   string
-		Host    string
-		Seats   int
-		Online  int
-		Tag     string
+		ID     string
+		Title  string
+		Topic  string
+		Host   string
+		Seats  int
+		Online int
+		Tag    string
 	}
 
 	vrooms := []VoiceRoom{
@@ -706,4 +698,3 @@ func (a *app) voiceRoomPage(c *ui.Context) {
 		})
 	})
 }
-

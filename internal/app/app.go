@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
-	"netease-music-mygo/internal/nodeagent"
 	"netease-music-mygo/internal/player"
 	"netease-music-mygo/internal/source"
 	"netease-music-mygo/internal/vcp"
@@ -264,16 +263,11 @@ type app struct {
 			stationBridge        *stationOriginBridge
 
 		// 边缘节点 (Cloud Node) 状态 - 对齐 FlashMate 桌面端与 FlashVCP Cloud 模型
-		nodeAgentMgr        *nodeagent.Manager
-		nodeActive          bool      // 边缘节点运行状态: running / paused
-		nodeStatus          string    // "running", "waiting", "draining", "paused", "offline"
 		nodeCreditTier      string    // AAA / AA / B / probation
-		nodeID              string    // 节点唯一身份 ID (如 fm-node-cn-8f4b)
 		nodeSessionStart    time.Time // 当前会话启动时间
 		nodeUploadSpeed     float64   // 实时上传速率 (MB/s)
 		nodeDownloadSpeed   float64   // 实时下载速率 (MB/s)
 		nodeUploadCapMbps   int       // 用户设置的最大上传带宽限制 (10~1000 Mbps)
-		nodeTodayTrafficGB  float64   // 今日上行贡献流量 (GB)
 		nodeCachedBytes     int64     // 已缓存切片容量
 		nodeTotalQuotaBytes int64     // 存储配额总量
 		nodeEarnedXFB       float64   // 累计赚取 XFB 资产
@@ -283,7 +277,7 @@ type app struct {
 		nodeScheduleMode    string    // "continuous", "manual", "scheduled"
 		nodeWakeOnShare     bool      // 共享时阻止系统休眠
 		nodePauseOnBattery  bool      // 电池供电时自动暂停
-		nodeTab             int       // 0: 概览, 1: 环境检测, 2: 共享配置, 3: 收益与优惠券, 4: 任务记录
+		nodeTab             int       // 概览、环境检测、共享配置、收益、任务记录、诊断
 
 		// 音乐视界 5 大频道 (对齐手机端)
 		swipeSpin              spinState
@@ -485,15 +479,11 @@ func Run() error {
 			dramaAutoNext:       true,
 			dramaMiniPiP:        false,
 		dramaLastEpisodeMap: make(map[string]int),
-			nodeActive:          false,
-			nodeStatus:          "paused",
 			nodeCreditTier:      "待评估",
-			nodeID:              "未连接节点",
 			nodeSessionStart:    time.Now(),
 			nodeUploadSpeed:     0.0,
 			nodeDownloadSpeed:   0.0,
 			nodeUploadCapMbps:   35,
-			nodeTodayTrafficGB:  0.0,
 			nodeCachedBytes:     0,
 			nodeTotalQuotaBytes: 100 * 1024 * 1024 * 1024,
 			nodeEarnedXFB:       0.0,

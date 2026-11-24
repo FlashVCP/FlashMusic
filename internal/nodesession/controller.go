@@ -15,13 +15,13 @@ import (
 )
 
 type Controller struct {
-	exe, root string
-	open      func(context.Context, string, string) (agent, error)
-	life      context.Context
-	end       context.CancelFunc
-	op        sync.Mutex   // serializes ownership transfers, including the health reader
-	mu        sync.RWMutex // only the public projection
-	st        Status
+	exe, root          string
+	open               func(context.Context, string, string) (agent, error)
+	life               context.Context
+	end                context.CancelFunc
+	op                 sync.Mutex   // serializes ownership transfers, including the health reader
+	mu                 sync.RWMutex // only the public projection
+	st                 Status
 	active             agent
 	sharing            *session
 	stopWatch          context.CancelFunc
@@ -40,11 +40,16 @@ func (c *Controller) Status() Status {
 		s.Eligibility = "EXPIRED"
 		s.Reasons = ""
 	}
-	if s.Stage == "SHARING" && !s.validUntil.After(time.Now()) {
+	now := time.Now()
+	if s.Stage == "SHARING" && !s.validUntil.After(now) {
 		s.Stage = "DISCONNECTED"
+		s.RuntimeState = ""
 		s.LeaseID = ""
 		s.SessionID = ""
 		s.Error = "NODE_RUNTIME_OBSERVATION_EXPIRED"
+		if !s.leaseUntil.IsZero() && !s.leaseUntil.After(now) {
+			s.Error = "NODE_RUNTIME_LEASE_EXPIRED"
+		}
 	}
 	return s
 }
@@ -62,19 +67,25 @@ func (c *Controller) report(err error) error {
 
 // A caller deadline cancels one operation, never the successfully started child.
 func (c *Controller) operation(ctx context.Context, fn func(context.Context) error) error {
+	return c.withAgent(ctx, func(ctx context.Context) error {
+		return c.report(fn(ctx))
+	})
+}
+
+func (c *Controller) withAgent(ctx context.Context, fn func(context.Context) error) error {
 	c.op.Lock()
 	defer c.op.Unlock()
 	if c.life.Err() != nil {
-		return c.report(errors.New("NODE_CONTROLLER_CLOSED"))
+		return errors.New("NODE_CONTROLLER_CLOSED")
 	}
 	ctx, done := context.WithTimeout(ctx, 2*time.Minute)
 	defer done()
 	stop := context.AfterFunc(c.life, done)
 	defer stop()
 	if err := ctx.Err(); err != nil {
-		return c.report(err)
+		return err
 	}
-	return c.report(fn(ctx))
+	return fn(ctx)
 }
 func (c *Controller) retire() error {
 	if c.stopWatch != nil {
@@ -465,6 +476,7 @@ func (c *Controller) refresh(ctx context.Context) error {
 func (c *Controller) disconnect(err error) error {
 	st := c.Status()
 	st.Stage = "DISCONNECTED"
+	st.RuntimeState = ""
 	st.SessionID = ""
 	st.LeaseID = ""
 	st.Error = err.Error()
@@ -525,6 +537,7 @@ func (c *Controller) stop(ctx context.Context) error {
 	}
 	st.SessionID = ""
 	st.LeaseID = ""
+	st.RuntimeState = ""
 	err = errors.Join(err, c.retire())
 	if err != nil {
 		st.Stage = "DISCONNECTED"

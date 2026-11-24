@@ -16,7 +16,7 @@ import (
 // RunNodeCenter opens only the local node controls. Starting the music shell
 // would also initialize its player, catalogue, updater and online services.
 func RunNodeCenter() error {
-	a := &app{}
+	a := &app{settings: loadSettings()}
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title: "FlashMusic · 节点服务", Width: 760, Height: 620,
@@ -38,6 +38,10 @@ type nodeServicePanel struct {
 	ctx                context.Context
 	cancel             context.CancelFunc
 	busy, message      string
+	environment        nodesession.EnvironmentReport
+	environmentError   string
+	trialDir           string
+	trialMessage       string
 }
 
 func (a *app) showingNodeService() bool {
@@ -57,8 +61,13 @@ func (a *app) getNodeService() *nodeServicePanel {
 			}
 		}
 		ctx, cancel := context.WithCancel(context.Background())
+		exe := strings.TrimSpace(os.Getenv("FLASHMUSIC_NODE_AGENT_EXE"))
+		if exe == "" {
+			exe = strings.TrimSpace(a.settings.EdgeNodeCustomPath)
+		}
 		a.nodeService = &nodeServicePanel{
-			exe: os.Getenv("FLASHMUSIC_NODE_AGENT_EXE"), root: root, workload: nodesession.SegmentCache, ctx: ctx, cancel: cancel,
+			exe: exe, root: root, workload: nodesession.SegmentCache, ctx: ctx, cancel: cancel,
+			trialDir: strings.TrimSpace(os.Getenv("FLASHMUSIC_RTC_TRIAL_DIR")),
 		}
 	}
 	return a.nodeService
@@ -79,8 +88,8 @@ func (a *app) closeNodeService() {
 
 func (a *app) nodeCenterWindowView(c *ui.Context) {
 	a.pal = paletteFor(c.Theme())
-	ui.Scroll(c.Key("node-window")).Fill().Background(a.pal.bg).Padding(24).Children(func() {
-		a.nodeServiceView(c)
+	ui.Scroll(c.Key("node-window")).Fill().Background(a.pal.bg).Padding(24).Gap(14).Children(func() {
+		a.nodeCenterContent(c, true)
 	})
 }
 
@@ -89,7 +98,7 @@ func (a *app) nodeServiceView(c *ui.Context) {
 	status := nodesession.Status{Stage: "IDLE"}
 	if p.controller != nil && p.agentExe == strings.TrimSpace(p.exe) && p.agentDir == strings.TrimSpace(p.root) {
 		status = p.controller.Status()
-		if status.Stage == "SHARING" || status.Eligibility == "ELIGIBLE" || status.Eligibility == "INELIGIBLE" || status.Error == "NODE_RUNTIME_OBSERVATION_EXPIRED" || p.busy != "" {
+		if status.Stage == "SHARING" || status.Eligibility == "ELIGIBLE" || status.Eligibility == "INELIGIBLE" || p.busy != "" {
 			// Host exit, revocation and lease renewal happen off the UI thread.
 			c.After(time.Second)
 		}
@@ -213,8 +222,20 @@ func nodeStageText(s nodesession.Status) string {
 		if s.SessionID == "" || s.LeaseID == "" {
 			return "未确认共享会话与租约"
 		}
-		return "正在共享 · SHARING"
+		switch s.RuntimeState {
+		case "WAITING":
+			return "待接单 · WAITING"
+		case "RUNNING":
+			return "正在执行 · RUNNING"
+		}
+		return "共享会话已确认 · SHARING"
 	case "DISCONNECTED":
+		switch s.Error {
+		case "NODE_RUNTIME_LEASE_EXPIRED":
+			return "共享租约已过期"
+		case "NODE_RUNTIME_OBSERVATION_EXPIRED":
+			return "节点运行状态已过期"
+		}
 		return "连接已断开 · DISCONNECTED"
 	case "ERROR":
 		return "节点操作失败 · ERROR"
@@ -229,15 +250,22 @@ func (a *app) runNodeAction(action string) {
 		return
 	}
 	exe, root := strings.TrimSpace(p.exe), strings.TrimSpace(p.root)
+	reject := func(message string) {
+		if action == "environment" {
+			p.environmentError = message
+		} else {
+			p.message = message
+		}
+	}
 	switch {
 	case !filepath.IsAbs(exe):
-		p.message = "请填写 Agent 可执行文件的绝对路径。"
+		reject("请填写 Agent 可执行文件的绝对路径。")
 		return
 	case !filepath.IsAbs(root):
-		p.message = "请填写绝对路径的节点状态目录。"
+		reject("请填写绝对路径的节点状态目录。")
 		return
 	case action == "apply" && (strings.TrimSpace(p.username) == "" || p.password == ""):
-		p.message = "请填写节点账号和密码。"
+		reject("请填写节点账号和密码。")
 		return
 	}
 	var previous *nodesession.Controller
@@ -245,10 +273,13 @@ func (a *app) runNodeAction(action string) {
 		previous = p.controller
 		p.controller = nodesession.New(exe, root)
 		p.agentExe, p.agentDir = exe, root
+		p.environment = nodesession.EnvironmentReport{}
+		p.environmentError = ""
 	}
 	ctrl := p.controller
 	p.message = ""
 	var run func(context.Context) error
+	var environment nodesession.EnvironmentReport
 	switch action {
 	case "apply":
 		username, password, workload := strings.TrimSpace(p.username), p.password, p.workload
@@ -264,8 +295,18 @@ func (a *app) runNodeAction(action string) {
 	case "stop":
 		p.busy = "正在停止节点…"
 		run = ctrl.Stop
+	case "environment":
+		p.busy = "正在读取 Agent 环境检测…"
+		p.environmentError = ""
+		run = func(ctx context.Context) error {
+			var err error
+			environment, err = ctrl.InspectEnvironment(ctx)
+			return err
+		}
 	}
-	p.password = ""
+	if action != "environment" {
+		p.password = ""
+	}
 	go func() {
 		if previous != nil {
 			previous.Close()
@@ -276,6 +317,13 @@ func (a *app) runNodeAction(action string) {
 				return
 			}
 			p.busy = ""
+			if action == "environment" {
+				p.environment = environment
+				if err != nil {
+					p.environmentError = err.Error()
+				}
+				return
+			}
 			if err != nil {
 				p.message = err.Error()
 			}

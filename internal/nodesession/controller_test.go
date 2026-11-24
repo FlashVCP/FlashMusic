@@ -244,6 +244,39 @@ func TestFirstAdmissionProofMismatch(t *testing.T) {
 	}
 }
 
+// An anonymous environment check owns only a short-lived Agent and leaves sharing idle.
+func TestNodeInspectEnvironmentAnonymous(t *testing.T) {
+	c, a := testController(t, "APPROVED")
+	before := c.Status()
+	report, err := c.InspectEnvironment(t.Context())
+	if err != nil || report.Checks["network"].State != "passed" || report.Checks["upload"].State != "" {
+		t.Fatalf("unexpected local evidence: %+v, %v", report, err)
+	}
+	if !a.closed || a.login || a.started || a.claimMode != "" || c.Status() != before {
+		t.Fatalf("local inspection changed the node session: %+v", c.Status())
+	}
+}
+
+// Checking the environment of a sharing node retains its Agent, grant and runtime state.
+func TestNodeInspectEnvironmentKeepsSharing(t *testing.T) {
+	c, a := testController(t, "APPROVED")
+	if err := c.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	before := c.Status()
+	if before.RuntimeState != "WAITING" {
+		t.Fatalf("waiting and executing are distinct: %+v", before)
+	}
+	a.badPreflight = true
+	report, err := c.InspectEnvironment(t.Context())
+	if err != nil || report.Checks["disk"].State != "" {
+		t.Fatalf("incomplete observation must remain visible: %+v, %v", report, err)
+	}
+	if a.closed || !a.started || c.Status() != before {
+		t.Fatalf("environment inspection interrupted sharing: %+v", c.Status())
+	}
+}
+
 type fixtureAgent struct {
 	capability, claimMode                                                         string
 	reads                                                                         int

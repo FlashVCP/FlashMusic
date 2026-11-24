@@ -1,12 +1,5 @@
 package app
 
-import (
-	"context"
-	"time"
-
-	"netease-music-mygo/internal/nodeagent"
-)
-
 // NodeCloudBillingState 对齐 flashmate-cloud 的 settlement-pilot 账本与收益模型
 type NodeCloudBillingState struct {
 	TotalXFBEarned   float64 `json:"totalXfbEarned"`   // 累计收益 XFB
@@ -24,71 +17,6 @@ type NodeCouponVoucher struct {
 	XFBReserve string `json:"xfbReserve"`
 	ExpiryDate string `json:"expiryDate"`
 	StatusTag  string `json:"statusTag"`
-}
-
-// initNodeAgentState 初始化边缘节点真实控制器与状态
-func (a *app) initNodeAgentState() {
-	if a.nodeAgentMgr == nil {
-		a.nodeAgentMgr = nodeagent.NewManager(nodeagent.Config{
-			ExecutablePath:    a.settings.EdgeNodeCustomPath,
-			HostVersion:       "0.1.0",
-			EcosystemSourceID: "flashmusic",
-			ChannelID:         "desktop",
-		})
-	}
-	a.syncNodeAgentDisplay()
-}
-
-// syncNodeAgentDisplay 将 nodeagent.Manager 和真实云端状态同步到 UI 绑定的字段
-func (a *app) syncNodeAgentDisplay() {
-	if a.nodeAgentMgr == nil {
-		return
-	}
-	st := a.nodeAgentMgr.GetStatus()
-	if st.Active {
-		a.nodeActive = true
-		a.nodeStatus = "running"
-	} else if a.settings.EdgeNodeEnabled {
-		a.nodeActive = false
-		a.nodeStatus = "waiting"
-	} else {
-		a.nodeActive = false
-		a.nodeStatus = "paused"
-	}
-
-	if st.LastError != "" {
-		a.nodeStatus = "error"
-	}
-}
-
-// refreshNodeAgentProbe 手动触发真实探针检测
-func (a *app) refreshNodeAgentProbe() {
-	if a.nodeAgentMgr == nil {
-		a.initNodeAgentState()
-	}
-
-	a.nodeStatus = "waiting"
-	a.redraw()
-
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		receipt, err := a.nodeAgentMgr.ProbeHandshake(ctx)
-		a.post(func() {
-			if err != nil {
-				// 记录真实探测结果
-				a.nodeStatus = "paused"
-			} else {
-				a.nodeActive = true
-				a.nodeStatus = "running"
-				if receipt.InitializeReply.ID != "" {
-					a.nodeID = receipt.InitializeReply.ID
-				}
-			}
-			a.redraw()
-		})
-	}()
 }
 
 // loadCloudBillingData 从云端账本加载真实收益和优惠券明细
