@@ -371,6 +371,19 @@ func saveDramaCoverToDisk(id int64, data []byte) {
 
 // GetDramaCoverPath returns local file path of a drama cover if present and valid.
 func GetDramaCoverPath(id int64) string {
+	return findDramaCoverPath(id, true)
+}
+
+// GetCachedDramaCoverBytes reads existing disk artwork without resolving a remote URL.
+func GetCachedDramaCoverBytes(id int64) ([]byte, error) {
+	path := findDramaCoverPath(id, false)
+	if path == "" {
+		return nil, os.ErrNotExist
+	}
+	return os.ReadFile(path)
+}
+
+func findDramaCoverPath(id int64, removeInvalid bool) string {
 	candidatePaths := []string{
 		filepath.Join(getLocalAppCoversDir(), fmt.Sprintf("drama_%d.jpg", id)),
 		fmt.Sprintf(`D:\FlashMedia\dramas\covers\%d.jpg`, id),
@@ -384,8 +397,10 @@ func GetDramaCoverPath(id int64) string {
 			if fi.Size() > 1024 {
 				return p
 			}
-			// 自动清理小于 1KB 的损坏占位文件
-			_ = os.Remove(p)
+			if removeInvalid {
+				// 自动清理小于 1KB 的损坏占位文件
+				_ = os.Remove(p)
+			}
 		}
 	}
 	return ""

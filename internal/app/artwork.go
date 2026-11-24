@@ -136,6 +136,16 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 // frame that first shows it, and the smaller copies it shows from there.
 const artRelease = 2 * time.Second
 
+const cachedDramaCoverPrefix = "flashmusic://drama-cover-cache/"
+
+func readCachedDramaCover(url string) ([]byte, error) {
+	id, err := strconv.ParseInt(strings.TrimPrefix(url, cachedDramaCoverPrefix), 10, 64)
+	if err != nil || id <= 0 {
+		return nil, os.ErrNotExist
+	}
+	return vcp.GetCachedDramaCoverBytes(id)
+}
+
 // loadArt fetches the cover at url, as a bitmap to draw and an image to
 // measure.
 func loadArt(url string) (*ui.Bitmap, image.Image, error) {
@@ -158,6 +168,13 @@ func loadArt(url string) (*ui.Bitmap, image.Image, error) {
 				return decodeArt(data)
 			}
 		}
+	}
+	if strings.HasPrefix(url, cachedDramaCoverPrefix) {
+		data, err := readCachedDramaCover(url)
+		if err != nil {
+			return nil, nil, err
+		}
+		return decodeArt(data)
 	}
 	if strings.HasPrefix(url, "flashmusic://drama-cover/") {
 		idStr := strings.TrimPrefix(url, "flashmusic://drama-cover/")
@@ -234,6 +251,13 @@ func fetchImage(url string) (image.Image, error) {
 				return decodeImage(data)
 			}
 		}
+	}
+	if strings.HasPrefix(url, cachedDramaCoverPrefix) {
+		data, err := readCachedDramaCover(url)
+		if err != nil {
+			return nil, err
+		}
+		return decodeImage(data)
 	}
 	if strings.HasPrefix(url, "flashmusic://drama-cover/") {
 		idStr := strings.TrimPrefix(url, "flashmusic://drama-cover/")

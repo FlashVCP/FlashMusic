@@ -444,7 +444,20 @@ func resolveDramaCoverURL(drama *vcp.DramaItem) string {
 	if drama.CoverURL != "" && (strings.HasPrefix(drama.CoverURL, "http://") || strings.HasPrefix(drama.CoverURL, "https://")) {
 		return drama.CoverURL
 	}
+	if drama.CloudDramaID != "" && drama.LocalCoverPath == "" {
+		return cachedDramaCoverPrefix + strconv.FormatInt(drama.ID, 10)
+	}
 	return fmt.Sprintf("flashmusic://drama-cover/%d", drama.ID)
+}
+
+func dramaCatalogEpisodeLabel(drama *vcp.DramaItem) string {
+	if drama.AwaitingRelease {
+		return "待上线"
+	}
+	if drama.EpisodeCount > 0 {
+		return fmt.Sprintf("%d 集", drama.EpisodeCount)
+	}
+	return ""
 }
 
 // dramaHeroBanner renders a high-impact horizontal billboard for the top featured drama.
@@ -473,17 +486,16 @@ func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
 			// Info
 			ui.Column(c).Grow(1).Gap(8).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Box(c).Padding(3, 8, 3, 8).Radius(4).Background(p.accent).Children(func() {
-						ui.Text(c, "🔥 全网热播 TOP 1").FontSize(11).FontWeight(700).TextColor(p.onAccent)
-					})
 					if hero.Category != "" {
 						ui.Box(c).Padding(3, 8, 3, 8).Radius(4).Background(p.hover).Children(func() {
 							ui.Text(c, hero.Category).FontSize(11.5).TextColor(p.text)
 						})
 					}
-					ui.Box(c).Padding(3, 8, 3, 8).Radius(4).Background(p.bg).Border(1, p.hairline).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d 集全 · 1080P 超清", hero.EpisodeCount)).FontSize(11.5).TextColor(p.muted)
-					})
+					if label := dramaCatalogEpisodeLabel(hero); label != "" {
+						ui.Box(c).Padding(3, 8, 3, 8).Radius(4).Background(p.bg).Border(1, p.hairline).Children(func() {
+							ui.Text(c, label).FontSize(11.5).TextColor(p.muted)
+						})
+					}
 					ui.Box(c).Padding(3, 8, 3, 8).Radius(4).Background(p.press).Children(func() {
 						ui.Text(c, hero.Origin.OriginLabel()).FontSize(11).FontWeight(600).TextColor(p.accent)
 					})
@@ -547,21 +559,13 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 
 			// Top Badges
 			ui.Row(c).Absolute().Top(7).Left(7).Right(7).AlignItems(ui.Center).Children(func() {
-				// Left badge: HD
-				ui.Box(c).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
-					label := "1080P 超清"
-					if drama.RankingPosition > 0 {
-						label = fmt.Sprintf("第 %d 名", drama.RankingPosition)
-					}
-					ui.Text(c, label).FontSize(10).FontWeight(600).TextColor(white)
-				})
+				if drama.RankingPosition > 0 {
+					ui.Box(c).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
+						ui.Text(c, fmt.Sprintf("第 %d 名", drama.RankingPosition)).FontSize(10).FontWeight(600).TextColor(white)
+					})
+				}
 				ui.Spacer(c)
-				// Right badge: Total Episodes
-				if drama.AwaitingRelease || drama.RankingPosition == 0 || drama.EpisodeCount > 0 {
-					label := fmt.Sprintf("%d集全", drama.EpisodeCount)
-					if drama.AwaitingRelease {
-						label = "待上线"
-					}
+				if label := dramaCatalogEpisodeLabel(drama); label != "" {
 					ui.Box(c).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
 						ui.Text(c, label).FontSize(10).FontWeight(600).TextColor(white)
 					})
@@ -596,16 +600,12 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 					return
 				}
 				ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-						ui.Icon(c, iconPlay).Size(10, 10).TextColor(white.Alpha(0.9))
-						statLabel := "超清免费"
-						if drama.PlayCount > 0 {
-							statLabel = formatViews(drama.PlayCount)
-						} else if drama.EpisodeCount > 0 {
-							statLabel = fmt.Sprintf("%d 集全", drama.EpisodeCount)
-						}
-						ui.Text(c, statLabel).FontSize(10.5).FontWeight(600).TextColor(white)
-					})
+					if drama.PlayCount > 0 {
+						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+							ui.Icon(c, iconPlay).Size(10, 10).TextColor(white.Alpha(0.9))
+							ui.Text(c, formatViews(drama.PlayCount)).FontSize(10.5).FontWeight(600).TextColor(white)
+						})
+					}
 					ui.Spacer(c)
 					ui.Text(c, drama.Origin.OriginLabel()).FontSize(10).FontWeight(500).TextColor(white.Alpha(0.75))
 				})
@@ -676,8 +676,11 @@ func (a *app) dramaTheater(c *ui.Context) {
 
 			ui.Text(c, fmt.Sprintf("《%s》", drama.Title)).FontSize(17).FontWeight(700).TextColor(p.text)
 			ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.press).Children(func() {
-				ui.Text(c, fmt.Sprintf("第 %d 集 / 共 %d 集", currentEpNum, totalEp)).
-					FontSize(11.5).FontWeight(600).TextColor(p.accent)
+				label := fmt.Sprintf("第 %d 集", currentEpNum)
+				if drama.EpisodeCount > 0 {
+					label += fmt.Sprintf(" / 共 %d 集", drama.EpisodeCount)
+				}
+				ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(p.accent)
 			})
 
 			ui.Spacer(c)
@@ -806,7 +809,7 @@ func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, curren
 
 							ui.Text(c, fmt.Sprintf("《%s》第 %d 集 · 待起播", drama.Title, currentEpNum)).
 								FontSize(17).FontWeight(700).TextColor(white)
-							ui.Text(c, "1080P 超清 · 点击立即播放 (双击/F全屏 · 空格暂停 · 方向键快进切集)").
+							ui.Text(c, "点击立即播放 (双击/F全屏 · 空格暂停 · 方向键快进切集)").
 								FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.75))
 						})
 					})
@@ -910,7 +913,9 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Icon(c, iconClapperboard).Size(16, 16).TextColor(p.accent)
 					ui.Text(c, "正片选集").FontSize(14).FontWeight(700).TextColor(p.text)
-					ui.Text(c, fmt.Sprintf("(共%d集)", totalEp)).FontSize(12).TextColor(p.muted)
+					if drama.EpisodeCount > 0 {
+						ui.Text(c, fmt.Sprintf("(共%d集)", drama.EpisodeCount)).FontSize(12).TextColor(p.muted)
+					}
 				})
 				ui.Spacer(c)
 
