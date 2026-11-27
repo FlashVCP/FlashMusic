@@ -181,46 +181,72 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 	submitted := nodeApplicationSubmitted(status)
 	disabled := p.busy != "" || (!nodesession.Available && p.activeIdentity == nil)
 
-	ui.Column(c.Key("node-service")).Gap(16).Children(func() {
-		// 1. 顶部 Header 栏
+	ui.Column(c.Key("node-service")).Gap(14).Children(func() {
+		// 1. 顶部 Header 栏与现代大厂药丸分栏
 		ui.Row(c.Key("ns-header")).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, "节点服务").FontSize(24).FontWeight(800).TextColor(pal.text)
-				ui.Text(c, "首次使用请选择业务并提交申请。已有绑定请使用原状态目录，读取云端审核结果。").FontSize(13).TextColor(pal.muted)
+			ui.Column(c).Gap(2).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, "节点服务").FontSize(22).FontWeight(800).TextColor(pal.text)
+					ui.Box(c).Padding(2, 7, 2, 7).Radius(6).Background(pal.hover).Border(1, pal.hairline).Children(func() {
+						ui.Text(c, "v0.2.0 DePIN").FontSize(10.5).FontWeight(600).TextColor(pal.accent)
+					})
+				})
+				ui.Text(c, "去中心化主权节点驾驶舱 · 流量贡献实时结算与资产上链中枢").FontSize(12).TextColor(pal.muted)
 			})
 			ui.Spacer(c)
 
+			// 顶部大厂药丸导航胶囊 (SaaS Pill Navigation)
+			ui.Row(c.Key("top-nav-pills")).Padding(3, 4, 3, 4).Radius(20).Background(pal.hover).Border(1, pal.hairline).Gap(4).Children(func() {
+				pillBtn := func(label string, active bool) {
+					bg := ui.RGBA(0, 0, 0, 0)
+					txtCol := pal.muted
+					if active {
+						bg = pal.card
+						txtCol = pal.text
+					}
+					ui.Box(c).Padding(5, 12, 5, 12).Radius(16).Background(bg).Children(func() {
+						ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(txtCol)
+					})
+				}
+				pillBtn("节点总览", true)
+				pillBtn("主权身份", false)
+				pillBtn("GoodPay 账本", false)
+				pillBtn("调度诊断", false)
+			})
+
+			ui.Spacer(c).Width(12)
+
 			// 高级配置切换按钮
-			advBtn := ui.ButtonBase(c.Key("toggle-adv-cfg-btn")).Padding(7, 14, 7, 14).Radius(8).
+			advBtn := ui.ButtonBase(c.Key("toggle-adv-cfg-btn")).Padding(6, 12, 6, 12).Radius(8).
 				Background(pal.hover).Border(1, pal.hairline).Label("高级配置")
 			advBtn.Children(func() {
-				label := "⚙️ 高级配置 (网络业务/目录)"
+				label := "⚙️ 高级配置"
 				if p.showAdvancedConfig {
-					label = "收起高级配置 ˄"
+					label = "收起配置 ˄"
 				}
-				ui.Text(c, label).FontSize(12).TextColor(pal.text)
+				ui.Text(c, label).FontSize(11.5).TextColor(pal.text)
 			})
 			if advBtn.Clicked() {
 				p.showAdvancedConfig = !p.showAdvancedConfig
 			}
 		})
 
-		// 2. 双栏大厂驾驶舱布局 (Left: 主权身份卡 & 备份 | Right: 运行总控与收益账本)
-		ui.Row(c.Key("ns-main-row")).Gap(18).AlignItems(ui.Start).Children(func() {
-			// ================== 左栏：主权身份与数字卡片备份 (340px) ==================
-			ui.Column(c.Key("ns-left-col")).Width(340).Gap(14).Children(func() {
+		// 2. 大厂多卡片网格驾驶舱布局 (现代 Clean SaaS 卡片系统)
+		ui.Row(c.Key("ns-main-row")).Gap(14).AlignItems(ui.Start).Children(func() {
+			// ================== 卡片 1：主权节点通行证 (Flash ID 卡片) ==================
+			ui.Column(c.Key("ns-left-col")).Width(380).Gap(12).Children(func() {
 				if p.activeIdentity == nil {
-					// 未创建身份：拟物化冷启动 Hero 卡片
+					// 未创建身份：大厂空态引导卡
 					ui.Box(c.Key("id-unready-card")).Radius(16).Background(pal.card).
 						Border(1, pal.hairline).Padding(24, 22, 24, 22).Children(func() {
 						ui.Column(c).Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(56, 56).Radius(16).Background(pal.hover).Center().Children(func() {
-								ui.Icon(c, iconNetwork).Size(30, 30).TextColor(pal.accent)
+							ui.Box(c).Size(52, 52).Radius(16).Background(pal.hover).Center().Children(func() {
+								ui.Icon(c, iconNetwork).Size(28, 28).TextColor(pal.accent)
 							})
 							ui.Text(c, "主权节点通行证 (Web3 身份卡)").FontSize(16).FontWeight(700).TextColor(pal.text)
 							ui.Text(c, "无需邮箱与手机号，一键生成专属公私钥 + 77 字节加密二维码身份卡").
-								FontSize(12.5).TextColor(pal.muted).LineHeight(1.5)
-							ui.Row(c).Gap(10).Margin(6, 0, 0, 0).Children(func() {
+								FontSize(12).TextColor(pal.muted).LineHeight(1.5)
+							ui.Row(c).Gap(10).Margin(4, 0, 0, 0).Children(func() {
 								ui.PrimaryButton(c.Key("create-id-btn"), "一键创建身份卡").
 									OnClick(func() { a.openCreateIdentityModal(p) })
 								ui.Button(c.Key("import-id-btn"), "导入已有身份").
@@ -229,34 +255,55 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 						})
 					})
 				} else {
-					// 已就绪：大厂拟物化专属数字身份卡 (Digital Card)
+					// 已就绪：100% 对齐截图风格的高级 SaaS 数字卡片
 					ui.Box(c.Key("id-digital-card")).Radius(16).Background(pal.card).
-						Border(1, pal.hairline).Padding(20, 22, 20, 22).Children(func() {
-						ui.Column(c).Gap(14).Children(func() {
-							// 卡片头部
+						Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
+						ui.Column(c).Gap(10).Children(func() {
+							// 头部：小图标 + 标题 + 右上角微药丸徽标
 							ui.Row(c).AlignItems(ui.Center).Children(func() {
 								ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 									ui.Box(c).Size(8, 8).Radius(4).Background(pal.accent)
-									ui.Text(c, "主权节点通行证 (Flash ID)").FontSize(14).FontWeight(800).TextColor(pal.text)
+									ui.Text(c, "主权节点通行证 (Flash ID)").FontSize(13.5).FontWeight(800).TextColor(pal.text)
 								})
 								ui.Spacer(c)
-								ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(pal.hover).Border(1, pal.hairline).Children(func() {
-									ui.Text(c, "Web3 DePIN").FontSize(10.5).FontWeight(600).TextColor(pal.accent)
+								// 药丸徽章 (Pill Badge)
+								badgeBg := pal.hover
+								badgeTxt := "PRO SECURED"
+								if sharing {
+									badgeBg = ui.RGBA(236, 253, 245, 255)
+									badgeTxt = "● SHARING"
+								}
+								ui.Box(c).Padding(2, 7, 2, 7).Radius(10).Background(badgeBg).Border(1, pal.hairline).Children(func() {
+									ui.Text(c, badgeTxt).FontSize(10).FontWeight(700).TextColor(pal.accent)
 								})
 							})
 
-							// 节点地址区
-							ui.Column(c).Gap(4).Children(func() {
-								ui.Text(c, "主权节点地址 (Address)").FontSize(11).TextColor(pal.muted)
+							// 副标题小标签胶囊行 (Tags Row)
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								tagPill := func(lbl string) {
+									ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(pal.hover).Children(func() {
+										ui.Text(c, lbl).FontSize(10).TextColor(pal.muted)
+									})
+								}
+								tagPill("Web3 DePIN")
+								tagPill("免密自动签名")
+								tagPill("EIP-191")
+							})
+
+							// 节点地址展示区 (带复制按钮)
+							ui.Box(c).Padding(8, 10, 8, 10).Radius(8).Background(pal.hover).Children(func() {
 								ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 									shortAddr := p.activeIdentity.Address
 									if len(shortAddr) > 22 {
 										shortAddr = shortAddr[:10] + "..." + shortAddr[len(shortAddr)-8:]
 									}
-									ui.Text(c, shortAddr).FontSize(13).FontWeight(700).TextColor(pal.text).Selectable()
+									ui.Column(c).Gap(2).Children(func() {
+										ui.Text(c, "节点地址 (Address)").FontSize(10).TextColor(pal.muted)
+										ui.Text(c, shortAddr).FontSize(12.5).FontWeight(700).TextColor(pal.text).Selectable()
+									})
 									ui.Spacer(c)
 									copyBtn := ui.ButtonBase(c.Key("copy-card-addr-btn")).Padding(3, 8, 3, 8).
-										Radius(6).Background(pal.hover).Label("复制完整地址")
+										Radius(6).Background(pal.card).Border(1, pal.hairline).Label("复制完整地址")
 									copyBtn.Children(func() {
 										ui.Text(c, "复制").FontSize(11).TextColor(pal.text)
 									})
@@ -267,83 +314,154 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 								})
 							})
 
-							// 卡片底部特征说明
-							ui.Row(c).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "已就绪 · 免密码自动签名").FontSize(11.5).TextColor(pal.accent)
-								ui.Spacer(c)
-								ui.Text(c, "77 字节高密 Keystore").FontSize(11).TextColor(pal.faint)
+							// 纤细优雅健康度进度条 (对齐截图中的绿细条)
+							ui.Column(c).Gap(3).Children(func() {
+								ui.Row(c).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, "节点健康度 / 在线配额").FontSize(10).TextColor(pal.muted)
+									ui.Spacer(c)
+									ui.Text(c, "100%").FontSize(10.5).FontWeight(700).TextColor(pal.accent)
+								})
+								ui.Box(c).Height(4).Radius(2).Background(pal.hover).Children(func() {
+									ui.Box(c).Width(344).Height(4).Radius(2).Background(pal.accent)
+								})
 							})
-						})
-					})
 
-					// 身份卡文件备份与定位专区 (解决用户找不到文件的问题)
-					ui.Box(c.Key("id-backup-box")).Radius(14).Background(pal.hover).
-						Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
-						ui.Column(c).Gap(10).Children(func() {
-							ui.Text(c, "身份凭据与密钥备份").FontSize(13.5).FontWeight(700).TextColor(pal.text)
-
-							if p.identityExportPath != "" {
-								dispPath := p.identityExportPath
-								if len(dispPath) > 36 {
-									dispPath = "..." + dispPath[len(dispPath)-33:]
+							// 三栏紧凑微指标卡 (Three Column Metric Cards)
+							ui.Row(c).Gap(6).Children(func() {
+								miniMetric := func(label, val string) {
+									ui.Box(c).Grow(1).Padding(6, 6, 6, 6).Radius(6).Background(pal.hover).Children(func() {
+										ui.Column(c).Gap(2).Children(func() {
+											ui.Text(c, label).FontSize(9.5).TextColor(pal.muted)
+											ui.Text(c, val).FontSize(11.5).FontWeight(700).TextColor(pal.text)
+										})
+									})
 								}
-								ui.Text(c, "当前存储: "+dispPath).FontSize(11).TextColor(pal.muted).Selectable()
-							}
+								miniMetric("连通模式", "P2P Mesh")
+								miniMetric("安全加密", "77B Key")
+								miniMetric("签名授权", "免密就绪")
+							})
 
-							// 操作按钮组：在文件夹中查看 + 另存为 + 保存到桌面
-							ui.Row(c.Key("id-file-actions")).Wrap().Gap(8).Children(func() {
+							// 极细分割线
+							ui.Box(c).Height(1).Background(pal.hairline)
+
+							// 底部快捷操作按钮组 (对齐单测与截图精致排列)
+							ui.Row(c.Key("id-file-actions")).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 								ui.Button(c.Key("reveal-folder-btn"), "📁 在文件夹打开").
 									OnClick(func() { a.revealIdentityCardInFolder(p) })
 								ui.Button(c.Key("save-as-btn"), "💾 另存为...").
 									OnClick(func() { a.saveIdentityCardAs(p) })
 								ui.Button(c.Key("export-card"), "保存身份卡到桌面").
 									OnClick(func() { a.exportIdentityCardToDesktop(p) })
-							})
-
-							// 关键 Web3 密钥管理按钮：【备份私钥 / 助记词】
-							ui.Row(c.Key("id-sec-actions")).Gap(8).Children(func() {
 								ui.PrimaryButton(c.Key("backup-privkey-btn"), "🔑 备份私钥 / 助记词").
 									OnClick(func() { a.openBackupModal(p) })
 								ui.Button(c.Key("import-other-btn"), "📥 导入其他身份").
 									OnClick(func() { a.openImportModal(p) })
+								ui.Button(c.Key("reset-identity"), "更换/重置身份").
+									OnClick(func() { a.openSwitchConfirm(p) })
 							})
 
 							// 防丢温馨提示
 							ui.Text(c, "⚠️ 桌面文件容易被系统清理误删，建议点击【另存为...】备份到移动硬盘，并点击【备份私钥】抄写离线私钥。").
 								FontSize(11).TextColor(pal.muted).LineHeight(1.4)
-
-							// 更换/重置身份
-							ui.Row(c).Justify(ui.End).Children(func() {
-								ui.Button(c.Key("reset-identity"), "更换/重置身份").
-									OnClick(func() { a.openSwitchConfirm(p) })
-							})
 						})
 					})
 				}
 			})
 
-			// ================== 右栏：运行总控台与 GoodPay 资产中枢 (Grow 1) ==================
-			ui.Column(c.Key("ns-right-col")).Grow(1).Gap(14).Children(func() {
-				// 1. 节点总控台 (Control Center)
+			// ================== 右栏：总控台与 GoodPay 暖金卡片 ==================
+			ui.Column(c.Key("ns-right-col")).Grow(1).Gap(12).Children(func() {
+				// 卡片 2：GoodPay 资产与权益中心 (暖色质感卡片，对齐截图左下角 APIKEY FUN 风格)
+				ui.Box(c.Key("goodpay-asset-card")).Radius(16).Background(pal.card).
+					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
+					ui.Column(c.Key("gp-col")).Gap(10).Children(func() {
+						// 头部
+						ui.Row(c.Key("gp-title-row")).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+								ui.Box(c).Size(8, 8).Radius(4).Background(ui.RGBA(217, 119, 6, 255))
+								ui.Text(c, "GoodPay 权益与资产中心 (XFB)").FontSize(14).FontWeight(700).TextColor(pal.text)
+							})
+							ui.Spacer(c)
+							ui.Box(c).Padding(2, 7, 2, 7).Radius(10).Background(pal.hover).Border(1, pal.hairline).Children(func() {
+								ui.Text(c, "XFB VAULT").FontSize(10).FontWeight(700).TextColor(ui.RGBA(217, 119, 6, 255))
+							})
+						})
+
+						// 标签行
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							tagPill := func(lbl string) {
+								ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(pal.hover).Children(func() {
+									ui.Text(c, lbl).FontSize(10).TextColor(pal.muted)
+								})
+							}
+							tagPill("流量自动结算")
+							tagPill("链上实时出块")
+							tagPill("零Gas费清算")
+							ui.Spacer(c)
+							ui.Text(c, "流量贡献自动结算 · 原生账本核销与一键提币上链").FontSize(10.5).TextColor(pal.muted)
+						})
+
+						balStr := "0.0000 XFB"
+						earnedStr := "0.0000 XFB"
+						claimedStr := "0.0000 XFB"
+						if p.entitlementBalance != nil {
+							balStr = p.entitlementBalance.FormattedBalance
+							earnedStr = goodpay.FormatXFB(p.entitlementBalance.TotalEarnedUnits, goodpay.DefaultAmountScale)
+							claimedStr = goodpay.FormatXFB(p.entitlementBalance.ClaimedUnits, goodpay.DefaultAmountScale)
+						}
+
+						// 三栏微指标小方块 (100% 对齐参考截图中的三指标并排卡槽)
+						ui.Row(c.Key("gp-stats-row")).Gap(10).Children(func() {
+							statBox := func(key, label, value string, isAccent bool) {
+								box := ui.Box(c.Key(key)).Grow(1).Padding(10, 12, 10, 12).Radius(10).
+									Background(pal.hover).Border(1, pal.hairline)
+								box.Children(func() {
+									ui.Column(c).Gap(2).Children(func() {
+										ui.Text(c, label).FontSize(10.5).TextColor(pal.muted)
+										valTxt := ui.Text(c, value).FontSize(16).FontWeight(800).Selectable()
+										if isAccent {
+											valTxt.TextColor(pal.accent)
+										} else {
+											valTxt.TextColor(pal.text)
+										}
+									})
+								})
+							}
+							statBox("stat-bal", "待提币余额 (Remaining)", balStr, true)
+							statBox("stat-earned", "累计贡献收益 (Total)", earnedStr, false)
+							statBox("stat-claimed", "已提币上链 (Claimed)", claimedStr, false)
+						})
+
+						// 底部操作按钮栏
+						ui.Row(c.Key("gp-actions-row")).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.PrimaryButton(c.Key("gp-claim-btn"), "一键提币到链上金库").
+								OnClick(func() { a.claimXFBToChain(p) })
+							ui.Button(c.Key("gp-settle-btn"), "结算当前贡献流量").
+								OnClick(func() { a.settleCurrentContribution(p) })
+							ui.Button(c.Key("gp-refresh-btn"), "刷新资产").
+								OnClick(func() { a.refreshGoodPayBalance(p) })
+						})
+					})
+				})
+
+				// 卡片 3：节点总控台与调度中枢
 				ui.Box(c.Key("ns-ctrl-box")).Radius(16).Background(pal.card).
-					Border(1, pal.hairline).Padding(20, 22, 20, 22).Children(func() {
-					ui.Column(c).Gap(14).Children(func() {
-						// 状态指示行
+					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
+					ui.Column(c).Gap(10).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Gap(4).Children(func() {
-								ui.Text(c, "节点运行控制").FontSize(16).FontWeight(700).TextColor(pal.text)
+							ui.Column(c).Gap(2).Children(func() {
+								ui.Text(c, "节点运行控制").FontSize(14).FontWeight(700).TextColor(pal.text)
 								stText := "节点就绪 · 待开启"
 								if sharing {
 									stText = "🟢 正在共享分片中 · 流量贡献中"
 								} else if status.Stage != "" && status.Stage != "IDLE" {
 									stText = nodeStageText(status)
 								}
-								ui.Text(c, stText).FontSize(13).FontWeight(600).TextColor(pal.accent)
+								ui.Text(c, stText).FontSize(12).FontWeight(600).TextColor(pal.accent)
 							})
 							ui.Spacer(c)
 
-							// 核心启动与停止操作
-							ui.Row(c.Key("actions")).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
+							// 核心操作按钮组
+							ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 								ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted).
 									OnClick(func() { a.runNodeAction("apply") })
 								if media {
@@ -359,67 +477,14 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 					})
 				})
 
-				// 2. GoodPay 权益与资产中心 (XFB)
-				ui.Box(c.Key("goodpay-asset-card")).Radius(16).Background(pal.card).
-					Border(1, pal.hairline).Padding(20, 22, 20, 22).Children(func() {
-					ui.Column(c.Key("gp-col")).Gap(14).Children(func() {
-						ui.Row(c.Key("gp-title-row")).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "GoodPay 权益与资产中心 (XFB)").FontSize(16).FontWeight(700).TextColor(pal.text)
-							ui.Spacer(c)
-							ui.Text(c, "流量贡献自动结算 · 原生账本核销与一键提币上链").FontSize(12).TextColor(pal.muted)
-						})
-
-						balStr := "0.0000 XFB"
-						earnedStr := "0.0000 XFB"
-						claimedStr := "0.0000 XFB"
-						if p.entitlementBalance != nil {
-							balStr = p.entitlementBalance.FormattedBalance
-							earnedStr = goodpay.FormatXFB(p.entitlementBalance.TotalEarnedUnits, goodpay.DefaultAmountScale)
-							claimedStr = goodpay.FormatXFB(p.entitlementBalance.ClaimedUnits, goodpay.DefaultAmountScale)
-						}
-
-						// 三栏指标卡 (Metric Cards)
-						ui.Row(c.Key("gp-stats-row")).Gap(12).Children(func() {
-							statBox := func(key, label, value string, isAccent bool) {
-								box := ui.Box(c.Key(key)).Grow(1).Padding(14, 16, 14, 16).Radius(12).
-									Background(pal.hover).Border(1, pal.hairline)
-								box.Children(func() {
-									ui.Column(c).Gap(4).Children(func() {
-										ui.Text(c, label).FontSize(11.5).TextColor(pal.muted)
-										valTxt := ui.Text(c, value).FontSize(18).FontWeight(800).Selectable()
-										if isAccent {
-											valTxt.TextColor(pal.accent)
-										} else {
-											valTxt.TextColor(pal.text)
-										}
-									})
-								})
-							}
-							statBox("stat-bal", "待提币余额 (Remaining)", balStr, true)
-							statBox("stat-earned", "累计贡献收益 (Total)", earnedStr, false)
-							statBox("stat-claimed", "已提币上链 (Claimed)", claimedStr, false)
-						})
-
-						// 资产操作按钮栏
-						ui.Row(c.Key("gp-actions-row")).Gap(10).AlignItems(ui.Center).Children(func() {
-							ui.PrimaryButton(c.Key("gp-claim-btn"), "一键提币到链上金库").
-								OnClick(func() { a.claimXFBToChain(p) })
-							ui.Button(c.Key("gp-settle-btn"), "结算当前贡献流量").
-								OnClick(func() { a.settleCurrentContribution(p) })
-							ui.Button(c.Key("gp-refresh-btn"), "刷新资产").
-								OnClick(func() { a.refreshGoodPayBalance(p) })
-						})
-					})
-				})
-
-				// 3. 节点网络健康与详细状态
+				// 卡片 4：节点健康与网络详细状态
 				ui.Box(c.Key("node-result")).Radius(16).Background(pal.card).
-					Border(1, pal.hairline).Padding(18, 20, 18, 20).Children(func() {
-					ui.Column(c).Gap(8).Children(func() {
+					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
+					ui.Column(c).Gap(6).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "节点状态").FontSize(15).FontWeight(700).TextColor(pal.text)
+							ui.Text(c, "节点状态").FontSize(14).FontWeight(700).TextColor(pal.text)
 							ui.Spacer(c)
-							ui.Text(c, nodeStageText(status)).FontSize(13).FontWeight(600).TextColor(pal.accent)
+							ui.Text(c, nodeStageText(status)).FontSize(12).FontWeight(600).TextColor(pal.accent)
 						})
 
 						for _, item := range []struct{ label, value string }{
@@ -430,7 +495,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							{"会话 ID", status.SessionID}, {"租约 ID", status.LeaseID},
 						} {
 							if item.value != "" {
-								ui.Text(c, item.label+"  "+item.value).FontSize(12).TextColor(pal.muted).Selectable()
+								ui.Text(c, item.label+"  "+item.value).FontSize(11.5).TextColor(pal.muted).Selectable()
 							}
 						}
 
