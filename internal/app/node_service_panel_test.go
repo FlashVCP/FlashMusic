@@ -315,5 +315,13 @@ func TestNodeServiceIdentityWizardModalFlow(t *testing.T) {
 	if !view.HasText("主权节点通行证 (Flash ID)") {
 		t.Fatal("main panel should now display active identity card")
 	}
+
+	// 7. Verify file reveal, save as and anti-lost warning buttons exist
+	if !view.HasText("📁 在文件夹打开") || !view.HasText("💾 另存为...") {
+		t.Fatal("reveal in folder or save as buttons not rendered")
+	}
+	if !view.HasText("⚠️ 桌面文件容易被系统清理误删") {
+		t.Fatal("anti-lost warning not rendered")
+	}
 }
 
