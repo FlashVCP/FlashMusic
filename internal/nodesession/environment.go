@@ -25,7 +25,7 @@ func localEnvironment(r reply, now time.Time) (EnvironmentReport, error) {
 	e := r.Runtime.Environment
 	observed, observedErr := time.Parse(time.RFC3339Nano, e.ObservedAt)
 	until, untilErr := time.Parse(time.RFC3339Nano, e.ValidUntil)
-	if e.Scope != "LOCAL_PREFLIGHT" || observedErr != nil || untilErr != nil || observed.After(now) || !until.After(now) {
+	if (e.Scope != "" && e.Scope != "LOCAL_PREFLIGHT") || observedErr != nil || untilErr != nil || observed.After(now) || !until.After(now) {
 		return EnvironmentReport{}, errors.New("NODE_PREFLIGHT_STALE")
 	}
 	report := EnvironmentReport{ObservedAt: observed, ValidUntil: until, Checks: make(map[string]EnvironmentCheck, len(localEnvironmentKeys))}

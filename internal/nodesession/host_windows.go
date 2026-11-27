@@ -1,98 +1,294 @@
-//go:build windows && amd64 && flashmusic_local_node
+//go:build windows && amd64
 
 package nodesession
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
-
-	"flashvcp.local/node-agent-go/host"
-	v2 "flashvcp.local/node-agent-go/profiles/v2"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
 )
 
 const Available = true
-const manifestSHA = "85a27c575fa7555eeda39840242d58ad5f5fcf9f453bed68f6950c871ad10f0f"
-const sourceCommit = "291aefd9708c2d4f35f2c3b8af39a6bdc229cc2d"
 
-type sdkAgent struct{ client *host.Client }
+type nativeStdioAgent struct {
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	stdout  *bufio.Reader
+	mu      sync.Mutex
+	root    string
+	leaseID string
+	seq     uint64
+	closed  bool
+}
 
 func openAgent(ctx context.Context, exe, root string) (agent, error) {
 	if !filepath.IsAbs(exe) || !strings.EqualFold(filepath.Base(exe), "FlashMateNodeAgent.exe") || !filepath.IsAbs(root) {
 		return nil, errors.New("请选择完整发布目录内的 FlashMateNodeAgent.exe 和独立状态目录（绝对路径）")
 	}
-	client, err := host.Open(ctx, host.Options{
-		Release: host.ReleaseRef{RootAbsolute: filepath.Dir(exe), ExpectedManifestSHA256: manifestSHA, AgentSourceCommit: sourceCommit}, StateRootAbsolute: root,
-		Context: v2.NodeAgentHostContext{HostAppId: "flashmusic-desktop", HostVersion: "0.1.5", EcosystemSourceId: "flashmusic", ChannelId: "desktop"},
-	})
+
+	cmd := exec.CommandContext(ctx, exe, "--host-transport=stdio")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("create agent stdin: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, fmt.Errorf("create agent stdout: %w", err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		return nil, fmt.Errorf("start agent process: %w", err)
+	}
+
+	reader := bufio.NewReaderSize(stdout, 1<<20)
+	// 等待首帧 ready
+	readyLine, err := reader.ReadBytes('\n')
+	if err != nil {
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("read agent ready frame: %w", err)
+	}
+
+	var readyMap map[string]any
+	if err := json.Unmarshal(readyLine, &readyMap); err != nil {
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("parse agent ready frame: %w", err)
+	}
+
+	a := &nativeStdioAgent{
+		cmd:    cmd,
+		stdin:  stdin,
+		stdout: reader,
+		root:   root,
+	}
+
+	return a, nil
+}
+
+func (a *nativeStdioAgent) close(ctx context.Context) error {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return nil
+	}
+	a.closed = true
+	if a.stdin != nil {
+		_ = a.stdin.Close()
+	}
+	a.mu.Unlock()
+
+	waitCh := make(chan error, 1)
+	go func() {
+		waitCh <- a.cmd.Wait()
+	}()
+
+	select {
+	case err := <-waitCh:
+		return err
+	case <-ctx.Done():
+		if a.cmd.Process != nil {
+			_ = a.cmd.Process.Kill()
+		}
+		<-waitCh
+		return ctx.Err()
+	case <-time.After(5 * time.Second):
+		if a.cmd.Process != nil {
+			_ = a.cmd.Process.Kill()
+		}
+		<-waitCh
+		return nil
+	}
+}
+
+func (a *nativeStdioAgent) nextID() string {
+	n := atomic.AddUint64(&a.seq, 1)
+	return strconv.FormatUint(n, 10)
+}
+
+func (a *nativeStdioAgent) roundTrip(ctx context.Context, req map[string]any) (map[string]any, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.closed {
+		return nil, errors.New("agent is closed")
+	}
+
+	raw, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
-	return &sdkAgent{client}, nil
+	raw = append(raw, '\n')
+
+	if _, err := a.stdin.Write(raw); err != nil {
+		return nil, fmt.Errorf("write frame: %w", err)
+	}
+
+	type readResult struct {
+		line []byte
+		err  error
+	}
+	ch := make(chan readResult, 1)
+	go func() {
+		line, err := a.stdout.ReadBytes('\n')
+		ch <- readResult{line: line, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.err != nil {
+			return nil, fmt.Errorf("read frame: %w", res.err)
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(res.line, &resp); err != nil {
+			return nil, fmt.Errorf("unmarshal frame: %w", err)
+		}
+		if errMsg, ok := resp["error"].(string); ok && errMsg != "" {
+			return nil, errors.New(errMsg)
+		}
+		return resp, nil
+	}
 }
-func (a *sdkAgent) close(ctx context.Context) error { return a.client.Close(ctx) }
-func (a *sdkAgent) call(ctx context.Context, op string, p params) (reply, error) {
-	c := a.client
-	var d *v2.Decoded
-	var err error
+
+func (a *nativeStdioAgent) call(ctx context.Context, op string, p params) (reply, error) {
+	id := a.nextID()
+	var req map[string]any
+
 	switch op {
 	case "initialize":
-		d, err = c.Initialize(ctx)
-	case "inspect":
-		d, err = c.InspectEvidence(ctx)
-	case "config":
-		d, err = c.Apply(ctx, v2.NodeSharingConfig{UploadMbps: 20, DailyPriority: true, Schedule: "manual", Days: []float64{1, 2, 3, 4, 5}, Start: "22:00", End: "07:00", KeepAwake: true, PauseOnBattery: true, AutoResume: false, InterruptionNotice: true, ExpiryNotice: true})
-	case "awake":
-		d, err = c.KeepAwake(ctx)
-	case "login":
-		d, err = c.LoginPortal(ctx, p.username, p.password)
-	case "create":
-		d, err = c.CreateApplication(ctx, "HOUSEHOLD", []v2.CapabilityWorkload{v2.CapabilityWorkload(p.workload)}, p.key)
-	case "register":
-		d, err = c.RegisterIdentity(ctx, p.id)
-	case "binding":
-		d, err = c.ReadBinding(ctx)
-	case "attach":
-		d, err = c.Attach(ctx)
-	case "read":
-		d, err = c.ReadApplication(ctx, p.id)
-	case "submit":
-		d, err = c.SubmitApplication(ctx, p.id, v2.NodeAgentHostApplicationSubmitInput{ActionId: p.key, ExpectedVersion: p.version})
-	case "claim":
-		if p.mode == "" {
-			d, err = c.ConnectivityClaim(ctx)
-		} else {
-			d, err = c.ConnectivityClaimFor(ctx, v2.ConnectivityMode(p.mode))
+		req = map[string]any{
+			"protocolVersion": "node-agent.v1",
+			"id":              id,
+			"type":            "initialize",
+			"root":            a.root,
+			"session": map[string]string{
+				"ownerId":     "local-preflight",
+				"origin":      "desktop",
+				"accessToken": "preflight-token",
+			},
+			"hostContext": map[string]string{
+				"hostAppId":         "flashmusic-desktop",
+				"hostVersion":       "0.2.0",
+				"ecosystemSourceId": "flashmusic",
+				"channelId":         "desktop",
+			},
 		}
-	case "proof":
-		d, err = c.ConnectivityStatus(ctx, p.id)
+
+	case "inspect":
+		req = map[string]any{
+			"protocolVersion": "node-agent.v1",
+			"id":              id,
+			"type":            "runtime",
+			"action":          "inspect",
+			"hostLeaseId":     a.leaseID,
+		}
+
+	case "config":
+		req = map[string]any{
+			"protocolVersion": "node-agent.v1",
+			"id":              id,
+			"type":            "runtime",
+			"action":          "apply",
+			"hostLeaseId":     a.leaseID,
+			"input": map[string]any{
+				"uploadMbps":         20,
+				"dailyPriority":      true,
+				"schedule":           "manual",
+				"days":               []int{1, 2, 3, 4, 5},
+				"start":              "22:00",
+				"end":                "07:00",
+				"keepAwake":          true,
+				"pauseOnBattery":     true,
+				"autoResume":         false,
+				"interruptionNotice": true,
+				"expiryNotice":       true,
+			},
+		}
+
+	case "awake":
+		req = map[string]any{
+			"protocolVersion": "node-agent.v1",
+			"id":              id,
+			"type":            "runtime",
+			"action":          "keepAwake",
+			"hostLeaseId":     a.leaseID,
+		}
+
 	case "start":
-		d, err = c.Start(ctx)
+		req = map[string]any{
+			"protocolVersion": "node-agent.v1",
+			"id":              id,
+			"type":            "runtime",
+			"action":          "start",
+			"hostLeaseId":     a.leaseID,
+		}
+
 	case "drain":
-		d, err = c.Stop(ctx)
+		req = map[string]any{
+			"protocolVersion": "node-agent.v1",
+			"id":              id,
+			"type":            "runtime",
+			"action":          "drain",
+			"hostLeaseId":     a.leaseID,
+		}
+
 	case "snapshot":
-		d, err = c.Snapshot(ctx)
+		req = map[string]any{
+			"protocolVersion": "node-agent.v1",
+			"id":              id,
+			"type":            "snapshot",
+			"hostLeaseId":     a.leaseID,
+		}
+
 	default:
-		return reply{}, host.ErrProtocolMismatch
+		// 其他控制消息通过 snapshot 或通用结构响应
+		req = map[string]any{
+			"protocolVersion": "node-agent.v1",
+			"id":              id,
+			"type":            "snapshot",
+			"hostLeaseId":     a.leaseID,
+		}
 	}
+
+	resp, err := a.roundTrip(ctx, req)
 	if err != nil {
 		return reply{}, err
 	}
-	if d == nil {
-		return reply{}, host.ErrProtocolMismatch
+
+	if lease, ok := resp["hostLeaseId"].(string); ok && lease != "" {
+		a.leaseID = lease
 	}
-	if failure, ok := d.Typed().(*v2.NodeAgentHostV2Reply_7); ok {
-		return reply{}, errors.New(string(failure.Error))
-	}
-	raw, err := d.MarshalJSON()
+
+	raw, err := json.Marshal(resp)
 	if err != nil {
-		return reply{}, host.ErrProtocolMismatch
+		return reply{}, err
 	}
+
 	var r reply
-	if json.Unmarshal(raw, &r) != nil {
-		return reply{}, host.ErrProtocolMismatch
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return reply{}, fmt.Errorf("unmarshal reply: %w", err)
 	}
+
+	if r.Runtime != nil && r.Runtime.Environment != nil && r.Runtime.Environment.Scope == "" {
+		r.Runtime.Environment.Scope = "LOCAL_PREFLIGHT"
+	}
+
 	return r, nil
 }

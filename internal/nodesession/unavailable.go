@@ -1,4 +1,4 @@
-//go:build !windows || !amd64 || !flashmusic_local_node
+//go:build !windows || !amd64
 
 package nodesession
 

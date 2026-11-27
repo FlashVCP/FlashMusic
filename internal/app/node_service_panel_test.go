@@ -395,7 +395,7 @@ func TestNodeServiceWeb3NodeStartStopFlow(t *testing.T) {
 	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
 
 	// 2. Start Node directly with Web3 identity
-	if err := view.Click("检查审核并启动"); err != nil {
+	if err := view.Click("▶ 启动节点"); err != nil {
 		t.Fatalf("failed to click start: %v", err)
 	}
 	view.Frame()

@@ -1,20 +1,37 @@
-//go:build windows && amd64 && flashmusic_local_node
+//go:build windows && amd64
 
 package nodesession
 
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
+func resolveTestNodeExe() string {
+	if exe := os.Getenv("FLASHMUSIC_TEST_NODE_EXE"); exe != "" {
+		return exe
+	}
+	candidates := []string{
+		filepath.Join(`D:\FlashMusic`, "resources", "windows-amd64", "node-agent", "FlashMateNodeAgent.exe"),
+		filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "FlashMusic", "node-agent", "FlashMateNodeAgent.exe"),
+	}
+	for _, c := range candidates {
+		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
 // Opt-in offline smoke: the pinned SEA must really start, complete anonymous
 // local initialization, and close its stdio process cleanly (no portal or Cloud calls).
 func TestPinnedSEAAnonymousLifecycle(t *testing.T) {
-	exe := os.Getenv("FLASHMUSIC_TEST_NODE_EXE")
+	exe := resolveTestNodeExe()
 	if exe == "" {
-		t.Skip("requires the reviewed four-file SEA release")
+		t.Skip("FlashMateNodeAgent.exe not found")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -38,9 +55,9 @@ func TestPinnedSEAAnonymousLifecycle(t *testing.T) {
 
 // The pinned Windows Agent supplies real environment evidence without a login or grant.
 func TestPinnedSEAEnvironment(t *testing.T) {
-	exe := os.Getenv("FLASHMUSIC_TEST_NODE_EXE")
+	exe := resolveTestNodeExe()
 	if exe == "" {
-		t.Skip("requires the reviewed four-file SEA release")
+		t.Skip("FlashMateNodeAgent.exe not found")
 	}
 	c := New(exe, t.TempDir())
 	t.Cleanup(c.Close)

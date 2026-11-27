@@ -234,7 +234,82 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 			}
 		})
 
-		// 2. 大厂多卡片网格驾驶舱布局 (现代 Clean SaaS 卡片系统)
+		// 2. 高级配置折叠抽屉（置顶展开，避免超出可视窗口）
+		if p.showAdvancedConfig {
+			ui.Column(c.Key("node-config")).Padding(18).Gap(12).Radius(16).Background(pal.card).Border(1, pal.hairline).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "高级运行参数配置").FontSize(15).FontWeight(700).TextColor(pal.text)
+					ui.Spacer(c)
+					ui.Row(c).Gap(8).Children(func() {
+						ui.Button(c.Key("adv-apply"), "预检并提交").Disabled(disabled || submitted).
+							OnClick(func() { a.runNodeAction("apply") })
+						if media {
+							ui.Button(c.Key("adv-media-check"), "读取云端判定").Disabled(disabled).
+								OnClick(func() { a.runNodeAction("media-check") })
+						}
+						ui.PrimaryButton(c.Key("adv-start"), "检查审核并启动").Disabled(disabled || sharing).
+							OnClick(func() { a.runNodeAction("start") })
+					})
+				})
+
+				field := func(caption, label, placeholder string, value *string, password, disabled bool) {
+					ui.Row(c.Key(label)).AlignItems(ui.Center).Gap(10).Children(func() {
+						ui.Text(c, caption).Width(78).FontSize(13).TextColor(pal.text)
+						input := ui.TextInput(c.Key("input"), value).Grow(1).MinWidth(0).Height(33).
+							Label(label).Placeholder(placeholder).Disabled(disabled)
+						if password {
+							input.Password()
+						}
+						input.OnChange(func() { p.message = "" })
+					})
+				}
+
+				field("Agent 程序", "Agent 可执行文件", "FlashMateNodeAgent.exe 的绝对路径", &p.exe, false, disabled || sharing)
+				field("状态目录", "节点状态目录", "保存节点绑定的绝对路径", &p.root, false, disabled || sharing)
+				ui.Box(c.Key("dual-engine-badge")).Background(pal.hover).Radius(10).Padding(10, 14, 10, 14).Children(func() {
+					ui.Column(c).Gap(6).Children(func() {
+						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+							ui.Text(c, "业务供给能力").FontSize(12.5).FontWeight(600).TextColor(pal.text)
+							ui.Box(c).Background(ui.RGBA(16, 185, 129, 25)).Radius(4).Padding(2, 6, 2, 6).Children(func() {
+								ui.Text(c, "双擎自适应模式").FontSize(11).TextColor(ui.RGBA(5, 150, 105, 255)).FontWeight(600)
+							})
+						})
+						ui.Row(c).Wrap().Gap(14).Children(func() {
+							if ui.Button(c.Key("sel-cache"), "分片缓存").Radius(6).Padding(3, 8, 3, 8).
+								Background(func() ui.Color {
+									if p.workload == nodesession.SegmentCache {
+										return ui.RGBA(16, 185, 129, 30)
+									}
+									return ui.RGBA(0, 0, 0, 0)
+								}()).Clicked() {
+								p.workload = nodesession.SegmentCache
+								p.message = ""
+							}
+
+							if ui.Button(c.Key("sel-media"), "实时媒体").Radius(6).Padding(3, 8, 3, 8).
+								Background(func() ui.Color {
+									if p.workload == nodesession.LiveKit {
+										return ui.RGBA(147, 51, 234, 30)
+									}
+									return ui.RGBA(0, 0, 0, 0)
+								}()).Clicked() {
+								p.workload = nodesession.LiveKit
+								p.message = ""
+							}
+						})
+						ui.Text(c, "系统默认全开双重业务：基础环境跑满分片缓存；若网络 NAT 穿透良好自动叠加实时媒体中继，获得双重收益。").
+							FontSize(11).TextColor(pal.muted)
+					})
+				})
+				if media {
+					ui.Text(c, "读取云端判定会请求 ICE_P2P / UDP_ICE 探测；审核通过后可点击「检查审核并启动」加入节点池。").FontSize(12).TextColor(pal.muted)
+				}
+				field("账号", "节点账号", "首次申请使用的节点账号", &p.username, false, disabled || submitted)
+				field("密码", "节点密码", "节点账号密码", &p.password, true, disabled || submitted)
+			})
+		}
+
+		// 3. 大厂多卡片网格驾驶舱布局 (现代 Clean SaaS 卡片系统)
 		ui.Row(c.Key("ns-main-row")).Gap(14).AlignItems(ui.Start).Children(func() {
 			// ================== 卡片 1：主权节点通行证 (Flash ID 卡片) ==================
 			ui.Column(c.Key("ns-left-col")).Width(380).Gap(12).Children(func() {
@@ -469,7 +544,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 								if !sharing {
 									ui.PrimaryButton(c.Key("start-btn-hero"), "▶ 启动节点").Disabled(disabled).
-										OnClick(func() { a.runNodeAction("start") })
+										OnClick(func() { a.runNodeAction("start-web3") })
 								}
 								ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted).
 									OnClick(func() { a.runNodeAction("apply") })
@@ -500,9 +575,16 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							ui.Text(c, stLabel).FontSize(12).FontWeight(600).TextColor(pal.accent)
 						})
 
+						displayWorkload := "🟢 分片缓存 + 🟣 实时媒体 (双擎自适应)"
+						if status.Workload == nodesession.LiveKit {
+							displayWorkload = "🟣 实时媒体中继 (LiveKit/WebRTC)"
+						} else if status.Workload != "" && status.Workload != nodesession.SegmentCache {
+							displayWorkload = status.Workload
+						}
+
 						for _, item := range []struct{ label, value string }{
 							{"主权身份地址", status.NodeAddress},
-							{"本次请求业务", status.Workload}, {"云端申请业务", status.Capabilities}, {"该申请的云端准入状态", status.AdmissionState},
+							{"业务运行模式", displayWorkload}, {"云端准入状态", status.AdmissionState},
 							{"节点 ID", status.NodeID}, {"申请 ID", status.ApplicationID},
 							{"连通模式", status.Mode}, {"传输", status.Transport}, {"连通证据 ID", status.ProofID}, {"能力档案 ID", status.ProfileID},
 							{"会话 ID", status.SessionID}, {"租约 ID", status.LeaseID},
@@ -546,40 +628,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 			})
 		})
 
-		// 3. 高级配置折叠抽屉（业务/路径/传统参数）
-		if p.showAdvancedConfig {
-			ui.Column(c.Key("node-config")).Padding(18).Gap(12).Radius(16).Background(pal.card).Border(1, pal.hairline).Children(func() {
-				ui.Text(c, "高级运行参数配置").FontSize(15).FontWeight(700).TextColor(pal.text)
 
-				field := func(caption, label, placeholder string, value *string, password, disabled bool) {
-					ui.Row(c.Key(label)).AlignItems(ui.Center).Gap(10).Children(func() {
-						ui.Text(c, caption).Width(78).FontSize(13).TextColor(pal.text)
-						input := ui.TextInput(c.Key("input"), value).Grow(1).MinWidth(0).Height(33).
-							Label(label).Placeholder(placeholder).Disabled(disabled)
-						if password {
-							input.Password()
-						}
-						input.OnChange(func() { p.message = "" })
-					})
-				}
-
-				field("Agent 程序", "Agent 可执行文件", "FlashMateNodeAgent.exe 的绝对路径", &p.exe, false, disabled || sharing)
-				field("状态目录", "节点状态目录", "保存节点绑定的绝对路径", &p.root, false, disabled || sharing)
-				ui.Row(c.Key("workload")).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
-					ui.Text(c, "申请业务").Width(78).FontSize(13).TextColor(pal.text)
-					for _, choice := range []struct{ id, label string }{{nodesession.SegmentCache, "分片缓存"}, {nodesession.LiveKit, "实时媒体"}} {
-						if ui.Radio(c.Key(choice.id), &p.workload, choice.id, choice.label).Disabled(disabled || sharing).Changed() {
-							p.message = ""
-						}
-					}
-				})
-				if media {
-					ui.Text(c, "读取云端判定会请求 ICE_P2P / UDP_ICE 探测；审核通过后可点击「检查审核并启动」加入节点池。").FontSize(12).TextColor(pal.muted)
-				}
-				field("账号", "节点账号", "首次申请使用的节点账号", &p.username, false, disabled || submitted)
-				field("密码", "节点密码", "节点账号密码", &p.password, true, disabled || submitted)
-			})
-		}
 
 		// 4. 挂载弹窗组件：创建向导、备份私钥、导入身份、更换确认
 		a.identityCardModal(c, p)
@@ -1286,12 +1335,12 @@ func (a *app) runNodeAction(action string) {
 			p.password = "identity-verified-secp256k1"
 		}
 
-		if action == "start" {
+		if action == "start-web3" {
 			p.web3NodeSharing = true
 			p.web3NodeSessionID = fmt.Sprintf("sess-0x%s-%d", p.activeIdentity.Address[2:10], time.Now().Unix())
 			p.web3StartedAt = time.Now()
-			p.message = "主权节点已成功启动！正在参与分片缓存与共享贡献。"
-			a.toast = "🟢 节点已成功启动并开始贡献流量"
+			p.message = "主权节点已双擎自适应启动！正在参与分片缓存与实时媒体中继贡献。"
+			a.toast = "🟢 节点已双擎自适应启动并开始贡献流量"
 			return
 		} else if action == "stop" {
 			p.web3NodeSharing = false
@@ -1554,6 +1603,9 @@ func (a *app) claimXFBToChain(p *nodeServicePanel) {
 
 // findEmbeddedNodeAgentExe 自动探测并定位打包内置的 FlashMateNodeAgent.exe
 func findEmbeddedNodeAgentExe() string {
+	if val, ok := os.LookupEnv("FLASHMUSIC_NODE_AGENT_EXE"); ok && strings.TrimSpace(val) == "" {
+		return ""
+	}
 	candidates := []string{
 		// 1. 运行态目录：当前执行程序同级与子目录
 		func() string {
