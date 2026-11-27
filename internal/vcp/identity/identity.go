@@ -198,3 +198,12 @@ func (id *Identity) Destroy() {
 		id.PrivateKey = nil
 	}
 }
+
+// PrivateKeyHex returns the 0x-prefixed 64-character hexadecimal representation of the private key.
+func (id *Identity) PrivateKeyHex() string {
+	if id == nil || len(id.PrivateKey) != 32 {
+		return ""
+	}
+	return "0x" + hex.EncodeToString(id.PrivateKey)
+}
+

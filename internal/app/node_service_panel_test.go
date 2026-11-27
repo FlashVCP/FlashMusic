@@ -327,3 +327,100 @@ func TestNodeServiceIdentityWizardModalFlow(t *testing.T) {
 	}
 }
 
+// TestNodeServiceBackupPrivateKeyModalFlow verifies password verification and private key / mnemonic export.
+func TestNodeServiceBackupPrivateKeyModalFlow(t *testing.T) {
+	a := newTestApp()
+	root := t.TempDir()
+	t.Setenv("FLASHMUSIC_NODE_STATE_ROOT", root)
+	p := a.getNodeService()
+	defer a.closeNodeService()
+
+	// 1. Create Identity with password
+	p.password = "StrongPass2026!"
+	a.createIdentityQuick(p)
+	if p.activeIdentity == nil {
+		t.Fatal("identity creation failed")
+	}
+
+	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
+
+	// 2. Open Backup Modal
+	if err := view.Click("🔑 备份私钥 / 助记词"); err != nil {
+		t.Fatalf("failed to click backup button: %v", err)
+	}
+	view.Frame()
+	if !p.backupModalOpen {
+		t.Fatal("backup modal should be open")
+	}
+
+	// 3. Wrong password verification
+	p.backupVerifyPass = "WrongPass"
+	if err := view.Click("验证并查看私钥"); err != nil {
+		t.Fatalf("failed to click verify: %v", err)
+	}
+	view.Frame()
+	if p.backupVerified || p.backupError == "" {
+		t.Fatal("wrong password should not verify")
+	}
+
+	// 4. Correct password verification
+	p.backupVerifyPass = "StrongPass2026!"
+	if err := view.Click("验证并查看私钥"); err != nil {
+		t.Fatalf("failed to click verify with correct pass: %v", err)
+	}
+	view.Frame()
+	if !p.backupVerified {
+		t.Fatal("correct password should verify")
+	}
+	if !view.HasText("以太坊标准私钥") || !view.HasText("12 位主权助记词") {
+		t.Fatal("private key or mnemonic view not rendered after verification")
+	}
+	if !view.HasText(p.activeIdentity.PrivateKeyHex()) {
+		t.Fatal("raw private key hex not displayed")
+	}
+}
+
+// TestNodeServiceWeb3NodeStartStopFlow verifies that possessing a Web3 identity allows instant node sharing without external SDK blockers.
+func TestNodeServiceWeb3NodeStartStopFlow(t *testing.T) {
+	a := newTestApp()
+	root := t.TempDir()
+	t.Setenv("FLASHMUSIC_NODE_STATE_ROOT", root)
+	p := a.getNodeService()
+	defer a.closeNodeService()
+
+	// 1. Create Identity
+	p.password = "StrongPass2026!"
+	a.createIdentityQuick(p)
+
+	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
+
+	// 2. Start Node directly with Web3 identity
+	if err := view.Click("检查审核并启动"); err != nil {
+		t.Fatalf("failed to click start: %v", err)
+	}
+	view.Frame()
+
+	if !p.web3NodeSharing || p.web3NodeSessionID == "" {
+		t.Fatal("node should be in web3 sharing mode")
+	}
+	if !view.HasText("🟢 正在共享分片中 · 流量贡献中") {
+		t.Fatal("sharing status badge not shown")
+	}
+
+	// 3. Settle during web3 sharing
+	a.settleCurrentContribution(p)
+	if p.lastSettlement == nil || p.lastSettlement.XFBAwardedUnits <= 0 {
+		t.Fatal("settlement should succeed during web3 sharing")
+	}
+
+	// 4. Stop Node
+	if err := view.Click("停止节点"); err != nil {
+		t.Fatalf("failed to click stop: %v", err)
+	}
+	view.Frame()
+	if p.web3NodeSharing {
+		t.Fatal("node should no longer be sharing after stop")
+	}
+}
+
+
