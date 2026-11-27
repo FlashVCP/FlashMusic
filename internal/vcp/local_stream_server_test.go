@@ -611,3 +611,41 @@ func TestFirstEpisodeInstantPlaybackSSRAndCleanUI(t *testing.T) {
 	}
 	t.Log("✅ Instant first-episode SSR boot, clean UI & isolated hover prewarm pipeline verified")
 }
+
+func TestUpcomingEpisodesSlidingWindowPrewarm(t *testing.T) {
+	srv := GetLocalStreamServer()
+	if srv == nil {
+		t.Fatal("local stream server is nil")
+	}
+
+	// 1. Setup mock stream in TTL cache for upcoming ep 2
+	mockURL := "http://127.0.0.1:1/upcoming-ep2.mp4"
+	globalTTLCache.SetWithMetadata("99887766", 2, map[string]string{
+		"720P": mockURL,
+	}, map[string]string{
+		"720P": "h264",
+	}, nil, "c67ed4e1da91372f293f3cb9c7243be8", 2*time.Hour)
+
+	// 2. Call PrewarmUpcomingEpisodes with a short context
+	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+	defer cancel()
+
+	// Should not panic, gracefully handles mock URLs
+	srv.PrewarmUpcomingEpisodes(ctx, "drama-99887766", "99887766", 1, 1)
+
+	// Verify TTL cache still retains ep 2
+	cached, ok := globalTTLCache.Get("99887766", 2)
+	if !ok || cached == nil {
+		t.Fatal("expected upcoming ep 2 to exist in TTL cache")
+	}
+	if cached.Streams["720P"] != mockURL {
+		t.Fatalf("unexpected stream URL in TTL cache: %s", cached.Streams["720P"])
+	}
+
+	// 3. Test PrefetchDramaEpisodes wrapper doesn't panic on invalid inputs
+	PrefetchDramaEpisodes(0, 0, 0)
+	PrefetchDramaEpisodes(-1, -1, -1)
+	PrefetchDramaEpisodes(99887766, 1, 2)
+
+	t.Log("✅ Upcoming episodes sliding window lookahead prewarm verified")
+}

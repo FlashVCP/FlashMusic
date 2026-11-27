@@ -267,3 +267,34 @@ func TestPlayNextAndAppendQueue(t *testing.T) {
 		t.Fatalf("expected t4 to move to next song, got ID %d", nextSong2.ID)
 	}
 }
+
+func TestPeekNextTrackAndPreload(t *testing.T) {
+	p := New(func(fn func()) {})
+	t1 := netease.Track{ID: 101, Name: "Track 1", Duration: 180000}
+	t2 := netease.Track{ID: 102, Name: "Track 2", Duration: 200000}
+
+	p.queue = []netease.Track{t1, t2}
+	p.order = []int{0, 1}
+	p.at = 0
+	p.track = &t1
+
+	next := p.PeekNextTrack()
+	if next == nil || next.ID != 102 {
+		t.Fatalf("expected next track to be 102, got %v", next)
+	}
+
+	// RepeatAll loops to beginning
+	p.at = 1
+	p.repeat = RepeatAll
+	nextLoop := p.PeekNextTrack()
+	if nextLoop == nil || nextLoop.ID != 101 {
+		t.Fatalf("expected loop next track to be 101, got %v", nextLoop)
+	}
+
+	// RepeatOff stops at end
+	p.repeat = RepeatOff
+	nextEnd := p.PeekNextTrack()
+	if nextEnd != nil {
+		t.Fatalf("expected nil next track at queue end when repeat is off, got %v", nextEnd)
+	}
+}

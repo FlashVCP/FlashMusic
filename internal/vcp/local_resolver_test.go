@@ -69,24 +69,24 @@ func TestLocalResolverWaterfallEngine(t *testing.T) {
 	t.Logf("✅ Memory TTL cache fast-path verified (0ms hit)")
 }
 
-func TestFetchOfficialEpisodeVIDsAndResolve(t *testing.T) {
+func TestTier0LocalCompanionResolution(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	dramaID := "7704624928816909337"
-	vids, err := FetchDramaEpisodeVIDsContext(ctx, dramaID)
+	const vid = "7709114791150767128"
+	res, err := ResolveLocalDramaStreamWithFallback(ctx, 7709114780467858456, 1, vid)
 	if err != nil {
-		t.Logf("FetchDramaEpisodeVIDsContext error: %v (network/runner dependent)", err)
-		return
+		t.Fatalf("ResolveLocalDramaStreamWithFallback failed: %v", err)
 	}
-	t.Logf("✅ Successfully fetched %d episode VIDs from official multi_video_detail! Ep 1 VID: %s", len(vids), vids[0])
-
-	// Now resolve stream for Ep 1
-	res, err := ResolveLocalDramaStreamWithFallback(ctx, 7704624928816909337, 1, vids[0])
-	if err != nil {
-		t.Logf("ResolveLocalDramaStreamWithFallback error: %v", err)
-		return
+	t.Logf("✅ Tier 0 Stream resolved! Source: %s, Streams: %d, DefaultQuality: %s, KeyHex: %s",
+		res.Source, len(res.Streams), res.DefaultQuality, res.ContentKeyHex)
+	if res.Source != "Tier0-LocalCompanion" {
+		t.Errorf("expected Source == Tier0-LocalCompanion, got %s", res.Source)
 	}
-	t.Logf("✅ Stream resolved! Source: %s, Streams: %d, DefaultQuality: %s, HasContentKey: %t",
-		res.Source, len(res.Streams), res.DefaultQuality, res.ContentKeyHex != "")
+	if len(res.Streams) == 0 {
+		t.Errorf("expected streams > 0")
+	}
+	if res.ContentKeyHex == "" {
+		t.Errorf("expected ContentKeyHex not empty")
+	}
 }

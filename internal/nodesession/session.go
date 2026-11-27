@@ -17,6 +17,8 @@ const (
 
 type Status struct {
 	Stage, NodeID, ApplicationID, SessionID, LeaseID, Error   string
+	NodeAddress                                               string
+	IdentityBound                                             bool
 	RuntimeState                                              string
 	Workload, Capabilities, AdmissionState                    string
 	Eligibility, Reasons, Mode, Transport, ProofID, ProfileID string
@@ -29,7 +31,10 @@ type agent interface {
 	call(context.Context, string, params) (reply, error)
 	close(context.Context) error
 }
-type params struct{ username, password, id, version, key, workload, mode string }
+type params struct {
+	username, password, id, version, key, workload, mode string
+	address, challenge, signature, pubkey               string
+}
 type binding struct{ ApplicationID, NodeID, KeyID string }
 type application struct {
 	ApplicationID, NodeID, SubjectID, TenantID, EcosystemSourceID, ChannelID, State, AdmissionState, Version string
@@ -192,6 +197,8 @@ func pollProof(ctx context.Context, a agent, b *binding, boot, challenge, sessio
 
 type session struct {
 	app, node, owner, boot, lease, workload string
+	nodeAddress                             string
+	identityBound                           bool
 	proof                                   *connectivity
 }
 
@@ -240,6 +247,7 @@ func (s *session) live(ctx context.Context, a agent, r reply) (Status, error) {
 	return Status{
 		Stage: "SHARING", RuntimeState: r.Runtime.State, ApplicationID: s.app, NodeID: s.node,
 		Workload: g.Workload, SessionID: s.proof.ControlSessionID, LeaseID: g.LeaseID,
+		NodeAddress: s.nodeAddress, IdentityBound: s.identityBound,
 		validUntil: deadline, leaseUntil: leaseUntil,
 	}, nil
 }

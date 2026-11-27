@@ -28,21 +28,42 @@ type VodLine struct {
 }
 
 type VodItem struct {
-	ID        string       `json:"vodId"`
-	Title     string       `json:"title"`
-	Cover     string       `json:"coverUrl"`
-	Category  string       `json:"category"`
-	Year      string       `json:"year"`
-	Remarks   string       `json:"remarks"`
-	Intro     string       `json:"intro"`
-	StreamURL string       `json:"streamUrl,omitempty"`
-	Episodes  []VodEpisode `json:"episodes,omitempty"`
-	Sources   []VodLine    `json:"sources,omitempty"`
+	ID              string       `json:"vodId"`
+	Title           string       `json:"title"`
+	Cover           string       `json:"coverUrl"`
+	Category        string       `json:"category"`
+	Year            string       `json:"year"`
+	Remarks         string       `json:"remarks"`
+	Intro           string       `json:"intro"`
+	Badge           string       `json:"badge,omitempty"`
+	Score           string       `json:"score,omitempty"`
+	WeightedScore   float64      `json:"weightedScore,omitempty"`
+	HotScore        float64      `json:"hotScore,omitempty"`
+	Tags            []string     `json:"tags,omitempty"`
+	Lang            string       `json:"lang,omitempty"`
+	MaxSpeedKBps    int          `json:"maxSpeedKBps,omitempty"`
+	IsTrendingToday bool         `json:"isTrendingToday,omitempty"`
+	IsTheatricalCN  bool         `json:"isTheatricalCN,omitempty"`
+	ReleaseDate     string       `json:"releaseDate,omitempty"`
+	StreamURL       string       `json:"streamUrl,omitempty"`
+	Episodes        []VodEpisode `json:"episodes,omitempty"`
+	Sources         []VodLine    `json:"sources,omitempty"`
+}
+
+type LiveChannelItem struct {
+	ChannelID      string `json:"channelId"`
+	Title          string `json:"title"`
+	LogoURL        string `json:"logoUrl"`
+	Category       string `json:"category"`
+	CurrentProgram string `json:"currentProgram,omitempty"`
+	StreamURL      string `json:"streamUrl"`
 }
 
 type VodPage struct {
-	List  []VodItem `json:"list"`
-	Total int       `json:"total"`
+	List       []VodItem         `json:"list"`
+	Total      int               `json:"total"`
+	Categories []string          `json:"categories,omitempty"`
+	Channels   []LiveChannelItem `json:"channels,omitempty"`
 }
 
 // FetchVodPage reads a lightweight, paginated catalog from the selected Station.
@@ -141,4 +162,17 @@ func fetchVod[T any](ctx context.Context, endpoint, path string, query url.Value
 		return nil, errors.New("VOD station returned no data")
 	}
 	return result.Data, nil
+}
+
+type VodLiveData struct {
+	Channels []LiveChannelItem `json:"channels"`
+}
+
+// FetchVodLive fetches TV live channels from the Station.
+func FetchVodLive(ctx context.Context, endpoint string) ([]LiveChannelItem, error) {
+	result, err := fetchVod[VodLiveData](ctx, endpoint, "/api/v1/vod/live", nil)
+	if err != nil {
+		return nil, err
+	}
+	return result.Channels, nil
 }

@@ -483,7 +483,7 @@ func (a *app) mountStationDirectEmbed(title string, epNum int, generation uint64
 
 	web.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) {
 		newTitle := e.Title
-		if strings.HasPrefix(newTitle, "mygo:play-next-episode:") {
+		if strings.HasPrefix(newTitle, "mygo:play-next-episode:") || strings.HasPrefix(newTitle, "mygo:drama-next:") {
 			e.PreventDefault()
 			a.post(func() {
 				if a.stationCatalog != nil && a.stationCatalog.playbackGeneration == generation {
@@ -491,11 +491,33 @@ func (a *app) mountStationDirectEmbed(title string, epNum int, generation uint64
 					a.startStationPlayback()
 				}
 			})
+		} else if strings.HasPrefix(newTitle, "mygo:play-prev-episode:") || strings.HasPrefix(newTitle, "mygo:drama-prev:") {
+			e.PreventDefault()
+			a.post(func() {
+				if a.stationCatalog != nil && a.stationCatalog.playbackGeneration == generation {
+					a.stepStationEpisode(-1)
+					a.startStationPlayback()
+				}
+			})
 		} else if strings.HasPrefix(newTitle, "mygo:toggle-fullscreen:") {
 			e.PreventDefault()
 			a.post(func() {
-				a.dramaTheaterExpanded = !a.dramaTheaterExpanded
-				a.redraw()
+				if a.win != nil {
+					if a.win.IsFullScreen() {
+						a.win.SetFullScreen(false)
+					} else {
+						a.win.SetFullScreen(true)
+					}
+					a.redraw()
+				}
+			})
+		} else if strings.HasPrefix(newTitle, "mygo:exit-fullscreen:") {
+			e.PreventDefault()
+			a.post(func() {
+				if a.win != nil && a.win.IsFullScreen() {
+					a.win.SetFullScreen(false)
+					a.redraw()
+				}
 			})
 		}
 	})

@@ -85,4 +85,5 @@ var (
 	iconDisc         = strokeIcon(`<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/><path d="M12 2a10 10 0 0 1 7.07 2.93"/>`)
 	iconDownload     = strokeIcon(`<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>`)
 	iconGrid         = strokeIcon(`<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>`)
+	iconCross        = strokeIcon(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`)
 )

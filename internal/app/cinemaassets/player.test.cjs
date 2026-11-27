@@ -234,11 +234,13 @@ test("fullscreen shortcuts send exactly one tagged report before the first frame
   const p = playback({ autoplay: false });
   const enter = p.keydown("F", { target: p.video });
   const doubleClick = p.doubleClick();
+  p.video.requestFullscreen();
   const exit = p.keydown("Escape");
   assert.deepEqual(p.reports.slice(1).map(r => [r.event, r.seq, r.ready]), [
     ["toggle-fullscreen", 2, false],
     ["toggle-fullscreen", 3, false],
-    ["exit-fullscreen", 4, false],
+    ["toggle-fullscreen", 4, false],
+    ["exit-fullscreen", 5, false],
   ]);
   for (const event of [enter, doubleClick, exit]) {
     assert.equal(event.defaultPrevented, true);

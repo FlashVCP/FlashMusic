@@ -47,30 +47,62 @@ func (a *app) playVideo(url string) error {
 		v.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) {
 			if raw, ok := strings.CutPrefix(e.Title, dramaStateTitlePrefix); ok {
 				e.PreventDefault()
-				if a.acceptDramaProgress(raw) && a.dramaPlaying && a.dramaAutoNext {
-					a.playNextDramaEpisode()
-				}
+				a.acceptDramaProgress(raw)
 			} else if token, ok := strings.CutPrefix(e.Title, "mygo:drama-failed:"); ok {
 				e.PreventDefault()
 				a.failDramaPlayback(token)
 			} else if strings.HasPrefix(e.Title, "mygo:toggle-fullscreen:") {
 				e.PreventDefault()
-				a.win.ToggleFullScreen()
+				if a.win != nil {
+					if a.win.IsFullScreen() {
+						a.win.SetFullScreen(false)
+					} else {
+						a.win.SetFullScreen(true)
+					}
+					a.redraw()
+				}
+			} else if strings.HasPrefix(e.Title, "mygo:exit-mtv:") {
+				e.PreventDefault()
+				if a.win != nil && a.win.IsFullScreen() {
+					a.win.SetFullScreen(false)
+				}
+				a.stopVideo()
+				a.mtvPlaying = false
 				a.redraw()
 			} else if strings.HasPrefix(e.Title, "mygo:exit-fullscreen:") {
 				e.PreventDefault()
-				if a.win.IsFullScreen() {
+				if a.win != nil && a.win.IsFullScreen() {
 					a.win.SetFullScreen(false)
 					a.redraw()
 				}
+			} else if strings.HasPrefix(e.Title, "mygo:mtv-ended:") {
+				e.PreventDefault()
+				if a.mtvPlaying {
+					a.playNextMtv()
+				}
+			} else if strings.HasPrefix(e.Title, "mygo:drama-ended:") {
+				e.PreventDefault()
+				if a.dramaPlaying && a.dramaAutoNext {
+					a.playNextDramaEpisode()
+				}
 			} else if token, ok := strings.CutPrefix(e.Title, "mygo:drama-next:"); ok {
 				e.PreventDefault()
-				if a.dramaPlaying && token == a.dramaPlayback.token {
+				if a.dramaPlaying && (token == "" || a.dramaPlayback.token == "" || token == a.dramaPlayback.token) {
 					a.playNextDramaEpisode()
 				}
 			} else if token, ok := strings.CutPrefix(e.Title, "mygo:drama-prev:"); ok {
 				e.PreventDefault()
-				if a.dramaPlaying && token == a.dramaPlayback.token {
+				if a.dramaPlaying && (token == "" || a.dramaPlayback.token == "" || token == a.dramaPlayback.token) {
+					a.dramaPrevEpisode()
+				}
+			} else if strings.HasPrefix(e.Title, "mygo:play-next-episode:") {
+				e.PreventDefault()
+				if a.dramaPlaying {
+					a.playNextDramaEpisode()
+				}
+			} else if strings.HasPrefix(e.Title, "mygo:play-prev-episode:") {
+				e.PreventDefault()
+				if a.dramaPlaying {
 					a.dramaPrevEpisode()
 				}
 			}

@@ -122,10 +122,45 @@ document.addEventListener("keydown", event => {
   applyControlEvent(event, playbackShortcuts.get(event.key));
 });
 
+try {
+  const triggerFs = function() {
+    control("toggle-fullscreen");
+    return Promise.resolve();
+  };
+  video.requestFullscreen = triggerFs;
+  video.webkitRequestFullscreen = triggerFs;
+  video.webkitEnterFullscreen = triggerFs;
+  if (typeof document !== "undefined") {
+    if (document.documentElement) {
+      document.documentElement.requestFullscreen = triggerFs;
+      document.documentElement.webkitRequestFullscreen = triggerFs;
+    }
+    if (document.body) {
+      document.body.requestFullscreen = triggerFs;
+      document.body.webkitRequestFullscreen = triggerFs;
+    }
+  }
+} catch (_) {}
+
 video.addEventListener("dblclick", event => {
   if (event.defaultPrevented || event.button !== 0 || interactionTarget(event) !== video ||
       document.fullscreenElement) return;
   applyControlEvent(event, "toggle-fullscreen");
+});
+
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement) {
+    report("toggle-fullscreen");
+  } else {
+    report("exit-fullscreen");
+  }
+});
+document.addEventListener("webkitfullscreenchange", () => {
+  if (document.webkitFullscreenElement) {
+    report("toggle-fullscreen");
+  } else {
+    report("exit-fullscreen");
+  }
 });
 
 function stopWatch() {

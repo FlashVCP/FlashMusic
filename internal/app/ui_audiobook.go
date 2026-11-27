@@ -1,131 +1,142 @@
 package app
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"netease-music-mygo/internal/vcp"
 )
 
-// loadAudiobook fetches audiobook listings from the backend.
+// loadAudiobook fetches audiobook listings from the unified Station Audiobook Gateway.
 func (a *app) loadAudiobook() {
 	a.audiobookLoading = true
 	board := "recommend"
 	cat := a.audiobookCategory
+	query := a.audiobookQuery
 
 	go func() {
-		client := &http.Client{Timeout: 8 * time.Second}
-		apiURL := fmt.Sprintf("https://open.flashvcp.org/api/v1/station/audiobooks?kind=listen&offset=0&limit=24&board=%s", url.QueryEscape(board))
-		req, err := http.NewRequest("GET", apiURL, nil)
-		if err != nil {
-			a.post(func() { a.audiobookLoading = false })
-			return
-		}
-		req.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
 
-		resp, err := client.Do(req)
+		items, _, err := vcp.FetchAudiobookFeed(ctx, "listen", board, 0, 48, query)
 		if err != nil {
-			a.post(func() { a.audiobookLoading = false })
-			return
-		}
-		defer resp.Body.Close()
-
-		var result struct {
-			Code int `json:"code"`
-			Data struct {
-				Items []AudiobookItem `json:"items"`
-			} `json:"data"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&result); err == nil && len(result.Data.Items) > 0 {
 			a.post(func() {
-				if cat != "" && cat != "全部" {
-					var filtered []AudiobookItem
-					for _, it := range result.Data.Items {
-						if it.Category == cat {
-							filtered = append(filtered, it)
-						}
-					}
-					if len(filtered) > 0 {
-						a.audiobookItems = filtered
-					} else {
-						a.audiobookItems = result.Data.Items
-					}
-				} else {
-					a.audiobookItems = result.Data.Items
-				}
 				a.audiobookLoading = false
 			})
-		} else {
-			a.post(func() { a.audiobookLoading = false })
+			return
 		}
+
+		var converted []AudiobookItem
+		for _, it := range items {
+			converted = append(converted, AudiobookItem{
+				BookID:      it.BookID,
+				Title:       it.Title,
+				Author:      it.Author,
+				Category:    it.Category,
+				Score:       it.Score,
+				Abstract:    it.Abstract,
+				CoverURL:    it.CoverURL,
+				ReadCount:   it.ReadCount,
+				ListenCount: it.ListenCount,
+				WordCount:   it.WordCount,
+				IsFinished:  it.IsFinished,
+				Tags:        it.Tags,
+				Kind:        it.Kind,
+			})
+		}
+
+		a.post(func() {
+			if query == "" && cat != "" && cat != "全部" && !strings.HasPrefix(cat, "📚 我的书架") {
+				var filtered []AudiobookItem
+				for _, it := range converted {
+					if it.Category == cat || (len(it.Tags) > 0 && strings.Contains(strings.Join(it.Tags, ","), cat)) {
+						filtered = append(filtered, it)
+					}
+				}
+				if len(filtered) > 0 {
+					a.audiobookItems = filtered
+				} else {
+					a.audiobookItems = converted
+				}
+			} else {
+				a.audiobookItems = converted
+			}
+			a.audiobookLoading = false
+		})
 	}()
 }
 
 func (a *app) playAudiobook(book AudiobookItem, chIdx int) {
+	// 立即暂停背景音乐播放并切换底栏接管，杜绝混音与串台
+	if a.pl != nil {
+		a.pl.Pause()
+	}
+	a.audiobookPlaying = true
+	a.audiobookTrack = &AudiobookPlaybackInfo{
+		BookID:       book.BookID,
+		BookTitle:    book.Title,
+		Author:       book.Author,
+		CoverURL:     book.CoverURL,
+		ChapterTitle: "正在加载演播章节...",
+		Type:         "audiobook",
+	}
 	a.recordReadingHistory(book)
 	a.audiobookActiveBook = &book
 	a.audiobookDrawerOpen = true
 	a.currentChapterIdx = chIdx
+	a.redraw()
 
 	go func() {
-		client := &http.Client{Timeout: 8 * time.Second}
-		// 1. 获取章节目录
-		chaptersURL := fmt.Sprintf("https://open.flashvcp.org/api/v1/station/audiobooks/%s/chapters", book.BookID)
-		req, _ := http.NewRequest("GET", chaptersURL, nil)
-		req.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
-		resp, err := client.Do(req)
-		if err != nil {
-			return
-		}
-		defer resp.Body.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
 
-		var cRes struct {
-			Code int `json:"code"`
-			Data struct {
-				Chapters []AudiobookChapter `json:"chapters"`
-			} `json:"data"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&cRes); err != nil || len(cRes.Data.Chapters) == 0 {
+		// 1. 获取章节目录 (通过统一站长源头网关)
+		chapters, _, err := vcp.FetchAudiobookChapters(ctx, book.BookID)
+		if err != nil || len(chapters) == 0 {
+			a.post(func() {
+				a.toast = "获取听书章节目录失败，该书可能已更新或下架"
+			})
 			return
 		}
 
-		chapters := cRes.Data.Chapters
-		if chIdx < 0 || chIdx >= len(chapters) {
+		var cList []AudiobookChapter
+		for _, ch := range chapters {
+			cList = append(cList, AudiobookChapter{
+				ItemID:   ch.ItemID,
+				Index:    ch.ChapterNumber - 1,
+				Title:    ch.Title,
+				Duration: int(ch.DurationSeconds),
+			})
+		}
+
+		if chIdx < 0 || chIdx >= len(cList) {
 			chIdx = 0
 		}
-		targetCh := chapters[chIdx]
+		targetCh := cList[chIdx]
 
-		// 2. 请求当前章节播放意图 play-intent
-		intentURL := fmt.Sprintf("https://open.flashvcp.org/api/v1/station/audiobooks/%s/chapters/%s/play-intent", book.BookID, targetCh.ItemID)
-		iReq, _ := http.NewRequest("POST", intentURL, nil)
-		iReq.Header.Set("Content-Type", "application/json")
-		iReq.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
-		iResp, iErr := client.Do(iReq)
-		if iErr != nil {
-			return
-		}
-		defer iResp.Body.Close()
-
-		var iRes struct {
-			Code int `json:"code"`
-			Data struct {
-				PlayURL string `json:"playUrl"`
-			} `json:"data"`
-		}
-		if err := json.NewDecoder(iResp.Body).Decode(&iRes); err != nil || iRes.Data.PlayURL == "" {
+		// 2. 请求当前章节播放意图与真实解密秘钥
+		intent, iErr := vcp.FetchAudiobookPlayIntent(ctx, book.BookID, targetCh.ItemID, 0)
+		if iErr != nil || intent == nil || intent.PlayURL == "" {
+			a.post(func() {
+				a.toast = "请求听书音频流失败，请重试"
+			})
 			return
 		}
 
-		playURL := iRes.Data.PlayURL
+		playURL := intent.PlayURL
+		keyHex := intent.Encryption.KeyHex
+		backupURL := intent.CdnFallbackURL
 
 		a.post(func() {
-			a.audiobookChapters = chapters
+			targetCh.PlayURL = playURL
+			targetCh.KeyHex = keyHex
+			targetCh.BackupURL = backupURL
+
+			a.audiobookChapters = cList
 			a.audiobookActiveChapter = &targetCh
 			a.currentChapterIdx = chIdx
 			a.audiobookSegmentIdx = chIdx / 50
@@ -143,25 +154,20 @@ func (a *app) playAudiobook(book AudiobookItem, chIdx int) {
 				LastTime:    time.Now(),
 			})
 
-			// 构造虚拟曲目并直接起播！
-			h := int64(0)
-			for _, r := range targetCh.ItemID {
-				h = h*31 + int64(r)
-			}
-			if h > 0 {
-				h = -h
-			}
-
-			track := netease.Track{
-				ID:              h,
-				Name:            targetCh.Title,
-				Artists:         []netease.Artist{{Name: book.Author + " (演播)"}},
-				Album:           netease.Album{Name: "《" + book.Title + "》", PicURL: book.CoverURL},
-				Duration:        300000,
-				DirectStreamURL: playURL,
-			}
-			a.pl.PlaySingle(track)
-			a.toast = fmt.Sprintf("正在播放《%s》%s", book.Title, targetCh.Title)
+			// 通过专属 CENC 解密通道及 HTML5 媒体引擎起播
+			a.playAudiobookTrack(AudiobookPlaybackInfo{
+				BookID:       book.BookID,
+				BookTitle:    book.Title,
+				Author:       book.Author,
+				CoverURL:     book.CoverURL,
+				ChapterID:    targetCh.ItemID,
+				ChapterTitle: targetCh.Title,
+				ChapterIndex: chIdx,
+				Type:         "audiobook",
+				PlayURL:      playURL,
+				KeyHex:       keyHex,
+				BackupURL:    backupURL,
+			}, 0)
 		})
 	}()
 }
@@ -172,17 +178,17 @@ func (a *app) audiobookPage(c *ui.Context) {
 	p := a.pal
 
 	if a.audiobookCategory == "" {
-		a.audiobookCategory = "📚 我的书架"
+		a.audiobookCategory = "全部"
 	}
 
-	ui.Row(c.Key("ab-layout")).Fill().Children(func() {
+	ui.Row(c.Key("ab-layout")).Fill().AlignItems(ui.Stretch).Children(func() {
 		// 左侧主内容区
-		ui.Scroll(c.Key("audiobook-page")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+4, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
+		ui.Scroll(c.Key("audiobook-page")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
 			a.startMark(c)
 			defer a.endMark(c)
 
 			// 1. Sleek Header (紧凑贴顶，彻底消灭大空白)
-			ui.Row(c.Key("ab-header")).AlignItems(ui.Center).Gap(12).Margin(0, 0, 12, 0).Children(func() {
+			ui.Row(c.Key("ab-header")).AlignItems(ui.Center).Gap(12).Margin(0, 0, 14, 0).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Icon(c, iconHeadset).Size(20, 20).TextColor(navColorAudio)
 					ui.Text(c, "智能听书").FontSize(18).FontWeight(750).TextColor(p.text)
@@ -195,15 +201,19 @@ func (a *app) audiobookPage(c *ui.Context) {
 
 				ui.Spacer(c)
 
-				// 搜索框
+				// 搜索框 (支持红果听书全网直连检索)
 				searchBox := ui.Row(c.Key("ab-search")).Height(30).PaddingX(12).Gap(8).Radius(15).
-					AlignItems(ui.Center).Width(220).Background(p.card).Border(1, p.hairline)
+					AlignItems(ui.Center).Width(250).Background(p.card).Border(1, p.hairline)
 				searchBox.Children(func() {
 					ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.faint)
-					ui.TextInput(c.Key("ab-query-in"), &a.audiobookQuery).Placeholder("搜索小说、评书相声...").FontSize(12).Grow(1)
+					input := ui.TextInput(c.Key("ab-query-in"), &a.audiobookQuery).Placeholder("搜索有声书、评书相声…").FontSize(12).Grow(1)
+					if input.Submitted() {
+						a.loadAudiobook()
+					}
 					if a.audiobookQuery != "" {
 						if iconButton(c.Key("clear-ab-q"), iconX, 11, p.muted, "清除").Size(16, 16).Clicked() {
 							a.audiobookQuery = ""
+							a.loadAudiobook()
 						}
 					}
 				})
@@ -218,7 +228,7 @@ func (a *app) audiobookPage(c *ui.Context) {
 			}
 			shelfLabel := fmt.Sprintf("📚 我的书架 (%d)", shelfCount)
 
-			cats := []string{shelfLabel, "全部", "玄幻修真", "都市日常", "悬疑脑洞", "豪门言情", "东方仙侠", "科幻末世"}
+			cats := []string{"全部", "玄幻修真", "都市日常", "悬疑脑洞", "豪门言情", "东方仙侠", "科幻末世", shelfLabel}
 			ui.ScrollHorizontal(c.Key("ab-cats-scroll")).Height(34).Margin(0, 0, 14, 0).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					for _, cat := range cats {
@@ -250,7 +260,7 @@ func (a *app) audiobookPage(c *ui.Context) {
 					}
 				}
 				if len(myBooks) == 0 {
-					ui.Column(c).Fill().Center().Padding(60, 0, 60, 0).Gap(12).Children(func() {
+					ui.Column(c).AlignItems(ui.Center).Padding(60, 0, 60, 0).Gap(14).Children(func() {
 						ui.Icon(c, iconHeadset).Size(48, 48).TextColor(p.faint)
 						ui.Text(c, "书架还是空的").FontSize(15).FontWeight(600).TextColor(p.muted)
 						ui.Text(c, "在上方分类中挑选有声书，点击卡片起播或点右上角书签即可加入追更书架").FontSize(12.5).TextColor(p.faint)

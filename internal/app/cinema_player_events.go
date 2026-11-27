@@ -50,7 +50,7 @@ func (b *cinemaPlaybackBinding) acceptReport(token string, episode, line int, re
 		return false
 	}
 	switch report.Event {
-	case "toggle-fullscreen", "exit-fullscreen":
+	case "toggle-fullscreen", "exit-fullscreen", "next-episode", "prev-episode":
 		b.lastSequence = report.Sequence
 		return true
 	case "mounted":

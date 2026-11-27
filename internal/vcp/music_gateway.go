@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -48,25 +49,181 @@ type MusicChart struct {
 
 var musicHttpClient = &http.Client{Timeout: 10 * time.Second}
 
-// cleanMusicTitle strips bracketed subtitles like (影视剧《...》插曲) to improve search accuracy.
-func cleanMusicTitle(title string) string {
-	t := title
-	for {
-		start := strings.IndexAny(t, "(（[【")
-		if start == -1 {
-			break
-		}
-		end := strings.IndexAny(t[start:], ")）]】")
-		if end == -1 {
-			break
-		}
-		t = strings.TrimSpace(t[:start] + t[start+end+len(")")-1:])
+// CleanMusicTitle strips bracketed subtitles and extraneous prefixes/suffixes
+// like (影视剧《...》插曲), [Live], (伴奏), 【高音质】 to normalize queries.
+func CleanMusicTitle(title string) string {
+	openPairs := map[rune]rune{
+		'(': ')',
+		'（': '）',
+		'[': ']',
+		'【': '】',
+		'{': '}',
+		'《': '》',
 	}
-	t = strings.TrimSpace(t)
-	if t == "" {
+
+	var sb strings.Builder
+	runes := []rune(title)
+	n := len(runes)
+	i := 0
+
+	for i < n {
+		r := runes[i]
+		if closer, isOpener := openPairs[r]; isOpener {
+			depth := 1
+			j := i + 1
+			for j < n {
+				if runes[j] == r {
+					depth++
+				} else if runes[j] == closer {
+					depth--
+					if depth == 0 {
+						break
+					}
+				}
+				j++
+			}
+			if j < n && runes[j] == closer {
+				i = j + 1
+				continue
+			} else {
+				break
+			}
+		}
+		sb.WriteRune(r)
+		i++
+	}
+
+	cleaned := strings.TrimSpace(sb.String())
+	if cleaned == "" {
 		return title
 	}
-	return t
+	return cleaned
+}
+
+func cleanMusicTitle(title string) string {
+	return CleanMusicTitle(title)
+}
+
+// RankAndDeduplicateMusicTracks scores and sorts tracks according to match relevance to query,
+// favoring official/studio originals over unofficial covers or low-quality clips,
+// and de-duplicates identical songs while preserving the best quality entry.
+func RankAndDeduplicateMusicTracks(tracks []MusicTrack, query string) []MusicTrack {
+	if len(tracks) == 0 {
+		return tracks
+	}
+
+	qTrim := strings.ToLower(strings.TrimSpace(query))
+	qClean := strings.ToLower(CleanMusicTitle(query))
+	tokens := strings.Fields(qTrim)
+
+	isSeekingNoise := false
+	for _, noise := range []string{"伴奏", "纯音乐", "翻唱", "铃声", "live", "现场"} {
+		if strings.Contains(qTrim, noise) {
+			isSeekingNoise = true
+			break
+		}
+	}
+
+	type scoredTrack struct {
+		track   MusicTrack
+		score   int
+		origIdx int
+	}
+
+	scored := make([]scoredTrack, len(tracks))
+	for i, tr := range tracks {
+		score := 0
+		tLower := strings.ToLower(strings.TrimSpace(tr.Title))
+		tClean := strings.ToLower(CleanMusicTitle(tr.Title))
+		aLower := strings.ToLower(strings.TrimSpace(tr.Artist))
+		alLower := strings.ToLower(strings.TrimSpace(tr.Album))
+
+		// 1. 完全匹配权威得分
+		if tLower == qTrim || tClean == qClean {
+			score += 120
+		} else if strings.HasPrefix(tLower, qTrim) || strings.HasPrefix(tClean, qClean) {
+			score += 70
+		} else if strings.Contains(tLower, qTrim) || strings.Contains(tClean, qClean) {
+			score += 45
+		}
+
+		if aLower == qTrim {
+			score += 90
+		} else if strings.Contains(aLower, qTrim) {
+			score += 40
+		}
+
+		// 2. Token 交叉命中
+		for _, tok := range tokens {
+			if tok == "" {
+				continue
+			}
+			if strings.Contains(tLower, tok) {
+				score += 30
+			}
+			if strings.Contains(aLower, tok) {
+				score += 25
+			}
+			if strings.Contains(alLower, tok) {
+				score += 10
+			}
+		}
+
+		// 3. 伴奏/翻唱/铃声过滤与原版加权
+		if !isSeekingNoise {
+			for _, noise := range []string{"伴奏", "铃声", "纯音乐", "翻唱", "变奏", "片段", "加快版", "慢摇"} {
+				if strings.Contains(tLower, noise) || strings.Contains(aLower, noise) {
+					score -= 35
+					break
+				}
+			}
+			if strings.Contains(tLower, "live") || strings.Contains(tLower, "现场") {
+				score -= 15
+			}
+		}
+
+		// 4. 元数据完整度与时长合理性加分
+		if tr.Album != "" {
+			score += 15
+		}
+		if tr.CoverURL != "" {
+			score += 15
+		}
+		if tr.DurationMs >= 90000 && tr.DurationMs <= 420000 {
+			score += 15
+		} else if tr.DurationMs > 0 && tr.DurationMs < 60000 {
+			score -= 40 // 短片段剪辑
+		}
+
+		// 5. 64 位大曲库源 (TME/网易/咪咕无损池) 优先加权
+		if len(tr.TrackID) >= 18 {
+			score += 20
+		}
+
+		scored[i] = scoredTrack{track: tr, score: score, origIdx: i}
+	}
+
+	// 稳定排序（分数降序，相同分数保持原序）
+	sort.SliceStable(scored, func(i, j int) bool {
+		if scored[i].score != scored[j].score {
+			return scored[i].score > scored[j].score
+		}
+		return scored[i].origIdx < scored[j].origIdx
+	})
+
+	// 去重：同一首歌名 + 歌手去重，保留最高评分者
+	seen := make(map[string]bool)
+	var deduped []MusicTrack
+	for _, st := range scored {
+		key := strings.ToLower(CleanMusicTitle(st.track.Title)) + "||" + strings.ToLower(strings.TrimSpace(st.track.Artist))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		deduped = append(deduped, st.track)
+	}
+
+	return deduped
 }
 
 func queryDirectPlayIntent(trackID, quality string) (*MusicPlayIntentResult, error) {
@@ -187,7 +344,7 @@ func SearchMusic(query string, page, limit int) ([]MusicTrack, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
 		return nil, err
 	}
-	return res.Data.Tracks, nil
+	return RankAndDeduplicateMusicTracks(res.Data.Tracks, query), nil
 }
 
 // FetchCharts retrieves official charts from the server.

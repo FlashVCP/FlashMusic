@@ -696,22 +696,25 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 		filtered = list
 	}
 
-	ui.Column(c.Key("alger-pl-container")).Fill().Padding(top+14, pagePad, bottom+48, pagePad).Children(func() {
+	ui.Column(c.Key("alger-pl-container")).Fill().AlignItems(ui.Stretch).Padding(top+14, pagePad, bottom+24, pagePad).Children(func() {
 		a.startMark(c)
 
-		// 1. 顶部 Header 条：歌单大标题 + 右侧操作图标组 (100% 对齐 Alger 顶栏)
-		ui.Row(c.Key("alger-pl-topbar")).AlignItems(ui.Center).Justify(ui.SpaceBetween).Margin(0, 0, 18, 0).Children(func() {
-			// 左侧大标题
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(1).MinWidth(0).Children(func() {
+		// 1. 顶部 Header 条：歌单大标题 + 歌曲数 + 右侧操作图标组 (100% 满宽弹性排布)
+		ui.Row(c.Key("alger-pl-topbar")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Margin(0, 0, 16, 0).Children(func() {
+			// 左侧大标题 (带返回键与最大宽度，避免挤占功能按钮)
+			ui.Row(c).AlignItems(ui.Center).Gap(10).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				backBtn := iconButton(c.Key("pl-back"), iconBack, 18, p.muted, "返回")
 				if backBtn.Clicked() {
 					a.back()
 				}
-				ui.Text(c, pl.Name).FontSize(20).FontWeight(800).TextColor(p.text).MaxLines(1).LineHeight(1.2)
+				ui.Text(c, pl.Name).FontSize(19).FontWeight(800).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
+				ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(p.hover).Border(0.8, p.hairline).Children(func() {
+					ui.Textf(c, "%d 首", len(pl.Tracks)).FontSize(11).FontWeight(600).TextColor(p.muted)
+				})
 			})
 
 			// 右侧功能图标条 (▶, ♡, +, ⤓, ⊞, 🔍)
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Shrink(0).Children(func() {
 				// 播放全部
 				playAll := iconButton(c.Key("pl-play-all"), iconPlay, 17, p.muted, "播放全部")
 				if playAll.Clicked() {
@@ -744,6 +747,7 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 					for _, tr := range filtered {
 						a.pl.AppendQueue(tr)
 					}
+					a.toast = "已添加到当前播放列表"
 				}
 
 				// 下载全部 (⤓)
@@ -787,9 +791,9 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 			})
 		})
 
-		// 2. 主体左右分栏布局 (Split Columns: Left 240px Fixed, Right Tracks Scroll)
-		ui.Row(c.Key("alger-pl-body")).Gap(28).Grow(1).Shrink(1).Children(func() {
-			// 左侧固定元数据栏 (封面 + 专区 + 歌曲数 + 简介)
+		// 2. 主体左右分栏布局 (Split Columns: Left 240px Fixed, Right Tracks Scroll 铺满右侧)
+		ui.Row(c.Key("alger-pl-body")).Fill().Gap(28).Grow(1).Shrink(1).MinHeight(0).Children(func() {
+			// 左侧固定元数据栏 (封面 + 专区 + 歌曲数 + 简介 + 快捷播放大按钮)
 			ui.Column(c.Key("alger-pl-left")).Width(240).Shrink(0).Gap(14).Children(func() {
 				// 240x240 大正方形圆角大封面 (1:1 比例)
 				ui.Box(c).Width(240).Height(240).Radius(12).Shadow(0, 10, 24, 0, p.cardShade).Clip().Children(func() {
@@ -808,25 +812,51 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 					ui.Text(c, creatorName).FontSize(12.5).FontWeight(600).TextColor(p.text).SingleLine()
 				})
 
-				// 歌曲总数
-				ui.Textf(c, "歌曲总数: %d", len(pl.Tracks)).FontSize(12).TextColor(p.muted)
+				// 歌曲总数与更新信息
+				meta := fmt.Sprintf("歌曲总数: %d 首", len(pl.Tracks))
+				if pl.PlayCount > 0 {
+					meta += " · " + plays(pl.PlayCount) + " 次播放"
+				}
+				ui.Text(c, meta).FontSize(12).TextColor(p.muted)
 
 				// 歌单简介
 				if d := strings.TrimSpace(pl.Description); d != "" {
 					cleanDesc := strings.ReplaceAll(d, "\n", " ")
 					ui.Text(c, cleanDesc).FontSize(12).LineHeight(1.45).TextColor(p.muted).MaxLines(4)
 				}
+
+				// 快捷播控胶囊大按钮组 (播放全部 + 随机播放)
+				ui.Row(c).FillWidth().Gap(10).Margin(6, 0, 0, 0).Children(func() {
+					btnPlay := pillButton(c.Key("left-play-all"), iconPlay, "播放全部", p.accent, p.onAccent).Grow(1).FocusRing(false)
+					if btnPlay.Clicked() {
+						if len(filtered) > 0 {
+							if a.pl.Shuffle() {
+								a.pl.ToggleShuffle()
+							}
+							a.pl.PlayQueue(filtered, 0)
+						}
+					}
+					btnShuffle := pillButton(c.Key("left-shuffle"), iconShuffle, "随机播放", p.card, p.text).Grow(1).Border(1, p.hairline).FocusRing(false)
+					if btnShuffle.Clicked() {
+						if len(filtered) > 0 {
+							if !a.pl.Shuffle() {
+								a.pl.ToggleShuffle()
+							}
+							a.pl.PlayQueue(filtered, 0)
+						}
+					}
+				})
 			})
 
-			// 右侧歌曲列表区
-			ui.Column(c.Key("alger-pl-right")).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
+			// 右侧歌曲列表区 (自适应撑满剩余全部宽度)
+			ui.Column(c.Key("alger-pl-right")).Grow(1).Shrink(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Gap(8).Children(func() {
 				// 搜索过滤条 (若点击 🔍 展开)
 				if a.plFilterOpen {
-					ui.Row(c.Key("pl-filter-bar")).AlignItems(ui.Center).Gap(10).Margin(0, 0, 6, 0).Children(func() {
-						ui.Box(c).Height(32).Width(240).Radius(16).Background(p.hover).Border(1, p.hairline).Padding(0, 10, 0, 10).AlignItems(ui.Center).Children(func() {
-							ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Row(c.Key("pl-filter-bar")).FillWidth().AlignItems(ui.Center).Gap(10).Margin(0, 0, 6, 0).Children(func() {
+						ui.Box(c).Height(32).Width(260).Radius(16).Background(p.hover).Border(1, p.hairline).Padding(0, 10, 0, 10).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 								ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.muted)
-								ui.TextInput(c.Key("pl-kw-input"), &a.plFilterKeyword).Placeholder("搜索歌单内歌曲…").FontSize(12).Grow(1)
+								ui.TextInput(c.Key("pl-kw-input"), &a.plFilterKeyword).Placeholder("搜索歌单内歌曲或歌手…").FontSize(12).Grow(1)
 								if a.plFilterKeyword != "" {
 									clearBtn := iconButton(c.Key("clear-kw"), iconX, 12, p.muted, "清除")
 									if clearBtn.Clicked() {
@@ -839,9 +869,9 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 					})
 				}
 
-				// 列表滚动容器
-				ui.Scroll(c.Key("alger-pl-tracks-scroll")).TrackScroll(&a.plScroll).Grow(1).Children(func() {
-					ui.Column(c).Gap(4).Children(func() {
+				// 列表滚动容器 (铺满横向所有可用宽度)
+				ui.Scroll(c.Key("alger-pl-tracks-scroll")).TrackScroll(&a.plScroll).Grow(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+					ui.Column(c).FillWidth().AlignItems(ui.Stretch).Gap(4).Children(func() {
 						for i := range filtered {
 							tr := &filtered[i]
 							a.algerTrackRow(c, pl, tr, i, filtered)
@@ -853,14 +883,14 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 	})
 }
 
-// algerTrackRow renders a single modern Alger-style track row.
+// algerTrackRow renders a single modern Alger-style track row, stretched to 100% width.
 func (a *app) algerTrackRow(c *ui.Context, pl *netease.Playlist, tr *netease.Track, i int, tracks []netease.Track) {
 	p := a.pal
 	cur := a.pl.Current()
 	playing := cur != nil && cur.ID == tr.ID
 
 	row := ui.ButtonBase(c.Key(fmt.Sprintf("pl-tr-%d-%d", pl.ID, tr.ID))).
-		Height(54).Padding(0, 10, 0, 10).Radius(8).AlignItems(ui.Center).FocusRing(false).Label(tr.Name)
+		FillWidth().Height(56).Padding(0, 12, 0, 14).Radius(8).AlignItems(ui.Center).FocusRing(false).Label(tr.Name)
 	hovered := row.Hovered()
 
 	bg := ui.Transparent
@@ -870,11 +900,23 @@ func (a *app) algerTrackRow(c *ui.Context, pl *netease.Playlist, tr *netease.Tra
 	case hovered:
 		bg = p.hover
 	}
-	row.Background(bg)
+	row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond}))
 
 	row.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(12).Fill().Children(func() {
-			// 1. 左侧 40x40 圆角小专辑封面
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+			// 1. 左侧序号 / 正在播放波形 / 悬浮播放图标 (固定宽 28)
+			ui.Box(c).Width(28).Center().Children(func() {
+				switch {
+				case playing:
+					a.nowPlayingBars(c)
+				case hovered && tr.Playable():
+					ui.Icon(c, iconPlay).Size(14, 14).TextColor(p.accent)
+				default:
+					ui.Textf(c, "%02d", i+1).FontSize(12.5).FontFeatures("tnum").TextColor(p.faint)
+				}
+			})
+
+			// 2. 40x40 圆角小专辑封面
 			ui.Box(c).Size(40, 40).Radius(6).Background(p.cardShade).Clip().Children(func() {
 				coverURL := tr.Album.PicURL
 				if coverURL != "" {
@@ -882,20 +924,59 @@ func (a *app) algerTrackRow(c *ui.Context, pl *netease.Playlist, tr *netease.Tra
 				}
 			})
 
-			// 2. 歌名与歌手两行垂直居中排布
+			// 3. 歌名与歌手两行垂直居中排布 (占据中间全部剩余弹性宽度)
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
 				titleCol := p.text
 				if playing {
 					titleCol = p.accent
 				}
-				ui.Text(c, tr.Name).FontSize(13.5).FontWeight(600).TextColor(titleCol).MaxLines(1)
-				ui.Text(c, trackArtistNames(tr)).FontSize(12).TextColor(p.muted).SingleLine()
+				spans := []ui.Span{{Text: tr.Name, Weight: 600, Color: titleCol}}
+				if len(tr.Alias) > 0 {
+					spans = append(spans, ui.Span{Text: "（" + tr.Alias[0] + "）", Color: p.faint})
+				}
+				ui.RichText(c, spans...).FontSize(13.5).SingleLine()
+
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					// 音质标识 (无损 SQ / HQ / 标准)
+					badgeText := "标准"
+					badgeBg := ui.RGB(140, 140, 150).Alpha(0.12)
+					badgeBorder := ui.RGB(140, 140, 150).Alpha(0.4)
+					badgeFg := p.muted
+
+					if (tr.Privilege != nil && tr.Privilege.Pl >= 999000) || tr.ID >= 1000000000000000 {
+						badgeText = "无损 SQ"
+						badgeBg = ui.RGB(212, 168, 83).Alpha(0.15)
+						badgeBorder = ui.RGB(212, 168, 83).Alpha(0.6)
+						badgeFg = ui.RGB(226, 184, 102)
+					} else if tr.Privilege != nil && tr.Privilege.Pl >= 320000 || tr.Fee == 1 {
+						badgeText = "HQ"
+						badgeBg = ui.RGB(147, 112, 219).Alpha(0.15)
+						badgeBorder = ui.RGB(147, 112, 219).Alpha(0.6)
+						badgeFg = ui.RGB(176, 142, 248)
+					}
+					ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(badgeBg).Border(0.8, badgeBorder).Children(func() {
+						ui.Text(c, badgeText).FontSize(8.5).FontWeight(700).TextColor(badgeFg)
+					})
+
+					if !tr.Playable() {
+						ui.Text(c, "VIP").FontSize(9).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))
+					}
+					a.artistLinks(c, tr, p.muted, p.text).FontSize(12).SingleLine().Shrink(1).MinWidth(0)
+					if tr.Album.Name != "" {
+						ui.Text(c, "· "+tr.Album.Name).FontSize(11.5).TextColor(p.faint).SingleLine().Shrink(1).MinWidth(0)
+					}
+				})
 			})
 
-			ui.Spacer(c)
+			// 4. 歌曲时长展示 (固定宽 50px，右对齐)
+			if tr.Duration > 0 {
+				durMin := tr.Duration / 60000
+				durSec := (tr.Duration % 60000) / 1000
+				ui.Text(c, fmt.Sprintf("%02d:%02d", durMin, durSec)).FontSize(12).TextColor(p.faint).Width(50)
+			}
 
-			// 3. 右侧两个操作按钮：爱心 (♡/♥) + 圆底播放键 (▶)
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			// 5. 右侧两个操作按钮：爱心 (♡/♥) + 圆底播放键 (▶)
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 				// 爱心按钮 (宽 32 高 32，浅圆底)
 				isLiked := a.isLiked(tr)
 				heartIcon := iconHeart
@@ -905,7 +986,7 @@ func (a *app) algerTrackRow(c *ui.Context, pl *netease.Playlist, tr *netease.Tra
 					heartColor = ui.RGB(235, 75, 75) // 鲜明红心
 				}
 				heartBtn := ui.ButtonBase(c.Key(fmt.Sprintf("row-fav-%d", tr.ID))).Size(32, 32).Radius(16).
-					Background(p.hover.Alpha(0.5)).Center().FocusRing(false).Role(ui.RoleButton).Label("喜欢")
+					Background(p.hover.Alpha(0.6)).Center().FocusRing(false).Role(ui.RoleButton).Label("喜欢")
 				heartBtn.Children(func() {
 					ui.Icon(c, heartIcon).Size(15, 15).TextColor(heartColor)
 				})
@@ -975,7 +1056,7 @@ func (a *app) playlistHeader(c *ui.Context, pl *netease.Playlist) {
 				ui.Text(c, strings.ReplaceAll(d, "\n", " ")).FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45).Margin(2, 0, 0, 0)
 			}
 			ui.Row(c).Gap(10).Margin(10, 0, 0, 0).Children(func() {
-				if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
+				if pillButton(c.Key("play"), iconPlay, "播放全部", p.accent, p.onAccent).Clicked() {
 					if a.pl.Shuffle() {
 						a.pl.ToggleShuffle()
 					}
@@ -987,18 +1068,48 @@ func (a *app) playlistHeader(c *ui.Context, pl *netease.Playlist) {
 					}
 					a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
 				}
-				if mine := a.editable(pl.ID); mine != nil {
-					more := iconButton(c.Key("more"), iconMore, 18, p.muted, "更多")
-					more.Menu(func(m *ui.Menu) {
+				// 收藏歌单
+				isSaved := a.isPlaylistSaved(pl.ID)
+				favIcon := iconHeart
+				favText := "收藏歌单"
+				favBg := p.hover.Over(p.bg)
+				favCol := p.text
+				if isSaved {
+					favIcon = iconHeartFill
+					favText = "已收藏"
+					favBg = ui.RGB(235, 75, 75).Alpha(0.15)
+					favCol = ui.RGB(235, 75, 75)
+				}
+				if pillButton(c.Key("save-pl"), favIcon, favText, favBg, favCol).Clicked() {
+					a.toggleSavePlaylist(pl)
+				}
+				// 加入队列
+				if pillButton(c.Key("add-queue"), iconPlus, "加入队列", p.hover.Over(p.bg), p.text).Clicked() {
+					for _, tr := range pl.Tracks {
+						a.pl.AppendQueue(tr)
+					}
+					a.toast = "已添加到当前播放列表"
+				}
+				// 离线缓存
+				if pillButton(c.Key("dl-all"), iconDownload, "离线缓存", p.hover.Over(p.bg), p.text).Clicked() {
+					a.toast = "已加入离线缓存队列"
+				}
+				more := iconButton(c.Key("more"), iconMore, 18, p.muted, "更多")
+				more.Menu(func(m *ui.Menu) {
+					if m.Item("复制歌单链接").Chosen() {
+						copyText(fmt.Sprintf("https://music.163.com/#/playlist?id=%d", pl.ID))
+						a.toast = "已复制歌单链接"
+					}
+					if mine := a.editable(pl.ID); mine != nil {
+						m.Separator()
 						if m.Item("重命名…").Chosen() {
 							a.startRename(mine)
 						}
-						m.Separator()
 						if m.Item("删除歌单…").Chosen() {
 							a.confirmDelete(mine)
 						}
-					})
-				}
+					}
+				})
 				switch {
 				case pl.SpecialType != 5:
 				case a.pl.Radio() == heartRadio:
@@ -1097,14 +1208,34 @@ func (a *app) trackRows(c *ui.Context, tracks []netease.Track, covers bool, head
 					}
 					ui.RichText(c, spans...).FontSize(14.5).SingleLine()
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						// Gold SQ 320K audio quality badge (Alger / Hi-Res style)
-						ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(ui.RGB(212, 168, 83).Alpha(0.15)).Border(0.8, ui.RGB(212, 168, 83).Alpha(0.6)).Children(func() {
-							ui.Text(c, "SQ 320K").FontSize(8.5).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
+						// Audio quality badge (Lossless SQ / HQ / Standard multi-tier)
+						badgeText := "标准"
+						badgeBg := ui.RGB(140, 140, 150).Alpha(0.12)
+						badgeBorder := ui.RGB(140, 140, 150).Alpha(0.4)
+						badgeFg := p.muted
+
+						if (tr.Privilege != nil && tr.Privilege.Pl >= 999000) || tr.ID >= 1000000000000000 {
+							badgeText = "无损 SQ"
+							badgeBg = ui.RGB(212, 168, 83).Alpha(0.15)
+							badgeBorder = ui.RGB(212, 168, 83).Alpha(0.6)
+							badgeFg = ui.RGB(226, 184, 102)
+						} else if tr.Privilege != nil && tr.Privilege.Pl >= 320000 || tr.Fee == 1 {
+							badgeText = "HQ"
+							badgeBg = ui.RGB(147, 112, 219).Alpha(0.15)
+							badgeBorder = ui.RGB(147, 112, 219).Alpha(0.6)
+							badgeFg = ui.RGB(176, 142, 248)
+						}
+
+						ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(badgeBg).Border(0.8, badgeBorder).Children(func() {
+							ui.Text(c, badgeText).FontSize(8.5).FontWeight(700).TextColor(badgeFg)
 						})
 						if !tr.Playable() {
 							ui.Text(c, "VIP").FontSize(9).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))
 						}
 						a.artistLinks(c, tr, p.muted, p.text).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
+						if !wide && tr.Album.Name != "" {
+							ui.Text(c, "· "+tr.Album.Name).FontSize(12).TextColor(p.faint).SingleLine().Shrink(1).MinWidth(0)
+						}
 						if tr.Reason != "" {
 							ui.Text(c, tr.Reason).FontSize(10.5).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(999).Background(p.accent.Alpha(0.1)).SingleLine()
 						}

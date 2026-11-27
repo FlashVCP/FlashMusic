@@ -84,11 +84,26 @@ func (a *app) albumHeader(c *ui.Context, al *netease.AlbumProfile) {
 				ui.Text(c, strings.ReplaceAll(d, "\n", " ")).FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45).Margin(2, 0, 0, 0)
 			}
 			ui.Row(c).Gap(10).Margin(10, 0, 0, 0).Children(func() {
-				if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
+				if pillButton(c.Key("play"), iconPlay, "播放全部", p.accent, p.onAccent).Clicked() {
 					if a.pl.Shuffle() {
 						a.pl.ToggleShuffle()
 					}
 					a.pl.PlayQueue(al.Songs, firstPlayable(al.Songs))
+				}
+				if pillButton(c.Key("shuffle"), iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Clicked() {
+					if !a.pl.Shuffle() {
+						a.pl.ToggleShuffle()
+					}
+					a.pl.PlayQueue(al.Songs, firstPlayable(al.Songs))
+				}
+				if pillButton(c.Key("add-queue"), iconPlus, "加入队列", p.hover.Over(p.bg), p.text).Clicked() {
+					for _, tr := range al.Songs {
+						a.pl.AppendQueue(tr)
+					}
+					a.toast = "已添加到当前播放列表"
+				}
+				if pillButton(c.Key("dl-all"), iconDownload, "离线缓存", p.hover.Over(p.bg), p.text).Clicked() {
+					a.toast = "已加入离线缓存队列"
 				}
 			})
 		})

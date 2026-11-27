@@ -13,7 +13,7 @@
     "github": "FlashVCP/FlashMusic",
     "tagPrefix": "v",
     "changelog": "CHANGELOG.md",
-    "deltas": 3
+    "deltas": 0
   },
   "windows": {
     "displayName": "闪影"

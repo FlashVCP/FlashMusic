@@ -10,6 +10,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -284,6 +287,218 @@ func parseVideoModelToStreamResult(modelMap map[string]interface{}, seriesID str
 		Cached:         false,
 		Source:         "LocalMultiPipeline",
 	}
+}
+
+func fileExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir()
+}
+
+func getFlashMusicCompanionDataDir() string {
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		return filepath.Join(appData, "FlashMusic", "companion-v5")
+	}
+	return filepath.Join(os.TempDir(), "flashmusic-companion-v5")
+}
+
+func findFlashMusicCompanion() (pythonPath string, scriptPath string, dataDir string) {
+	// 1. Look in application installation directory next to executable
+	if exePath, err := os.Executable(); err == nil {
+		appDir := filepath.Dir(exePath)
+		for _, sub := range []string{"companion", filepath.Join("resources", "windows-amd64", "companion")} {
+			targetDir := filepath.Join(appDir, sub)
+			pyw := filepath.Join(targetDir, "pythonw.exe")
+			py := filepath.Join(targetDir, "python.exe")
+			script := filepath.Join(targetDir, "flashmusic_stream_core.py")
+			if (fileExists(pyw) || fileExists(py)) && fileExists(script) {
+				p := pyw
+				if !fileExists(p) {
+					p = py
+				}
+				return p, script, getFlashMusicCompanionDataDir()
+			}
+		}
+	}
+
+	// 2. Look in current working directory (for go test / local dev)
+	if cwd, err := os.Getwd(); err == nil {
+		candidates := []string{
+			filepath.Join(cwd, "resources", "windows-amd64", "companion"),
+			filepath.Join(cwd, "..", "..", "resources", "windows-amd64", "companion"),
+		}
+		for _, targetDir := range candidates {
+			pyw := filepath.Join(targetDir, "pythonw.exe")
+			py := filepath.Join(targetDir, "python.exe")
+			script := filepath.Join(targetDir, "flashmusic_stream_core.py")
+			if (fileExists(pyw) || fileExists(py)) && fileExists(script) {
+				p := pyw
+				if !fileExists(p) {
+					p = py
+				}
+				return p, script, getFlashMusicCompanionDataDir()
+			}
+		}
+	}
+
+	return "", "", ""
+}
+
+func findLocalHongguoPython() string {
+	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+		p := filepath.Join(localAppData, "红果免费短剧", "backend", "python", "python.exe")
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
+		}
+	}
+	if userProfile := os.Getenv("USERPROFILE"); userProfile != "" {
+		p := filepath.Join(userProfile, "AppData", "Local", "红果免费短剧", "backend", "python", "python.exe")
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
+		}
+	}
+	fallback := `C:\Users\Administrator\AppData\Local\红果免费短剧\backend\python\python.exe`
+	if info, err := os.Stat(fallback); err == nil && !info.IsDir() {
+		return fallback
+	}
+	return ""
+}
+
+func findLocalHongguoDataDir() string {
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		p := filepath.Join(appData, "cn.guoban.desktop-companion")
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			return p
+		}
+	}
+	fallback := `C:\Users\Administrator\AppData\Roaming\cn.guoban.desktop-companion`
+	if info, err := os.Stat(fallback); err == nil && info.IsDir() {
+		return fallback
+	}
+	return ""
+}
+
+// Tier 0: 本地伴侣引擎 (Local Companion SDK V5) - 100% 端侧原生闭环，不依赖外部算力节点
+func resolveTier0LocalCompanion(ctx context.Context, vid string, seriesID string, epNum int) (*StreamResult, error) {
+	if vid == "" {
+		return nil, fmt.Errorf("empty video id")
+	}
+
+	tCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	var cmd *exec.Cmd
+
+	// 优先使用 FlashMusic 自带的独立内嵌伴侣 (随软件分发，用户无需安装任何 Python 或红果短剧)
+	if py, script, dataDir := findFlashMusicCompanion(); py != "" && script != "" {
+		cmd = exec.CommandContext(tCtx, py, script, "-vid", vid, "-dir", dataDir)
+		cmd.Dir = filepath.Dir(py)
+	} else {
+		// 降级使用本机可能安装的红果官方伴侣环境
+		pythonExe := findLocalHongguoPython()
+		dataDir := findLocalHongguoDataDir()
+		if pythonExe == "" || dataDir == "" {
+			return nil, fmt.Errorf("local companion environment not available")
+		}
+
+		const inlineScript = `import sys, json, os
+py_root = os.path.dirname(sys.executable)
+backend_dir = os.path.dirname(py_root)
+sys.path.insert(0, backend_dir)
+sys.path.insert(0, os.path.join(backend_dir, 'phone-account-protocol'))
+from desktop_sdk_player_v5 import Reader
+d = sys.argv[1]
+v = sys.argv[2]
+r = Reader(d)
+m = r.read_model(v)
+print(json.dumps({'code': 0, 'video_list': m.get('video_list', [])}))`
+
+		cmd = exec.CommandContext(tCtx, pythonExe, "-c", inlineScript, dataDir, vid)
+	}
+
+	hideConsoleWindow(cmd)
+
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("tier0 companion execution failed: %w", err)
+	}
+
+	var resp struct {
+		Code      int `json:"code"`
+		VideoList []struct {
+			MainURL   string `json:"main_url"`
+			BackupURL string `json:"backup_url"`
+			VideoMeta struct {
+				Definition string `json:"definition"`
+				CodecType  string `json:"codec_type"`
+			} `json:"video_meta"`
+			EncryptInfo struct {
+				Encrypt bool   `json:"encrypt"`
+				SpadeA  string `json:"spade_a"`
+			} `json:"encrypt_info"`
+		} `json:"video_list"`
+	}
+
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("tier0 invalid json output: %w", err)
+	}
+	if resp.Code != 0 || len(resp.VideoList) == 0 {
+		return nil, fmt.Errorf("tier0 returned 0 video items")
+	}
+
+	streams := make(map[string]string)
+	backupURLs := make(map[string][]string)
+	codecs := make(map[string]string)
+	var contentKeyHex string
+
+	for _, item := range resp.VideoList {
+		defn := strings.ToLower(strings.TrimSpace(item.VideoMeta.Definition))
+		if defn == "" {
+			continue
+		}
+		if item.MainURL != "" {
+			streams[defn] = item.MainURL
+		}
+		if item.BackupURL != "" {
+			backupURLs[defn] = []string{item.BackupURL}
+		}
+		if item.VideoMeta.CodecType != "" {
+			codecs[defn] = item.VideoMeta.CodecType
+		}
+		if contentKeyHex == "" && item.EncryptInfo.SpadeA != "" {
+			contentKeyHex = DeriveContentKey(item.EncryptInfo.SpadeA)
+		}
+	}
+
+	if len(streams) == 0 {
+		return nil, fmt.Errorf("tier0 no valid stream URLs")
+	}
+
+	defaultQuality := "1080p"
+	if _, ok := streams["1080p"]; !ok {
+		if _, ok := streams["720p"]; ok {
+			defaultQuality = "720p"
+		} else if _, ok := streams["540p"]; ok {
+			defaultQuality = "540p"
+		} else {
+			for q := range streams {
+				defaultQuality = q
+				break
+			}
+		}
+	}
+
+	return &StreamResult{
+		SeriesID:       seriesID,
+		Episode:        epNum,
+		DefaultQuality: defaultQuality,
+		Streams:        streams,
+		Codecs:         codecs,
+		BackupURLs:     backupURLs,
+		ContentKeyHex:  contentKeyHex,
+		ExpireAt:       time.Now().Add(2 * time.Hour),
+		Cached:         false,
+		Source:         "Tier0-LocalCompanion",
+	}, nil
 }
 
 // Tier 1: 官方 7.4.5 video_tab 路由 (GET)
@@ -629,7 +844,8 @@ func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaI
 	}, nil
 }
 
-// ResolveLocalDramaStreamWithFallback runs the 4-tier Waterfall Fallback engine directly in Go:
+// ResolveLocalDramaStreamWithFallback runs the 5-tier Waterfall Fallback engine directly in Go:
+// Tier 0: Local Companion SDK V5 (100% 本地端侧原生闭环)
 // Tier 1: video_tab (Official 7.4.5.32 primary)
 // Tier 2: multi_video_model (Official multi-vid fallback)
 // Tier 3: video_model (Official SDK pipeline)
@@ -647,6 +863,13 @@ func ResolveLocalDramaStreamWithFallback(ctx context.Context, dramaID int64, epN
 	}
 	if vid == "" {
 		vid = seriesIDStr
+	}
+
+	// 2. Tier 0: 本地红果伴侣引擎优先（0ms 外部依赖，完全端侧自治闭环）
+	if sr, err := resolveTier0LocalCompanion(ctx, vid, seriesIDStr, epNum); err == nil && sr != nil {
+		globalTTLCache.SetWithMetadata(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, 2*time.Hour)
+		log.Printf("⚡ [LocalWaterfall] Tier-0 Local Companion resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+		return sr, nil
 	}
 
 	device, err := GetOrCreateDeviceIdentity()

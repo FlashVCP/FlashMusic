@@ -278,11 +278,12 @@ func TestNodeInspectEnvironmentKeepsSharing(t *testing.T) {
 }
 
 type fixtureAgent struct {
-	capability, claimMode                                                         string
-	reads                                                                         int
-	state, invalid                                                                string
-	started, closed, badPreflight, login, submitted, created, registered, unbound bool
-	starts                                                                        int
+	capability, claimMode                                                                         string
+	reads                                                                                         int
+	state, invalid                                                                                string
+	started, closed, badPreflight, login, submitted, created, registered, unbound                 bool
+	authChallenged, authVerified, disableChallenge                                                bool
+	starts                                                                                        int
 }
 
 func testController(t *testing.T, state string) (*Controller, *fixtureAgent) {
@@ -349,6 +350,18 @@ func (a *fixtureAgent) call(ctx context.Context, op string, p params) (reply, er
 	}
 	r := reply{Runtime: &runtimeSnapshot{OwnerID: "owner1", NodeID: "node1", BootID: "boot1", Available: true, Admitted: true, State: "IDLE", Environment: e, Connectivity: proof}, Snapshot: snapshot{NodeID: "node1", State: "CONNECTED", Transport: "flashvcp-cloud", ObservedUntil: until}}
 	switch op {
+	case "auth_challenge":
+		if a.disableChallenge {
+			return reply{}, errors.New("auth_challenge unsupported")
+		}
+		a.authChallenged = true
+		r.Connectivity = &connectivity{ChallengeID: "auth-challenge-test"}
+	case "auth_verify":
+		if a.disableChallenge {
+			return reply{}, errors.New("auth_verify unsupported")
+		}
+		a.authVerified = true
+		r.Portal = &portal{Authenticated: true, SubjectID: "owner1", TenantID: "tenant1"}
 	case "login":
 		a.login = true
 		r.Portal = &portal{Authenticated: true, SubjectID: "owner1", TenantID: "tenant1"}

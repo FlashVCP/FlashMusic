@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"netease-music-mygo/internal/vcp/identity"
 )
 
 type Controller struct {
@@ -22,6 +24,7 @@ type Controller struct {
 	op                 sync.Mutex   // serializes ownership transfers, including the health reader
 	mu                 sync.RWMutex // only the public projection
 	st                 Status
+	boundIdentity      *identity.Identity
 	active             agent
 	sharing            *session
 	stopWatch          context.CancelFunc
@@ -54,6 +57,60 @@ func (c *Controller) Status() Status {
 	return s
 }
 func (c *Controller) publish(v Status) { c.mu.Lock(); c.st = v; c.mu.Unlock() }
+
+// BindIdentity binds a Web3 sovereign identity to this controller.
+func (c *Controller) BindIdentity(id *identity.Identity) {
+	c.mu.Lock()
+	c.boundIdentity = id
+	if id != nil {
+		c.st.NodeAddress = id.Address
+		c.st.IdentityBound = true
+	} else {
+		c.st.NodeAddress = ""
+		c.st.IdentityBound = false
+	}
+	c.mu.Unlock()
+}
+
+// BoundIdentity returns the currently bound sovereign identity, if any.
+func (c *Controller) BoundIdentity() *identity.Identity {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.boundIdentity
+}
+
+// GenerateContributionProof signs an EIP-191 proof of contribution for the active session.
+func (c *Controller) GenerateContributionProof(bytesServed, packetsRelayed int64) (*identity.ContributionProof, error) {
+	if bytesServed < 0 || packetsRelayed < 0 {
+		return nil, errors.New("cannot generate contribution proof with negative metrics")
+	}
+
+	c.mu.RLock()
+	id := c.boundIdentity
+	st := c.st
+	c.mu.RUnlock()
+
+	if id == nil {
+		return nil, errors.New("cannot generate contribution proof: no bound sovereign identity")
+	}
+	if st.Stage != "SHARING" || strings.TrimSpace(st.SessionID) == "" {
+		return nil, errors.New("cannot generate contribution proof: node is not in active sharing session")
+	}
+
+	proof := &identity.ContributionProof{
+		NodeAddress:    id.Address,
+		Workload:       st.Workload,
+		SessionID:      st.SessionID,
+		BytesServed:    bytesServed,
+		PacketsRelayed: packetsRelayed,
+	}
+
+	if err := identity.SignContribution(id, proof); err != nil {
+		return nil, fmt.Errorf("sign contribution proof failed: %w", err)
+	}
+
+	return proof, nil
+}
 func (c *Controller) report(err error) error {
 	s := c.Status()
 	if err != nil {
@@ -215,10 +272,20 @@ func applicationKey(root string) (string, error) {
 }
 
 func (c *Controller) Apply(ctx context.Context, username, password string) error {
-	return c.ApplyFor(ctx, username, password, SegmentCache)
+	return c.ApplyForWithIdentity(ctx, c.BoundIdentity(), username, password, SegmentCache)
 }
 
 func (c *Controller) ApplyFor(ctx context.Context, username, password, workload string) error {
+	return c.ApplyForWithIdentity(ctx, c.BoundIdentity(), username, password, workload)
+}
+
+// ApplyWithIdentity applies for node admission using the sovereign Identity (Web3 Challenge-Response).
+func (c *Controller) ApplyWithIdentity(ctx context.Context, id *identity.Identity, workload string) error {
+	return c.ApplyForWithIdentity(ctx, id, "", "", workload)
+}
+
+// ApplyForWithIdentity applies for admission with an optional sovereign Identity and/or credentials.
+func (c *Controller) ApplyForWithIdentity(ctx context.Context, id *identity.Identity, username, password, workload string) error {
 	return c.operation(ctx, func(ctx context.Context) (err error) {
 		if workload != SegmentCache && workload != LiveKit {
 			return errors.New("NODE_APPLICATION_WORKLOAD_UNSUPPORTED")
@@ -226,10 +293,19 @@ func (c *Controller) ApplyFor(ctx context.Context, username, password, workload 
 		if c.sharing != nil {
 			return errors.New("请先停止共享，再重新申请")
 		}
-		if strings.TrimSpace(username) == "" || password == "" {
-			return errors.New("请输入节点账户和密码")
+		if id == nil && (strings.TrimSpace(username) == "" || password == "") {
+			return errors.New("请输入节点账户和密码或绑定主权身份")
 		}
-		c.publish(Status{Stage: "IDLE", Workload: workload})
+		if id != nil {
+			c.BindIdentity(id)
+		}
+		nodeAddr := ""
+		idBound := false
+		if bId := c.BoundIdentity(); bId != nil {
+			nodeAddr = bId.Address
+			idBound = true
+		}
+		c.publish(Status{Stage: "IDLE", Workload: workload, NodeAddress: nodeAddr, IdentityBound: idBound})
 		if err = c.fresh(ctx); err != nil {
 			return err
 		}
@@ -240,12 +316,52 @@ func (c *Controller) ApplyFor(ctx context.Context, username, password, workload 
 		if err = c.preflight(ctx, true); err != nil {
 			return err
 		}
-		r, err := c.command(ctx, "login", params{username: username, password: password})
-		username, password = "", ""
-		if err != nil {
-			return err
+
+		var r reply
+		var p *portal
+		if id != nil && strings.TrimSpace(username) == "" {
+			// Challenge-Response authentication
+			cRes, cErr := c.command(ctx, "auth_challenge", params{address: id.Address, workload: workload})
+			if cErr == nil && cRes.Connectivity != nil && cRes.Connectivity.ChallengeID != "" {
+				challengeObj := &identity.AuthChallenge{
+					ChallengeID: cRes.Connectivity.ChallengeID,
+					NodeAddress: id.Address,
+					Workload:    workload,
+					Timestamp:   time.Now().Unix(),
+					Nonce:       cRes.Connectivity.ChallengeID,
+				}
+				authResp, sErr := identity.SignChallenge(id, challengeObj)
+				if sErr != nil {
+					return sErr
+				}
+				vRes, vErr := c.command(ctx, "auth_verify", params{
+					address:   id.Address,
+					challenge: authResp.ChallengeID,
+					signature: authResp.Signature,
+					pubkey:    authResp.PublicKey,
+				})
+				if vErr != nil {
+					return vErr
+				}
+				p = vRes.Portal
+			}
+			if p == nil {
+				// Fallback to address login for local agent stdiohost compatibility
+				r, err := c.command(ctx, "login", params{username: id.Address, password: "web3-identity-signature"})
+				if err != nil {
+					return err
+				}
+				p = r.Portal
+			}
+		} else {
+			r, err := c.command(ctx, "login", params{username: username, password: password})
+			username, password = "", ""
+			if err != nil {
+				return err
+			}
+			p = r.Portal
 		}
-		p := r.Portal
+
 		if p == nil || !p.Authenticated || p.SubjectID == "" || p.TenantID == "" {
 			return errors.New("NODE_PORTAL_NOT_AUTHENTICATED")
 		}
@@ -440,7 +556,16 @@ func (c *Controller) checkBound(ctx context.Context, workload string, startShari
 		if err = c.preflight(ctx, false); err != nil {
 			return err
 		}
-		s := &session{app: b.ApplicationID, node: b.NodeID, owner: v.OwnerID, boot: v.BootID, workload: workload, proof: proof}
+		nodeAddr := ""
+		idBound := false
+		if bId := c.BoundIdentity(); bId != nil {
+			nodeAddr = bId.Address
+			idBound = true
+		}
+		s := &session{
+			app: b.ApplicationID, node: b.NodeID, owner: v.OwnerID, boot: v.BootID, workload: workload, proof: proof,
+			nodeAddress: nodeAddr, identityBound: idBound,
+		}
 		r, err = c.command(ctx, "start", params{})
 		if err != nil {
 			return err
@@ -549,6 +674,7 @@ func (c *Controller) stop(ctx context.Context) error {
 func (c *Controller) Stop(ctx context.Context) error { return c.operation(ctx, c.stop) }
 func (c *Controller) Close() {
 	c.end()
+	c.BindIdentity(nil)
 	c.op.Lock()
 	defer c.op.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

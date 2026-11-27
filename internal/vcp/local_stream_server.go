@@ -387,6 +387,8 @@ func GetLocalStreamServer() *LocalStreamServer {
 		mux.HandleFunc("/stream/station-playback", s.handleTheaterGatewayPlayback)
 		mux.HandleFunc("/stream/station-media", s.handleTheaterGatewayMedia)
 		mux.HandleFunc("/player/theater", s.handleTheaterPage)
+		mux.HandleFunc("/player/mtv", s.handleMtvPlayerPage)
+		mux.HandleFunc("/player/audiobook", s.handleAudiobookPlayerPage)
 
 		srv := &http.Server{
 			Handler:           s.onlyLocalPlayerRequests(mux),
@@ -1072,6 +1074,9 @@ func (s *LocalStreamServer) fetchCDNRangeContext(ctx context.Context, targetURL 
 		}
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+		if strings.Contains(targetURL, "novelvod.com") || strings.Contains(targetURL, "snssdk.com") {
+			req.Header.Set("Referer", "https://novel.snssdk.com/")
+		}
 
 		client := s.cdnClient
 		policy, station := ctx.Value(theaterCDNPolicyKey{}).(theaterCDNPolicy)
@@ -1581,34 +1586,48 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; background: #070709; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; user-select: none; }
-    .player-container { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #000; }
+    .player-container { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #000; overflow: hidden; }
+    .ambient-backdrop { position: absolute; inset: -15%; width: 130%; height: 130%; object-fit: cover; filter: blur(52px) saturate(1.8) brightness(0.62); transform: translateZ(0); opacity: 0; transition: opacity 0.8s ease; pointer-events: none; z-index: 0; }
+    .ambient-backdrop.active { opacity: 0.88; }
     video { position: relative; width: 100%; height: 100%; object-fit: contain; outline: none; z-index: 1; }
     #hevc-canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; z-index: 2; display: none; }
-    .unmute-chip { position: absolute; top: 12px; right: 14px; background: rgba(234,179,8,0.92); color: #111; font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 999px; z-index: 15; cursor: pointer; display: none; border: none; }
+    .unmute-chip { position: absolute; top: 12px; right: 14px; background: rgba(234,179,8,0.92); color: #111; font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 999px; z-index: 15; cursor: pointer; display: none; border: none; box-shadow: 0 4px 14px rgba(234,179,8,0.35); }
     .loading-overlay { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: rgba(7,7,9,0.45); color: #cbd5e1; font-size: 13px; z-index: 20; opacity: 0; transition: opacity 0.2s; padding: 24px; text-align: center; pointer-events: none; }
     .loading-spinner { width: 28px; height: 28px; border: 2.5px solid rgba(255,255,255,0.16); border-top-color: #22c55e; border-radius: 50%; animation: spin 0.75s linear infinite; }
     .loading-text { margin-top: 10px; }
     .loading-text:empty { display: none; }
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    .player-controls { position: absolute; left: 0; right: 0; bottom: 0; padding: 26px 14px 10px; background: linear-gradient(transparent, rgba(0,0,0,0.58) 38%, rgba(0,0,0,0.9)); display: flex; flex-direction: column; gap: 6px; z-index: 14; opacity: 1; transition: opacity 0.24s ease; color: #f8fafc; }
-    .player-container.controls-hidden .player-controls { opacity: 0; pointer-events: none; }
-    .progress-row { width: 100%; display: flex; align-items: center; padding: 2px 0; }
-    .seek-slider { width: 100%; accent-color: #22c55e; cursor: pointer; height: 4px; transition: height 0.12s ease; }
-    .progress-row:hover .seek-slider { height: 6px; }
+    .feedback-badge { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(0.68); background: rgba(15,18,25,0.85); border: 1px solid rgba(255,255,255,0.18); color: #fff; font-size: 28px; font-weight: 700; width: 68px; height: 68px; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 32px rgba(0,0,0,0.6); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); pointer-events: none; opacity: 0; z-index: 25; transition: opacity 0.22s cubic-bezier(0.16,1,0.3,1), transform 0.22s cubic-bezier(0.16,1,0.3,1); }
+    .feedback-badge.active { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    .feedback-badge.text-mode { width: auto; height: auto; border-radius: 12px; padding: 9px 18px; font-size: 14px; letter-spacing: 0.3px; }
+    .boost-indicator { position: absolute; top: 18px; left: 50%; transform: translateX(-50%) translateY(-10px); background: linear-gradient(135deg, rgba(34,197,94,0.92), rgba(22,163,74,0.92)); color: #fff; font-size: 12px; font-weight: 700; padding: 5px 14px; border-radius: 999px; box-shadow: 0 4px 18px rgba(34,197,94,0.45); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); pointer-events: none; opacity: 0; z-index: 25; transition: opacity 0.2s, transform 0.2s cubic-bezier(0.16,1,0.3,1); letter-spacing: 0.6px; }
+    .boost-indicator.active { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .player-controls { position: absolute; left: 14px; right: 14px; bottom: 14px; padding: 8px 14px 10px; background: rgba(15,18,25,0.78); backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4); border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.1); display: flex; flex-direction: column; gap: 6px; z-index: 14; opacity: 1; transform: translateY(0); transition: opacity 0.26s cubic-bezier(0.16,1,0.3,1), transform 0.26s cubic-bezier(0.16,1,0.3,1); color: #f8fafc; }
+    .player-container.controls-hidden .player-controls { opacity: 0; transform: translateY(10px); pointer-events: none; }
+    .progress-row { width: 100%; display: flex; align-items: center; padding: 4px 0; position: relative; }
+    .progress-bar-wrapper { position: relative; width: 100%; height: 5px; border-radius: 999px; background: rgba(255,255,255,0.16); cursor: pointer; transition: height 0.14s ease; display: flex; align-items: center; }
+    .progress-row:hover .progress-bar-wrapper { height: 7px; }
+    .progress-buffer { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: rgba(255,255,255,0.32); border-radius: 999px; pointer-events: none; transition: width 0.2s ease; }
+    .progress-played { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: linear-gradient(90deg, #22c55e, #4ade80); border-radius: 999px; pointer-events: none; }
+    .seek-slider { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; z-index: 2; }
+    .seek-tooltip { position: absolute; bottom: calc(100% + 8px); left: 0; transform: translateX(-50%); background: rgba(18,20,26,0.92); color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.15); pointer-events: none; opacity: 0; transition: opacity 0.15s; white-space: nowrap; z-index: 20; box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
+    .progress-row:hover .seek-tooltip.active { opacity: 1; }
 
     .ctrl-bar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .ctrl-group { display: flex; align-items: center; gap: 6px; }
-    .ctrl-btn { background: rgba(255,255,255,0.1); color: #f8fafc; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 4px 9px; font-size: 12px; font-weight: 500; cursor: pointer; line-height: 1.25; white-space: nowrap; transition: background 0.15s, border-color 0.15s, color 0.15s; }
-    .ctrl-btn:hover { background: rgba(255,255,255,0.22); }
-    .ctrl-btn.primary { background: rgba(34,197,94,0.88); border-color: rgba(34,197,94,0.95); color: #fff; font-weight: 600; min-width: 34px; }
-    .ctrl-btn.primary:hover { background: #16a34a; }
+    .ctrl-btn { background: rgba(255,255,255,0.08); color: #f1f5f9; border: 1px solid rgba(255,255,255,0.12); border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500; cursor: pointer; line-height: 1.25; white-space: nowrap; transition: background 0.16s, border-color 0.16s, color 0.16s, transform 0.1s; }
+    .ctrl-btn:hover { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.22); color: #fff; }
+    .ctrl-btn:active { transform: scale(0.96); }
+    .ctrl-btn.primary { background: linear-gradient(135deg, #22c55e, #16a34a); border-color: rgba(34,197,94,0.6); color: #fff; font-weight: 600; min-width: 36px; box-shadow: 0 2px 10px rgba(34,197,94,0.35); }
+    .ctrl-btn.primary:hover { background: linear-gradient(135deg, #4ade80, #16a34a); box-shadow: 0 4px 14px rgba(34,197,94,0.5); }
     .ctrl-btn.icon-only { padding: 4px 7px; min-width: 28px; text-align: center; }
     .ctrl-btn.active-pill { border-color: rgba(34,197,94,0.7); color: #4ade80; }
     .time-label { font-size: 11.5px; font-variant-numeric: tabular-nums; color: #cbd5e1; white-space: nowrap; margin-left: 2px; }
 
     .menu-anchor { position: relative; }
-    .ctrl-menu { position: absolute; bottom: calc(100% + 8px); right: 0; min-width: 94px; background: rgba(18,20,26,0.95); border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 5px; display: none; flex-direction: column; gap: 2px; box-shadow: 0 8px 24px rgba(0,0,0,0.6); backdrop-filter: blur(12px); z-index: 30; }
+    .ctrl-menu { position: absolute; bottom: calc(100% + 8px); right: 0; min-width: 94px; background: rgba(18,20,26,0.95); border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 5px; display: none; flex-direction: column; gap: 2px; box-shadow: 0 8px 24px rgba(0,0,0,0.6); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); z-index: 30; }
     .ctrl-menu.open { display: flex; }
     .ctrl-menu-item { background: transparent; color: #e2e8f0; border: none; border-radius: 5px; padding: 5px 10px; font-size: 12px; text-align: center; cursor: pointer; white-space: nowrap; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .ctrl-menu-item:hover { background: rgba(255,255,255,0.12); color: #fff; }
@@ -1617,7 +1636,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     .codec-tag { font-size: 10px; opacity: 0.65; }
 
     @media (max-width: 440px) {
-      .player-controls { padding: 20px 8px 8px; gap: 4px; }
+      .player-controls { left: 8px; right: 8px; bottom: 8px; padding: 6px 10px 8px; border-radius: 10px; gap: 4px; }
       .ctrl-bar-row { gap: 4px; }
       .ctrl-group { gap: 4px; }
       .ctrl-btn { padding: 3px 6px; font-size: 11px; }
@@ -1628,35 +1647,44 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
 </head>
 <body>
   <div id="stage" class="player-container">
+    <canvas id="ambient-canvas" class="ambient-backdrop"></canvas>
     <button id="unmute-btn" class="unmute-chip">🔇 点击开启声音</button>
+    <div id="feedback-badge" class="feedback-badge"></div>
+    <div id="boost-indicator" class="boost-indicator">⚡ 2.0X 极速快进中</div>
     <div id="loader" class="loading-overlay">
       <div class="loading-spinner"></div>
       <div id="load-text" class="loading-text"></div>
     </div>
-    <video id="v" autoplay playsinline preload="auto"></video>
+    <video id="v" autoplay playsinline preload="auto" crossorigin="anonymous"></video>
     <canvas id="hevc-canvas"></canvas>
+    <canvas id="snapshot-canvas" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:3;opacity:0;display:none;transition:opacity 0.24s cubic-bezier(0.16,1,0.3,1);"></canvas>
     <div id="player-controls" class="player-controls">
       <div class="progress-row">
-        <input id="seek-bar" class="seek-slider" type="range" min="0" max="100" step="0.05" value="0" />
+        <div class="progress-bar-wrapper" id="progress-wrapper">
+          <div class="progress-buffer" id="progress-buffer"></div>
+          <div class="progress-played" id="progress-played"></div>
+          <input id="seek-bar" class="seek-slider" type="range" min="0" max="100" step="0.05" value="0" />
+          <div class="seek-tooltip" id="seek-tooltip">00:00</div>
+        </div>
       </div>
       <div class="ctrl-bar-row">
         <div class="ctrl-group">
-          <button id="btn-prev" class="ctrl-btn icon-only" title="上一集 (↑)">⏮</button>
+          <button id="btn-prev" class="ctrl-btn icon-only" title="上一集 (↑ / 滚轮上滑)">⏮</button>
           <button id="btn-play" class="ctrl-btn primary" title="播放/暂停 (Space)">⏸</button>
-          <button id="btn-next" class="ctrl-btn icon-only" title="下一集 (↓)">⏭</button>
+          <button id="btn-next" class="ctrl-btn icon-only" title="下一集 (↓ / 滚轮下滑)">⏭</button>
           <span id="time-label" class="time-label">00:00 / 00:00</span>
         </div>
         <div class="ctrl-group">
           <div class="menu-anchor">
-            <button id="btn-speed" class="ctrl-btn" title="播放倍速">倍速</button>
+            <button id="btn-speed" class="ctrl-btn" title="播放倍速 (数字键 1-4)">倍速</button>
             <div id="speed-menu" class="ctrl-menu"></div>
           </div>
           <div class="menu-anchor">
             <button id="btn-quality" class="ctrl-btn active-pill" title="切换清晰度">1080P</button>
             <div id="quality-menu" class="ctrl-menu"></div>
           </div>
-          <button id="btn-mute" class="ctrl-btn icon-only" title="静音/取消静音">🔊</button>
-          <button id="btn-fs" class="ctrl-btn icon-only" title="全屏 (F)">⛶</button>
+          <button id="btn-mute" class="ctrl-btn icon-only" title="静音/取消静音 (M)">🔊</button>
+          <button id="btn-fs" class="ctrl-btn icon-only" title="全屏 (F / 双击)">⛶</button>
         </div>
       </div>
     </div>
@@ -1664,17 +1692,51 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
   <script>
     const dramaId = __DRAMA_ID_JSON__;
     const seriesTitle = __SERIES_TITLE_JSON__ || '';
-    const epNum = parseInt(__EP_NUM_JSON__ || "1", 10) || 1;
+    let epNum = parseInt(__EP_NUM_JSON__ || "1", 10) || 1;
     const initialBoot = __INITIAL_BOOT_JSON__ || {};
-    const initialPreloadedStream = __PRELOADED_STREAM_JSON__ || null;
+    let initialPreloadedStream = __PRELOADED_STREAM_JSON__ || null;
     const playbackParams = new URLSearchParams(location.search);
-    const playbackToken = playbackParams.get('playback_token') || '';
+    let playbackToken = playbackParams.get('playback_token') || '';
     const requestedSecond = Number(playbackParams.get('resume_second'));
-    const initialResumeSecond = Number.isFinite(requestedSecond) && requestedSecond > 0 && requestedSecond <= 86400 ? requestedSecond : 0;
-    const stationPlaybackTicket = __STATION_PLAYBACK_TICKET__ || '';
+    let initialResumeSecond = Number.isFinite(requestedSecond) && requestedSecond > 0 && requestedSecond <= 86400 ? requestedSecond : 0;
+    let stationPlaybackTicket = __STATION_PLAYBACK_TICKET__ || '';
     let stationPlayback = null;
     let directPlayback = null;
     let alternateRouteTried = false;
+
+    // 最后一帧画面防闪烁定格层逻辑 (消除黑屏与白屏)
+    const snapshotCanvas = document.getElementById('snapshot-canvas');
+    function captureCurrentFrameToSnapshot() {
+      if (!snapshotCanvas) return;
+      let srcEl = null;
+      if (wasmActive && hevcCanvas && hevcCanvas.width > 0) {
+        srcEl = hevcCanvas;
+      } else if (video && video.videoWidth > 0) {
+        srcEl = video;
+      }
+      if (srcEl) {
+        snapshotCanvas.width = srcEl.videoWidth || srcEl.width || 720;
+        snapshotCanvas.height = srcEl.videoHeight || srcEl.height || 1280;
+        const sctx = snapshotCanvas.getContext('2d');
+        if (sctx) {
+          try {
+            sctx.drawImage(srcEl, 0, 0, snapshotCanvas.width, snapshotCanvas.height);
+            snapshotCanvas.style.opacity = '1';
+            snapshotCanvas.style.display = 'block';
+          } catch (_) {}
+        }
+      }
+    }
+
+    function fadeOutSnapshot() {
+      if (!snapshotCanvas) return;
+      snapshotCanvas.style.opacity = '0';
+      setTimeout(() => {
+        if (snapshotCanvas.style.opacity === '0') {
+          snapshotCanvas.style.display = 'none';
+        }
+      }, 260);
+    }
 
     function stationStream() {
       if (!stationPlaybackTicket) return Promise.resolve(null);
@@ -1727,6 +1789,49 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     const qualityMenu = document.getElementById('quality-menu');
     const btnMute = document.getElementById('btn-mute');
     const btnFs = document.getElementById('btn-fs');
+    const ambientCanvas = document.getElementById('ambient-canvas');
+    const feedbackBadge = document.getElementById('feedback-badge');
+    const boostIndicator = document.getElementById('boost-indicator');
+    const progressWrapper = document.getElementById('progress-wrapper');
+    const progressBuffer = document.getElementById('progress-buffer');
+    const progressPlayed = document.getElementById('progress-played');
+    const seekTooltip = document.getElementById('seek-tooltip');
+
+    let ambientCtx = null;
+    if (ambientCanvas) {
+      ambientCanvas.width = 64;
+      ambientCanvas.height = 36;
+      ambientCtx = ambientCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
+    }
+    function updateAmbientGlow() {
+      if (!ambientCtx) return;
+      try {
+        if (wasmActive && canvas && canvas.style.display !== 'none' && canvas.width > 0) {
+          ambientCtx.drawImage(canvas, 0, 0, 64, 36);
+          ambientCanvas.classList.add('active');
+        } else if (video && video.readyState >= 2 && video.videoWidth > 0) {
+          ambientCtx.drawImage(video, 0, 0, 64, 36);
+          ambientCanvas.classList.add('active');
+        }
+      } catch (_) {}
+    }
+    setInterval(() => {
+      if (!video.paused || wasmActive) {
+        updateAmbientGlow();
+      }
+    }, 140);
+
+    let feedbackTimer = null;
+    function showFeedback(content, isText = false) {
+      if (!feedbackBadge) return;
+      if (feedbackTimer) clearTimeout(feedbackTimer);
+      feedbackBadge.textContent = content;
+      feedbackBadge.classList.toggle('text-mode', isText);
+      feedbackBadge.classList.add('active');
+      feedbackTimer = setTimeout(() => {
+        feedbackBadge.classList.remove('active');
+      }, 650);
+    }
 
     const SPEED_OPTIONS = [2.0, 1.5, 1.25, 1.0, 0.75, 0.5];
     let currentPlaybackRate = 1.0;
@@ -1776,10 +1881,18 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     }
 
     function sendEpisodeCommand(direction) {
+      scheduleDelayedLoader();
       document.title = playbackToken
         ? 'mygo:drama-' + direction + ':' + playbackToken
         : 'mygo:play-' + direction + '-episode:' + Date.now();
     }
+
+    window.__fmSwitchEpisode = function(newUrl) {
+      if (!newUrl) return false;
+      scheduleDelayedLoader();
+      location.replace(newUrl);
+      return true;
+    };
 
     window.__fmGetPlayerMetrics = function() {
       return {
@@ -1943,7 +2056,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           loader.style.display = 'flex';
           loader.style.opacity = '1';
         }
-      }, 350);
+      }, 550);
     }
 
     function hideLoader() {
@@ -2553,6 +2666,25 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         seekBar.max = dur > 0 ? dur : 100;
         seekBar.value = dur > 0 ? cur : 0;
         timeLabel.textContent = formatTime(cur) + ' / ' + formatTime(dur);
+        if (progressPlayed) {
+          const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+          progressPlayed.style.width = pct + '%';
+        }
+      }
+      if (progressBuffer && dur > 0 && video.buffered && video.buffered.length > 0) {
+        try {
+          let end = 0;
+          for (let i = 0; i < video.buffered.length; i++) {
+            if (video.buffered.start(i) <= cur + 0.5 && video.buffered.end(i) >= cur) {
+              end = Math.max(end, video.buffered.end(i));
+            }
+          }
+          if (end === 0 && video.buffered.length > 0) {
+            end = video.buffered.end(video.buffered.length - 1);
+          }
+          const bufPct = Math.min(100, Math.max(0, (end / dur) * 100));
+          progressBuffer.style.width = bufPct + '%';
+        } catch (_) {}
       }
       btnPlay.textContent = video.paused ? '▶' : '⏸';
       btnMute.textContent = video.muted ? '🔇' : '🔊';
@@ -2624,7 +2756,10 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         for (let offset = 1; offset <= 2; offset++) {
           const nextEp = epNum + offset;
           try {
-            const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + nextEp + '&cache_only=1');
+            let cData = null;
+            try {
+              cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + nextEp);
+            } catch (_) {}
             if (!cData || cData.code !== 0) continue;
             const filtered = filterCompatibleStreams(cData);
             if (Object.keys(filtered.streams).length === 0) continue;
@@ -2727,11 +2862,14 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
 
     video.addEventListener('ended', () => {
       if (playbackToken) reportDramaProgress(true);
-      else document.title = 'mygo:episode-ended:' + Date.now();
+      document.title = 'mygo:drama-ended:' + (playbackToken || '') + ':' + Date.now();
     });
 
     function stopActivePipelines() {
       wasmActive = false;
+      if (ambientCanvas) {
+        ambientCanvas.classList.remove('active');
+      }
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = null;
@@ -2857,6 +2995,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           wasmFrameQueue.push(msg);
           if (!firstFrameDrawn) {
             firstFrameDrawn = true;
+            fadeOutSnapshot();
             needSeekSnapFrame = false;
             if (glRenderer) {
               glRenderer.drawFrame(wasmFrameQueue.shift());
@@ -3018,6 +3157,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           video.removeEventListener('canplay', onCanPlay);
           handled = true;
           firstFrameDrawn = true;
+          fadeOutSnapshot();
           if (!pickedIsH264) {
             try { localStorage.setItem('fm_native_hevc_ok', '1'); } catch (_) {}
           }
@@ -3095,6 +3235,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     btnPlay.addEventListener('click', (e) => {
       e.stopPropagation();
       window.togglePlay();
+      showFeedback(video.paused ? '▶' : '⏸');
     });
     btnMute.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -3131,7 +3272,12 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
 
     seekBar.addEventListener('input', () => {
       isSeekingSlider = true;
-      timeLabel.textContent = formatTime(parseFloat(seekBar.value)) + ' / ' + formatTime(video.duration || 0);
+      const val = parseFloat(seekBar.value) || 0;
+      const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      timeLabel.textContent = formatTime(val) + ' / ' + formatTime(dur);
+      if (progressPlayed && dur > 0) {
+        progressPlayed.style.width = Math.min(100, Math.max(0, (val / dur) * 100)) + '%';
+      }
       wakeControls(true);
     });
     seekBar.addEventListener('change', () => {
@@ -3141,14 +3287,121 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       wakeControls(false);
     });
 
-    stageEl.addEventListener('mousemove', () => wakeControls(false));
+    if (progressWrapper) {
+      progressWrapper.addEventListener('mousemove', (e) => {
+        const rect = progressWrapper.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        const offsetX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+        const hoverPct = offsetX / rect.width;
+        const hoverSec = hoverPct * dur;
+        if (seekTooltip) {
+          seekTooltip.textContent = formatTime(hoverSec);
+          seekTooltip.style.left = offsetX + 'px';
+          seekTooltip.classList.add('active');
+        }
+      });
+      progressWrapper.addEventListener('mouseleave', () => {
+        if (seekTooltip) seekTooltip.classList.remove('active');
+      });
+    }
+
+    let wheelAccum = 0;
+    let lastWheelNavAt = 0;
+    let wheelResetTimer = null;
+    stageEl.addEventListener('wheel', (e) => {
+      if (isAnyMenuOpen()) return;
+      e.preventDefault();
+      wheelAccum += e.deltaY;
+      clearTimeout(wheelResetTimer);
+      wheelResetTimer = setTimeout(() => { wheelAccum = 0; }, 220);
+      const now = Date.now();
+      if (Math.abs(wheelAccum) >= 48 && (now - lastWheelNavAt > 450)) {
+        lastWheelNavAt = now;
+        if (wheelAccum > 0) {
+          showFeedback('下一集 ⏭', true);
+          sendEpisodeCommand('next');
+        } else {
+          showFeedback('上一集 ⏮', true);
+          sendEpisodeCommand('prev');
+        }
+        wheelAccum = 0;
+      }
+    }, { passive: false });
+
+    let longPressTimer = null;
+    let isBoosting = false;
+    let boostOrigRate = 1.0;
+    let pressStartX = 0;
+    let pressStartY = 0;
+    let cancelClickDueToBoost = false;
+
+    function startBoost() {
+      if (isBoosting || video.paused) return;
+      isBoosting = true;
+      boostOrigRate = currentPlaybackRate;
+      cancelClickDueToBoost = true;
+      const targetRate = boostOrigRate >= 2.0 ? 3.0 : 2.0;
+      try { video.playbackRate = targetRate; } catch (_) {}
+      if (activeWorker) {
+        try { activeWorker.postMessage({ type: 'rate', rate: targetRate }); } catch (_) {}
+      }
+      if (boostIndicator) {
+        boostIndicator.textContent = '⚡ ' + targetRate.toFixed(1) + 'X 极速快进中';
+        boostIndicator.classList.add('active');
+      }
+    }
+
+    function stopBoost() {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      if (!isBoosting) return;
+      isBoosting = false;
+      try { video.playbackRate = boostOrigRate; } catch (_) {}
+      if (activeWorker) {
+        try { activeWorker.postMessage({ type: 'rate', rate: boostOrigRate }); } catch (_) {}
+      }
+      if (boostIndicator) boostIndicator.classList.remove('active');
+    }
+
+    window.addEventListener('mouseup', () => stopBoost());
+    window.addEventListener('blur', () => stopBoost());
+
+    stageEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest('.player-controls') || e.target.closest('.unmute-chip') || isAnyMenuOpen()) return;
+      pressStartX = e.clientX;
+      pressStartY = e.clientY;
+      longPressTimer = setTimeout(() => {
+        startBoost();
+      }, 350);
+    });
+
+    stageEl.addEventListener('mouseup', () => stopBoost());
     stageEl.addEventListener('mouseleave', () => {
+      stopBoost();
       if (!video.paused && !isSeekingSlider && !isAnyMenuOpen()) {
         stageEl.classList.add('controls-hidden');
       }
     });
+    stageEl.addEventListener('mousemove', (e) => {
+      wakeControls(false);
+      if (longPressTimer && !isBoosting) {
+        if (Math.hypot(e.clientX - pressStartX, e.clientY - pressStartY) > 8) {
+          clearTimeout(longPressTimer);
+          longPressTimer = null;
+        }
+      }
+    });
 
-    stageEl.addEventListener('click', () => {
+    stageEl.addEventListener('click', (e) => {
+      if (cancelClickDueToBoost) {
+        cancelClickDueToBoost = false;
+        return;
+      }
+      if (e.target.closest('.player-controls') || e.target.closest('.unmute-chip')) return;
       if (isAnyMenuOpen()) {
         closeAllMenus();
         wakeControls(false);
@@ -3162,10 +3415,12 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       clickToggleTimer = setTimeout(() => {
         clickToggleTimer = null;
         window.togglePlay();
+        showFeedback(video.paused ? '⏸' : '▶');
       }, 210);
     });
 
-    stageEl.addEventListener('dblclick', () => {
+    stageEl.addEventListener('dblclick', (e) => {
+      if (e.target.closest('.player-controls') || e.target.closest('.unmute-chip')) return;
       if (clickToggleTimer) {
         clearTimeout(clickToggleTimer);
         clickToggleTimer = null;
@@ -3174,25 +3429,47 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     });
 
     document.addEventListener('keydown', (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
       wakeControls(false);
       if (e.code === 'Space') {
         e.preventDefault();
         window.togglePlay();
+        showFeedback(video.paused ? '⏸' : '▶');
       } else if (e.code === 'ArrowRight') {
         e.preventDefault();
         const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 99999;
         video.currentTime = Math.min(dur, (video.currentTime || 0) + 5);
+        showFeedback('+5s ⏩', true);
       } else if (e.code === 'ArrowLeft') {
         e.preventDefault();
         video.currentTime = Math.max(0, (video.currentTime || 0) - 5);
+        showFeedback('-5s ⏪', true);
       } else if (e.code === 'ArrowUp') {
         e.preventDefault();
+        showFeedback('上一集 ⏮', true);
         sendEpisodeCommand('prev');
       } else if (e.code === 'ArrowDown') {
         e.preventDefault();
+        showFeedback('下一集 ⏭', true);
         sendEpisodeCommand('next');
       } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
         document.title = 'mygo:toggle-fullscreen:' + Date.now();
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        video.muted = !video.muted;
+        syncControlsUI();
+        showFeedback(video.muted ? '静音 🔇' : '声音 🔊', true);
+      } else if (e.code === 'Escape') {
+        e.preventDefault();
+        document.title = 'mygo:exit-fullscreen:' + Date.now();
+      } else if (['1', '2', '3', '4'].includes(e.key)) {
+        const rateMap = { '1': 1.0, '2': 1.25, '3': 1.5, '4': 2.0 };
+        const r = rateMap[e.key];
+        if (r) {
+          applyPlaybackRate(r);
+          showFeedback(r + 'x 倍速', true);
+        }
       }
     });
 
@@ -3226,6 +3503,9 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     async function initPlayer() {
       renderSpeedMenu();
       scheduleDelayedLoader();
+      if (epNum > 0) {
+        showFeedback('第 ' + epNum + ' 集', true);
+      }
       let preferredQ = '';
       try { preferredQ = localStorage.getItem('fm_preferred_quality') || ''; } catch (_) {}
       const playbackOptions = { resumeTimeSec: initialResumeSecond };
@@ -3347,6 +3627,77 @@ func pickPreloadCandidateURLs(sr *StreamResult) ([]string, string) {
 	return cands, sr.ContentKeyHex
 }
 
+// PrewarmUpcomingEpisodes triggers background sliding-window lookahead prewarm for subsequent episodes.
+func (s *LocalStreamServer) PrewarmUpcomingEpisodes(ctx context.Context, dramaID, sid string, currentEp int, lookahead int) {
+	if s == nil || currentEp < 1 || lookahead < 1 {
+		return
+	}
+	targetSID := sid
+	if targetSID == "" {
+		targetSID = strings.TrimPrefix(dramaID, "drama-")
+	}
+	dramaNum, _ := strconv.ParseInt(targetSID, 10, 64)
+	if dramaNum <= 0 {
+		return
+	}
+
+	// 稍作让路防抖，让当前集的首帧和首包优先占领带宽
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(600 * time.Millisecond):
+	}
+
+	for offset := 1; offset <= lookahead; offset++ {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		nextEp := currentEp + offset
+
+		// 1. 检查 TTL 缓存，如果已存在则复用
+		var nextRes *StreamResult
+		if cached, ok := globalTTLCache.Get(targetSID, nextEp); ok && cached != nil {
+			nextRes = cached
+		} else if cached, ok := globalTTLCache.Get(dramaID, nextEp); ok && cached != nil {
+			nextRes = cached
+		}
+
+		// 2. 如果未命中 TTL 缓存，调用本地 4 层漏斗解析
+		if nextRes == nil {
+			pCtx, pCancel := context.WithTimeout(ctx, 10*time.Second)
+			res, err := ResolveLocalDramaStreamWithFallback(pCtx, dramaNum, nextEp, "")
+			pCancel()
+			if err == nil && res != nil {
+				nextRes = res
+				log.Printf("⚡ [UpcomingPrewarm] Pre-resolved upcoming drama=%d ep=%d (streams=%d key=%t)", dramaNum, nextEp, len(res.Streams), res.ContentKeyHex != "")
+			}
+		}
+
+		// 3. 预充首包入 headCache（第 N+1 集预充 4MB，第 N+2 集预充 1MB）
+		if nextRes != nil {
+			if cands, keyHex := pickPreloadCandidateURLs(nextRes); len(cands) > 0 {
+				preheatBytes := int64(2 << 20)
+				if offset == 1 {
+					preheatBytes = int64(4 << 20) // 下 1 集预充 4MB 首包
+				} else {
+					preheatBytes = int64(1 << 20) // 下 2 集预充 1MB 首包
+				}
+				hCtx, hCancel := context.WithTimeout(ctx, 12*time.Second)
+				loaded, pErr := s.PreloadCencHead(hCtx, cands, keyHex, preheatBytes)
+				hCancel()
+				if pErr == nil && loaded > 0 {
+					log.Printf("⚡ [UpcomingPrewarm] Preloaded headCache drama=%d ep=%d (%d KB)", dramaNum, nextEp, loaded/1024)
+				}
+			}
+		}
+
+		// 集与集之间平滑调度
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
 func (s *LocalStreamServer) handleTheaterPage(w http.ResponseWriter, r *http.Request) {
 	dramaID := strings.TrimSpace(r.URL.Query().Get("drama_id"))
 	ep := strings.TrimSpace(r.URL.Query().Get("ep"))
@@ -3457,6 +3808,10 @@ func (s *LocalStreamServer) handleTheaterPage(w http.ResponseWriter, r *http.Req
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write([]byte(page))
+
+	// ⚡ 启动向后滑动窗口静默预热：在后台自动预解析并预充下 2 集视频数据入内存 headCache
+	_, pbCtx := s.PlaybackContext()
+	go s.PrewarmUpcomingEpisodes(pbCtx, dramaID, sid, epNum, 2)
 }
 
 // UpstreamSearchItem models one normalized drama candidate returned by the client rule-engine search worker.

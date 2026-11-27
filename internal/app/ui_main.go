@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
@@ -43,19 +44,53 @@ func (a *app) view(c *ui.Context) {
 	}
 	npOpen, npSettled := a.npState(c)
 	root.Children(func() {
-		if a.route.page == pageCinema && a.cinema.fullscreen && a.win != nil && a.win.IsFullScreen() &&
-			a.cinema.web != nil && !a.cinema.web.IsDestroyed() {
-			ui.WebView(c, a.cinema.web).Fill()
-			return
+		// 全屏沉浸播放：当处于视频/短剧/影院全屏模式时，画面铺满整个屏幕，并配备右上角安全退出全屏通道
+		winFull := a.win != nil && a.win.IsFullScreen()
+		isCinemaFullscreen := a.route.page == pageCinema && a.cinema.selected != nil && a.cinema.web != nil && !a.cinema.web.IsDestroyed() && (a.cinema.fullscreen || winFull)
+		isStationFullscreen := winFull && a.stationCatalog != nil && a.stationCatalog.playbackReady && a.stationWeb != nil && !a.stationWeb.IsDestroyed()
+		isVideoFullscreen := winFull && (a.dramaPlaying || a.svPlaying || a.mtvPlaying) && a.videoWeb != nil && !a.videoWeb.IsDestroyed()
+
+		if isCinemaFullscreen || isStationFullscreen || isVideoFullscreen {
+			var activeWeb *mygo.WebView
+			isCinema := false
+			if isCinemaFullscreen {
+				activeWeb = a.cinema.web
+				isCinema = true
+			} else if isStationFullscreen {
+				activeWeb = a.stationWeb
+			} else {
+				activeWeb = a.videoWeb
+			}
+			if activeWeb != nil {
+				ui.Box(c.Key("fullscreen-immersion-container")).Fill().Background(ui.Hex("#000")).Children(func() {
+					ui.WebView(c, activeWeb).Fill()
+
+					// 悬浮在右上角的常驻半透明退出全屏微胶囊（确保任何情况下均具备 100% 可用的退出通道）
+					exitBtn := ui.ButtonBase(c.Key("floating-exit-fullscreen-btn")).Absolute().Top(14).Right(18).
+						Height(32).PaddingX(12).Radius(16).Background(ui.RGBA(15, 18, 25, 0.75)).
+						Border(1, ui.RGBA(255, 255, 255, 0.22)).AlignItems(ui.Center).Gap(6).FocusRing(false)
+					exitBtn.Children(func() {
+						ui.Text(c, "✕ 退出全屏 (ESC)").FontSize(12).FontWeight(600).TextColor(ui.Hex("#f1f5f9"))
+					})
+					if exitBtn.Clicked() {
+						if isCinema {
+							a.setCinemaFullscreen(false)
+						}
+						if a.win != nil && a.win.IsFullScreen() {
+							a.win.SetFullScreen(false)
+						}
+						a.redraw()
+					}
+				})
+				return
+			}
 		}
-		// 全屏沉浸播放：当窗口全屏且处于视频播放中时，视频画面铺满整个屏幕
-		if a.win != nil && a.win.IsFullScreen() && a.stationCatalog != nil && a.stationCatalog.playbackReady && a.stationWeb != nil {
-			ui.WebView(c, a.stationWeb).Fill()
-			return
-		}
-		if a.win != nil && a.win.IsFullScreen() && (a.dramaPlaying || a.svPlaying) && a.videoWeb != nil {
-			ui.WebView(c, a.videoWeb).Fill()
-			return
+
+		// 挂载听书与随心小说 CENC 朗读音频引擎后台 WebView，确保 Windows 下音频输出平稳不被宿主挂起
+		if a.audiobookWeb != nil && !a.audiobookWeb.IsDestroyed() {
+			ui.Box(c.Key("ab-engine-web-host")).Absolute().Left(0).Top(0).Size(1, 1).Opacity(0.001).Clip().Children(func() {
+				ui.WebView(c, a.audiobookWeb).Fill()
+			})
 		}
 
 		page := ui.Row(c).Fill().AlignItems(ui.Stretch)
@@ -67,18 +102,20 @@ func (a *app) view(c *ui.Context) {
 				// trackList), so it shows again as it was.
 				return
 			}
-			side := ui.Column(c).Width(sidebarWidth)
+			side := ui.Column(c).Width(sidebarWidth).AlignSelf(ui.Stretch).MinHeight(0)
 			if !c.Vibrancy() {
 				side.Background(p.sidebar)
 			}
 			side.Children(func() { a.sidebar(c) })
 			// Keyed, so that a popover of the sidebar opening or closing
 			// keeps what the page and its bars hold, their edges' fades.
-			ui.Box(c.Key("main")).Grow(1).Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Children(func() {
+			ui.Box(c.Key("main")).Grow(1).Shrink(1).MinWidth(0).MinHeight(0).FillWidth().Clip().Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Children(func() {
 				a.content(c)
 				// The bars float over the page, which scrolls under them:
 				// positioned, they paint over it.
-				a.pageTop(c)
+				if !a.hideTopBar() {
+					a.pageTop(c)
+				}
 				if !a.hidePlayerBar() {
 					a.playerBar(c)
 				}
@@ -136,6 +173,12 @@ func (a *app) shortcuts(c *ui.Context) {
 			}
 			a.win.SetFullScreen(false)
 			a.redraw()
+		})
+	}
+	if a.mtvPlaying {
+		c.OnShortcut(0, ui.KeyEscape, func() {
+			a.stopVideo()
+			a.mtvPlaying = false
 		})
 	}
 	if a.nowPlaying {
@@ -230,10 +273,16 @@ func (a *app) load(r route) {
 			a.loadMusicMtv()
 		}
 	case pageAudiobook:
+		if a.audiobookCategory == "" {
+			a.audiobookCategory = "全部"
+		}
 		if len(a.audiobookItems) == 0 && !a.audiobookLoading {
 			a.loadAudiobook()
 		}
 	case pageNovel:
+		if a.novelCategory == "" {
+			a.novelCategory = "全部"
+		}
 		if len(a.novelItems) == 0 && !a.novelLoading {
 			a.loadNovel()
 		}
@@ -303,7 +352,7 @@ func (a *app) sidebar(c *ui.Context) {
 		// 用户头像与登录入口
 		a.sidebarUserHeader(c)
 
-		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(3).Children(func() {
+		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).MinHeight(0).Margin(0, -6).Padding(0, 6).Gap(3).Children(func() {
 			// 专区 1: 音乐视界 (MUSIC) - 全面深度对齐手机端 5 大频道
 			a.navSectionHeader(c, "音乐视界", "MUSIC", navColorHall)
 			a.navItem(c, iconHome, "音乐大馆", route{page: pageHome}, navColorHall)
@@ -548,10 +597,13 @@ func (a *app) isMusicPage() bool {
 // insets returns the room the bars over a page take at its top and its
 // bottom: pages pad their content by it, and scroll under the bars.
 func (a *app) insets(c *ui.Context) (top, bottom float32) {
-	top = topBar(c)
-	if runtime.GOOS == "darwin" {
-		// The edge reaches a little below the traffic lights' strip.
-		top += topEdgePad
+	if a.hideTopBar() {
+		top = 0
+	} else {
+		top = topBar(c)
+		if runtime.GOOS == "darwin" {
+			top += topEdgePad
+		}
 	}
 	if a.hidePlayerBar() {
 		return top, 0
@@ -559,18 +611,30 @@ func (a *app) insets(c *ui.Context) (top, bottom float32) {
 	return top, playerBarHeight
 }
 
+// hideTopBar reports whether the top global search bar should be suppressed,
+// e.g., when the user is playing MTV or video content, allowing full-screen immersion.
+func (a *app) hideTopBar() bool {
+	if a.mtvPlaying {
+		return true
+	}
+	if a.win != nil && a.win.IsFullScreen() && (a.dramaPlaying || a.svPlaying || a.mtvPlaying) {
+		return true
+	}
+	return false
+}
+
 // hidePlayerBar reports whether the bottom music player bar should be suppressed,
 // e.g., when the user is inside the Short Drama theater or playing video content,
 // preventing visual clutter and confusion between music and video controls.
 func (a *app) hidePlayerBar() bool {
 	// 在音乐大馆、精选歌单、我喜欢的音乐、最近播放、听书、小说、歌单等核心音乐页面，底栏播控条绝对常驻浮现
-	if a.route.page == pageHome || a.route.page == pageMusicSwipe || a.route.page == pageFavorites || a.route.page == pageHistory ||
+	if a.route.page == pageHome || a.route.page == pageFavorites || a.route.page == pageHistory ||
 		a.route.page == pagePlaylist || a.route.page == pageAlbum || a.route.page == pageArtist ||
 		a.route.page == pageCharts || a.route.page == pageAudiobook || a.route.page == pageNovel {
 		return false
 	}
-	// 在全屏视频、短视频、短剧场或 MTV 沉浸模式时隐藏底栏
-	if a.route.page == pageShortVideos || a.route.page == pageDramas || a.route.page == pageMusicMtv {
+	// 在全屏视频、短视频、短剧场、沉浸刷歌或 MTV 沉浸模式时隐藏底栏
+	if a.route.page == pageShortVideos || a.route.page == pageDramas || a.route.page == pageMusicMtv || a.route.page == pageMusicSwipe {
 		return true
 	}
 	if a.dramaPlaying || a.svPlaying || a.mtvPlaying {

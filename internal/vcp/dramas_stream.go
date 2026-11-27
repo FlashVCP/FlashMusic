@@ -88,13 +88,15 @@ func PrewarmDramaPlayback(drama *DramaItem) {
 	}
 }
 
-// PrefetchDramaEpisodes preheats next episode in the background.
+// PrefetchDramaEpisodes preheats next episodes in the background using local 4-tier waterfall & headCache.
 func PrefetchDramaEpisodes(dramaID int64, epIndex, lookahead int) {
-	if dramaID == 0 {
+	if dramaID <= 0 || epIndex < 0 || lookahead <= 0 {
 		return
 	}
-	// Background lookahead buffer preheat
-	go func() {
-		// No centralized server call needed; dual-buffer lookahead runs inside client
-	}()
+	srv := GetLocalStreamServer()
+	if srv == nil {
+		return
+	}
+	_, pbCtx := srv.PlaybackContext()
+	go srv.PrewarmUpcomingEpisodes(pbCtx, fmt.Sprintf("%d", dramaID), "", epIndex+1, lookahead)
 }

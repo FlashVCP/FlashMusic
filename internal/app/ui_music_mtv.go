@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"netease-music-mygo/internal/vcp"
 )
 
 // loadMusicMtv fetches the MV list from the backend API.
@@ -54,8 +56,18 @@ func (a *app) loadMusicMtv() {
 
 // playMtvIntent requests the direct playback stream and opens the video view.
 func (a *app) playMtvIntent(mv MTVItem) {
+	if a.pl != nil {
+		a.pl.Pause()
+	}
 	a.mtvCurrentMv = &mv
 	a.mtvPlaying = true
+
+	for idx, it := range a.mtvList {
+		if it.MvID == mv.MvID {
+			a.mtvActiveIndex = idx
+			break
+		}
+	}
 
 	go func() {
 		client := &http.Client{Timeout: 8 * time.Second}
@@ -86,17 +98,45 @@ func (a *app) playMtvIntent(mv MTVItem) {
 			}
 			if streamURL != "" {
 				a.post(func() {
-					a.playVideo(streamURL)
+					playerURL := fmt.Sprintf("%s/player/mtv?src=%s&title=%s&artist=%s&cover=%s",
+						vcp.GetLocalStreamServer().GetBaseURL(),
+						url.QueryEscape(streamURL),
+						url.QueryEscape(mv.Title),
+						url.QueryEscape(mv.Artist),
+						url.QueryEscape(mv.CoverURL),
+					)
+					a.playVideo(playerURL)
 				})
 			}
 		}
 	}()
 }
 
+// playNextMtv seamlessly advances to the next MV in the current playlist/grid.
+func (a *app) playNextMtv() {
+	if len(a.mtvList) == 0 {
+		return
+	}
+	nextIdx := a.mtvActiveIndex + 1
+	if nextIdx >= len(a.mtvList) {
+		nextIdx = 0 // 循环连播
+	}
+	a.mtvActiveIndex = nextIdx
+	mv := a.mtvList[nextIdx]
+	a.toast = fmt.Sprintf("自动播放下一个 MTV：《%s》", mv.Title)
+	a.playMtvIntent(mv)
+	a.redraw()
+}
+
 // musicMtvPage renders the music MTV section.
 func (a *app) musicMtvPage(c *ui.Context) {
 	top, bottom := a.insets(c)
 	p := a.pal
+
+	if a.mtvPlaying {
+		a.mtvPlayerView(c, top, bottom)
+		return
+	}
 
 	if a.mtvArea == "" {
 		a.mtvArea = "全部"
@@ -222,4 +262,19 @@ func (a *app) mtvCard(c *ui.Context, mv MTVItem) {
 	if card.Clicked() {
 		a.playMtvIntent(mv)
 	}
+}
+
+// mtvPlayerView renders the active MTV video player surface.
+func (a *app) mtvPlayerView(c *ui.Context, top, bottom float32) {
+	p := a.pal
+	ui.Box(c.Key("mtv-player-container")).Fill().Background(ui.Hex("#000")).Children(func() {
+		if a.videoWeb != nil && !a.videoWeb.IsDestroyed() {
+			ui.WebView(c, a.videoWeb).Fill()
+		} else {
+			ui.Column(c).Fill().Center().Gap(14).Children(func() {
+				ui.Icon(c, iconFilm).Size(48, 48).TextColor(p.accent)
+				ui.Text(c, "⚡ 正在初始化超清音乐 MTV 播放器...").FontSize(15).FontWeight(600).TextColor(white)
+			})
+		}
+	})
 }

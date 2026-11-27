@@ -83,11 +83,13 @@ type AudiobookItem struct {
 
 // AudiobookChapter represents a chapter in audiobook/novel.
 type AudiobookChapter struct {
-	ItemID   string `json:"itemId"`
-	Title    string `json:"title"`
-	Index    int    `json:"index"`
-	Duration int    `json:"duration"`
-	PlayURL  string `json:"playUrl,omitempty"`
+	ItemID    string `json:"itemId"`
+	Title     string `json:"title"`
+	Index     int    `json:"index"`
+	Duration  int    `json:"duration"`
+	PlayURL   string `json:"playUrl,omitempty"`
+	KeyHex    string `json:"keyHex,omitempty"`
+	BackupURL string `json:"backupUrl,omitempty"`
 }
 
 // NovelItem represents an ebook / web novel item.
@@ -212,6 +214,7 @@ type app struct {
 					dramaWidescreenMode bool      // 默认 true: PC 宽屏影院模式 (16:9 舞台 + 右侧抽屉); false: 9:16 竖屏模式
 					dramaTheaterExpanded bool     // 影院沉浸放大模式 (全宽大舞台，收起右侧选集抽屉)
 					dramaAutoNext       bool      // 自动连播开关 (默认 true)
+					dramaLastAdvance    time.Time // 上次自动/手动切集时间戳防抖
 					dramaMiniPiP        bool      // 右下角迷你悬浮画中画 (PiP) 模式 (离开影院时无缝浮窗播放)
 				dramaDrawerScroll   ui.ScrollState
 				dramaLibrary       dramaLibrary
@@ -301,6 +304,11 @@ type app struct {
 		audiobookPlaying       bool
 		audiobookQuery         string
 		audiobookDrawerOpen    bool
+		audiobookWeb           *mygo.WebView
+		audiobookTrack         *AudiobookPlaybackInfo
+		audiobookCurrentSec    float64
+		audiobookDurationSec   float64
+		audiobookIsPaused      bool
 
 		// 随心小说 (Novel)
 		novelCategory          string
@@ -322,6 +330,7 @@ type app struct {
 		favoriteTracks         []netease.Track // 独立我喜欢的音乐资产列表
 		recentReadingHistory   []AudiobookItem
 		bookshelfItems         []BookshelfItem // 我的追更书架 (听书+小说跨端持久化)
+		syncingHistory         bool
 
 		trackList  ui.ListState
 	// Where the page and the sidebar are scrolled, kept while Now Playing
@@ -509,11 +518,15 @@ func Run() error {
 			a.pl.Normalize = func() bool { return a.settings.Normalize }
 			a.pl.Cache = newSongCache(a.settings.CacheMB)
 			a.pl.Changed = func() {
+				if cur := a.pl.Current(); cur != nil {
+					a.recordTrackHistory(*cur)
+				}
 				a.keepSession()
 				a.syncCaptions()
 			}
 			a.volume = a.settings.Volume
 			a.pl.SetVolume(a.volume)
+			a.loadRecentHistory()
 
 				// Default desktop bounds referencing AlgerMusicPlayer (1782x1059 / user reference screenshot 1848x1086)
 				initW, initH := 1782, 1059
@@ -700,9 +713,10 @@ func (a *app) recordTrackHistory(tr netease.Track) {
 		}
 	}
 	a.recentPlayHistory = append([]netease.Track{tr}, a.recentPlayHistory...)
-	if len(a.recentPlayHistory) > 100 {
-		a.recentPlayHistory = a.recentPlayHistory[:100]
+	if len(a.recentPlayHistory) > 200 {
+		a.recentPlayHistory = a.recentPlayHistory[:200]
 	}
+	a.saveRecentHistory()
 }
 
 // recordReadingHistory appends or moves an audiobook/novel to the front of reading history.
@@ -717,9 +731,10 @@ func (a *app) recordReadingHistory(item AudiobookItem) {
 		}
 	}
 	a.recentReadingHistory = append([]AudiobookItem{item}, a.recentReadingHistory...)
-	if len(a.recentReadingHistory) > 100 {
-		a.recentReadingHistory = a.recentReadingHistory[:100]
+	if len(a.recentReadingHistory) > 200 {
+		a.recentReadingHistory = a.recentReadingHistory[:200]
 	}
+	a.saveRecentHistory()
 }
 
 // BookshelfItem keeps a user's tracked audiobook or novel with its latest reading/listening progress.

@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -165,9 +166,6 @@ func (a *app) setCinemaFullscreen(full bool) {
 	if full && (a.route.page != pageCinema || s.web == nil || s.web.IsDestroyed()) {
 		return
 	}
-	if !full && !s.fullscreen {
-		return
-	}
 	s.fullscreen = full
 	if a.win != nil && !a.win.IsDestroyed() {
 		a.win.SetFullScreen(full)
@@ -189,7 +187,11 @@ func (a *app) requestCinemaFullscreen(event string) {
 			s.token != token || s.endpoint != vcp.GetStationEndpoint() {
 			return
 		}
-		a.setCinemaFullscreen(event == "toggle-fullscreen" && (!s.fullscreen || !win.IsFullScreen()))
+		if event == "exit-fullscreen" {
+			a.setCinemaFullscreen(false)
+		} else {
+			a.setCinemaFullscreen(!s.fullscreen || !win.IsFullScreen())
+		}
 	})
 }
 
@@ -255,7 +257,9 @@ func (a *app) handleCinemaReport(report cinemaReport) {
 	case "ended":
 		for _, episode := range s.episodes() {
 			if episode.Number > s.episode {
+				a.toast = fmt.Sprintf("自动播放第 %d 集", episode.Number)
 				a.selectCinemaEpisode(episode.Number, 0)
+				a.redraw()
 				return
 			}
 		}

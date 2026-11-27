@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,13 +25,26 @@ import (
 const cinemaPageSize = 60
 
 type cinemaResume struct {
-	Episode int     `json:"episode"`
-	Seconds float64 `json:"seconds"`
+	Episode   int       `json:"episode"`
+	Seconds   float64   `json:"seconds"`
+	VodID     string    `json:"vodId,omitempty"`
+	Title     string    `json:"title,omitempty"`
+	Cover     string    `json:"cover,omitempty"`
+	Category  string    `json:"category,omitempty"`
+	Year      string    `json:"year,omitempty"`
+	Remarks   string    `json:"remarks,omitempty"`
+	WatchedAt time.Time `json:"watchedAt,omitempty"`
 }
 
 type cinemaState struct {
 	endpoint, category, query string
+	rankBoard                 string
+	subTag                    string
 	list                      []vcp.VodItem
+	rawPool                   []vcp.VodItem
+	liveChannels              []vcp.LiveChannelItem
+	filteredLive              []vcp.LiveChannelItem
+	selectedLive              *vcp.LiveChannelItem
 	page, total               int
 	catalogBusy               bool
 	catalogErrorPage          int
@@ -123,6 +137,10 @@ func (a *app) loadCinema(page int, debounce bool) {
 	s.catalogBusy, s.catalogErrorPage = true, 0
 	endpoint, category, query := s.endpoint, s.category, strings.TrimSpace(s.query)
 	cachePath := ""
+	reqCategory := category
+	if query != "" {
+		reqCategory = ""
+	}
 	if page == 1 && query == "" {
 		if dir, err := mygo.App.Path(mygo.PathCache); err == nil && dir != "" {
 			cachePath = filepath.Join(dir, "cinema", cinemaScope(endpoint), cinemaScope(category)+".json")
@@ -148,7 +166,24 @@ func (a *app) loadCinema(page int, debounce bool) {
 			case <-timer.C:
 			}
 		}
-		result, err := vcp.FetchVodPage(ctx, endpoint, category, query, page, cinemaPageSize)
+		if category == "电视直播" && query == "" {
+			channels, err := vcp.FetchVodLive(ctx, endpoint)
+			win.Update(func() {
+				if ctx.Err() != nil || a.route.page != pageCinema || endpoint != vcp.GetStationEndpoint() {
+					return
+				}
+				s.catalogBusy = false
+				if err != nil {
+					s.catalogErrorPage = 1
+				} else {
+					s.liveChannels = channels
+					s.applyFilterAndSort()
+				}
+				a.redraw()
+			})
+			return
+		}
+		result, err := vcp.FetchVodPage(ctx, endpoint, reqCategory, query, page, cinemaPageSize)
 		win.Update(func() {
 			if ctx.Err() != nil || a.route.page != pageCinema || endpoint != vcp.GetStationEndpoint() {
 				return
@@ -159,14 +194,17 @@ func (a *app) loadCinema(page int, debounce bool) {
 			} else {
 				result.List = uniqueCinemaItems(result.List)
 				if page == 1 {
+					s.rawPool = result.List
 					s.list = result.List
 				} else {
-					s.list = uniqueCinemaItems(append(s.list, result.List...))
+					s.rawPool = uniqueCinemaItems(append(s.rawPool, result.List...))
+					s.list = s.rawPool
 				}
 				s.page, s.total = page, result.Total
 				if len(result.List) == 0 && page > 1 {
-					s.total = len(s.list)
+					s.total = len(s.rawPool)
 				}
+				s.applyFilterAndSort()
 				if cachePath != "" {
 					if err := saveCinemaJSON(cachePath, result); err != nil {
 						log.Printf("FlashMusic: save cinema catalog: %v", err)
@@ -176,6 +214,211 @@ func (a *app) loadCinema(page int, debounce bool) {
 			a.redraw()
 		})
 	}()
+}
+
+type RankBoardOption struct {
+	ID    string
+	Label string
+}
+
+func rankBoardsForCategory(category string) []RankBoardOption {
+	switch category {
+	case "电影":
+		return []RankBoardOption{
+			{ID: "hot", Label: "🔥 热播飙升榜"},
+			{ID: "top_rated", Label: "🏆 影史TOP高分榜"},
+			{ID: "chinese", Label: "🇨🇳 华语口碑榜"},
+			{ID: "mind_bending", Label: "🧠 烧脑悬疑榜"},
+			{ID: "speed_4k", Label: "💎 4K极速专线榜"},
+		}
+	case "电视剧":
+		return []RankBoardOption{
+			{ID: "hot", Label: "🔥 全网热播榜"},
+			{ID: "top_rated", Label: "👑 9.0+口碑神剧榜"},
+			{ID: "chinese", Label: "🐼 国产必看榜"},
+			{ID: "overseas", Label: "🌏 美韩日剧王榜"},
+			{ID: "speed_4k", Label: "💎 4K极速专线榜"},
+		}
+	case "动漫":
+		return []RankBoardOption{
+			{ID: "hot", Label: "🔥 热门番剧榜"},
+			{ID: "top_rated", Label: "🏆 殿堂封神榜"},
+			{ID: "chinese", Label: "🐉 国漫崛起榜"},
+			{ID: "anime_movie", Label: "🎞️ 大师剧场版榜"},
+		}
+	case "纪录片":
+		return []RankBoardOption{
+			{ID: "top_rated", Label: "🏆 9.5+殿堂神作榜"},
+			{ID: "hot", Label: "🔥 热门探索榜"},
+			{ID: "speed_4k", Label: "💎 4K蓝光原画榜"},
+		}
+	default:
+		return nil
+	}
+}
+
+func subTagsForCategory(category string) []string {
+	switch category {
+	case "电影":
+		return []string{"全部", "剧情", "动作", "科幻", "喜剧", "爱情", "悬疑", "惊悚", "犯罪", "奇幻", "冒险", "战争", "家庭"}
+	case "电视剧":
+		return []string{"全部", "国产剧", "欧美剧", "韩剧", "日剧", "剧情", "动作冒险", "科幻", "悬疑", "喜剧", "犯罪"}
+	case "动漫":
+		return []string{"全部", "日本动漫", "国产动漫", "欧美动漫", "动画电影", "动作冒险", "奇幻", "喜剧"}
+	case "纪录片":
+		return []string{"全部", "历史", "自然", "科技", "社会", "犯罪"}
+	case "电视直播":
+		return []string{"全部", "央视频道", "省级卫视", "4K超清", "港澳台", "国际新闻", "纪录片", "地方频道"}
+	default:
+		return nil
+	}
+}
+
+func (s *cinemaState) applyFilterAndSort() {
+	if s.category == "电视直播" {
+		query := strings.ToLower(strings.TrimSpace(s.query))
+		sub := s.subTag
+		var filtered []vcp.LiveChannelItem
+		for _, ch := range s.liveChannels {
+			matchSub := sub == "" || sub == "全部" || strings.Contains(ch.Category, sub) || strings.Contains(ch.Title, sub)
+			matchQuery := query == "" || strings.Contains(strings.ToLower(ch.Title), query) || strings.Contains(strings.ToLower(ch.CurrentProgram), query)
+			if matchSub && matchQuery {
+				filtered = append(filtered, ch)
+			}
+		}
+		s.filteredLive = filtered
+		return
+	}
+
+	cat := s.category
+	board := s.rankBoard
+	subTag := s.subTag
+	query := strings.ToLower(strings.TrimSpace(s.query))
+
+	sourceList := s.rawPool
+	if len(sourceList) == 0 {
+		sourceList = s.list
+	}
+
+	filtered := make([]vcp.VodItem, 0, len(sourceList))
+	for _, item := range sourceList {
+		matchCat := query != "" || cat == "" || cat == "全部" || item.Category == cat
+		matchSubTag := query != "" || subTag == "" || subTag == "全部" ||
+			cinemaContainsTag(item.Tags, subTag) ||
+			strings.Contains(item.Remarks, subTag) ||
+			strings.Contains(item.Lang, subTag) ||
+			strings.Contains(item.Intro, subTag) ||
+			strings.Contains(item.Badge, subTag)
+		matchQuery := query == "" ||
+			strings.Contains(strings.ToLower(item.Title), query) ||
+			strings.Contains(strings.ToLower(item.Intro), query)
+
+		if matchCat && matchSubTag && matchQuery {
+			filtered = append(filtered, item)
+		}
+	}
+
+	switch board {
+	case "top_rated":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			sI := cinemaParseScore(filtered[i].Score, filtered[i].WeightedScore)
+			sJ := cinemaParseScore(filtered[j].Score, filtered[j].WeightedScore)
+			return sI > sJ
+		})
+	case "speed_4k":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			is4kI := cinemaIs4KQuality(filtered[i])
+			is4kJ := cinemaIs4KQuality(filtered[j])
+			if is4kI != is4kJ {
+				return is4kI
+			}
+			return filtered[i].MaxSpeedKBps > filtered[j].MaxSpeedKBps
+		})
+	case "chinese":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			cI := cinemaIsChinese(filtered[i])
+			cJ := cinemaIsChinese(filtered[j])
+			if cI != cJ {
+				return cI
+			}
+			return filtered[i].HotScore > filtered[j].HotScore
+		})
+	case "overseas":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			oI := cinemaIsOverseas(filtered[i])
+			oJ := cinemaIsOverseas(filtered[j])
+			if oI != oJ {
+				return oI
+			}
+			return filtered[i].HotScore > filtered[j].HotScore
+		})
+	case "mind_bending":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			mI := cinemaIsMindBending(filtered[i])
+			mJ := cinemaIsMindBending(filtered[j])
+			if mI != mJ {
+				return mI
+			}
+			return filtered[i].HotScore > filtered[j].HotScore
+		})
+	case "anime_movie":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			aI := strings.Contains(filtered[i].Remarks, "剧场版") || strings.Contains(filtered[i].Title, "剧场版")
+			aJ := strings.Contains(filtered[j].Remarks, "剧场版") || strings.Contains(filtered[j].Title, "剧场版")
+			if aI != aJ {
+				return aI
+			}
+			return filtered[i].HotScore > filtered[j].HotScore
+		})
+	default: // "hot"
+		sort.SliceStable(filtered, func(i, j int) bool {
+			if filtered[i].HotScore != filtered[j].HotScore {
+				return filtered[i].HotScore > filtered[j].HotScore
+			}
+			return filtered[i].Year > filtered[j].Year
+		})
+	}
+
+	s.list = filtered
+}
+
+func cinemaParseScore(score string, weighted float64) float64 {
+	if weighted > 0 {
+		return weighted
+	}
+	if v, err := strconv.ParseFloat(score, 64); err == nil && v > 0 {
+		return v
+	}
+	return 0
+}
+
+func cinemaContainsTag(tags []string, target string) bool {
+	for _, t := range tags {
+		if strings.Contains(t, target) || strings.Contains(target, t) {
+			return true
+		}
+	}
+	return false
+}
+
+func cinemaIs4KQuality(item vcp.VodItem) bool {
+	return strings.Contains(item.Badge, "4K") || strings.Contains(item.Remarks, "4K") ||
+		strings.Contains(item.Title, "4K") || item.MaxSpeedKBps >= 1000
+}
+
+func cinemaIsChinese(item vcp.VodItem) bool {
+	return strings.Contains(item.Lang, "华语") || strings.Contains(item.Lang, "国") ||
+		cinemaContainsTag(item.Tags, "国产") || cinemaContainsTag(item.Tags, "华语") || cinemaContainsTag(item.Tags, "国漫")
+}
+
+func cinemaIsOverseas(item vcp.VodItem) bool {
+	return cinemaContainsTag(item.Tags, "欧美") || cinemaContainsTag(item.Tags, "韩") || cinemaContainsTag(item.Tags, "日") ||
+		strings.Contains(item.Lang, "英语") || strings.Contains(item.Lang, "韩语") || strings.Contains(item.Lang, "日语")
+}
+
+func cinemaIsMindBending(item vcp.VodItem) bool {
+	return cinemaContainsTag(item.Tags, "悬疑") || cinemaContainsTag(item.Tags, "惊悚") ||
+		cinemaContainsTag(item.Tags, "烧脑") || cinemaContainsTag(item.Tags, "犯罪")
 }
 
 func uniqueCinemaItems(list []vcp.VodItem) []vcp.VodItem {
@@ -191,11 +434,45 @@ func uniqueCinemaItems(list []vcp.VodItem) []vcp.VodItem {
 	return out
 }
 
+func (a *app) selectCinemaLive(ch vcp.LiveChannelItem) {
+	if !a.closeCinemaDetail() {
+		return
+	}
+	s := &a.cinema
+	s.selectedLive = &ch
+	title := ch.Title
+	if ch.CurrentProgram != "" {
+		title = fmt.Sprintf("%s · %s", ch.Title, ch.CurrentProgram)
+	}
+	item := vcp.VodItem{
+		ID:       "live:" + ch.ChannelID,
+		Title:    title,
+		Cover:    ch.LogoURL,
+		Category: "电视直播",
+		Remarks:  ch.Category,
+		Sources: []vcp.VodLine{
+			{
+				Site: "live",
+				Name: "高清直播专线",
+				Episodes: []vcp.VodEpisode{
+					{Number: 1, Title: "实时直播", URL: ch.StreamURL},
+				},
+			},
+		},
+	}
+	s.selected = &item
+	s.detail = &item
+	s.episode = 1
+	a.selectCinemaEpisode(1, 0)
+	a.redraw()
+}
+
 func (a *app) selectCinema(item vcp.VodItem) {
 	if !a.closeCinemaDetail() {
 		return
 	}
 	s := &a.cinema
+	s.selectedLive = nil
 	s.selected = &item
 	s.detailBusy = true
 	ctx, cancel := context.WithCancel(context.Background())
@@ -220,13 +497,25 @@ func (a *app) selectCinema(item vcp.VodItem) {
 			}
 			s.detail = detail
 			episodes := s.episodes()
-			resume := s.records[s.resumeKey()]
+			resumeKey := s.resumeKey()
+			resume := s.records[resumeKey]
 			if s.lineWithEpisode(resume.Episode, -1) < 0 {
 				resume = cinemaResume{}
 				if len(episodes) > 0 {
 					resume.Episode = episodes[0].Number
 				}
 			}
+			resume.VodID = detail.ID
+			resume.Title = detail.Title
+			resume.Cover = detail.Cover
+			resume.Category = detail.Category
+			resume.Year = detail.Year
+			resume.Remarks = detail.Remarks
+			if resume.WatchedAt.IsZero() {
+				resume.WatchedAt = time.Now()
+			}
+			s.records[resumeKey] = resume
+			s.dirty = true
 			a.selectCinemaEpisode(resume.Episode, resume.Seconds)
 			a.redraw()
 		})
@@ -314,8 +603,50 @@ func (s *cinemaState) updatePosition(seconds float64) {
 		return
 	}
 	s.position = seconds
-	s.records[s.resumeKey()] = cinemaResume{Episode: s.episode, Seconds: seconds}
+	key := s.resumeKey()
+	rec := s.records[key]
+	rec.Episode = s.episode
+	rec.Seconds = seconds
+	if s.detail != nil {
+		rec.VodID = s.detail.ID
+		rec.Title = s.detail.Title
+		rec.Cover = s.detail.Cover
+		rec.Category = s.detail.Category
+		rec.Year = s.detail.Year
+		rec.Remarks = s.detail.Remarks
+	}
+	rec.WatchedAt = time.Now()
+	s.records[key] = rec
 	s.dirty = true
+}
+
+// historyList returns all watched cinema items sorted by watchedAt descending.
+func (s *cinemaState) historyList() []cinemaResume {
+	list := make([]cinemaResume, 0, len(s.records))
+	for _, rec := range s.records {
+		if rec.VodID != "" || rec.Title != "" {
+			list = append(list, rec)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].WatchedAt.After(list[j].WatchedAt)
+	})
+	return list
+}
+
+// removeRecord deletes a single cinema record by vodID.
+func (s *cinemaState) removeRecord(vodID string) {
+	key := cinemaScope(s.endpoint) + "/" + vodID
+	delete(s.records, key)
+	s.dirty = true
+	s.flushProgress()
+}
+
+// clearRecords clears all cinema history progress.
+func (s *cinemaState) clearRecords() {
+	s.records = make(map[string]cinemaResume)
+	s.dirty = true
+	s.flushProgress()
 }
 
 func (s *cinemaState) flushProgress() {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -169,6 +170,7 @@ func (a *app) tickTimes(c *ui.Context) {
 	if a.pl.Playing() && a.pl.Ready() {
 		pos := a.pl.Position()
 		c.After(time.Second - pos%time.Second + 10*time.Millisecond)
+		a.pl.CheckLookaheadPreload()
 	}
 }
 
@@ -336,9 +338,15 @@ func (a *app) transport(c *ui.Context, color, dim, on ui.Color, size float32) {
 			ui.Icon(c, pIcon).Size(size*0.7, size*0.7).TextColor(a.pal.onAccent)
 		})
 		if playBtn.Clicked() {
+			if a.audiobookPlaying {
+				a.stopAudiobook()
+			}
 			pl.TogglePlay()
 		}
 		if iconButton(c.Key("next"), iconNext, size*0.85, color, "下一首").Clicked() {
+			if a.audiobookPlaying {
+				a.stopAudiobook()
+			}
 			pl.Next()
 		}
 		repeat, ricon := dim, iconRepeat
@@ -357,6 +365,11 @@ func (a *app) transport(c *ui.Context, color, dim, on ui.Color, size float32) {
 // playerBar runs along the foot of the content: what plays, its controls
 // and its progress, and the volume.
 func (a *app) playerBar(c *ui.Context) {
+	if a.audiobookPlaying && a.audiobookTrack != nil {
+		a.audiobookPlayerBar(c)
+		return
+	}
+
 	p := a.pal
 	pl := a.pl
 	tr := pl.Current()
@@ -485,6 +498,123 @@ func (a *app) playerBar(c *ui.Context) {
 				a.nowPlaying, a.npPane = true, paneQueue
 			}
 			a.volumeButton(c, p.text.Alpha(0.75))
+		})
+	})
+}
+
+// audiobookPlayerBar renders the dedicated audiobook & novel playback bar at the bottom.
+func (a *app) audiobookPlayerBar(c *ui.Context) {
+	p := a.pal
+	ab := a.audiobookTrack
+	if ab == nil {
+		return
+	}
+
+	ui.Box(c.Key("playerbar-bg")).Absolute().Left(0).Right(0).Bottom(0).Height(playerBarHeight).
+		Background(p.card.Alpha(0.96)).Border(1, p.hairline.Alpha(0.35)).
+		Shadow(0, -6, 24, 0, ui.RGBA(0, 0, 0, 0.35))
+
+	const controls = 3*32 + 2*4
+	ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Height(playerBarHeight).PaddingX(24).Gap(20).AlignItems(ui.Center).Children(func() {
+		// 1. 左侧书目与章节信息
+		ui.Row(c).Grow(1).Basis(0).MinWidth(150).Children(func() {
+			info := ui.ButtonBase(c.Key("ab-info")).Gap(12).AlignItems(ui.Center).FocusRing(false).Shrink(1).MinWidth(0).Label("查看书本详情")
+			info.Children(func() {
+				ui.Box(c).Size(50, 50).Radius(10).Clip().Border(1, ui.RGBA(255, 255, 255, 0.12)).
+					Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.4)).Children(func() {
+					a.cover(c, ab.CoverURL, 120, 50, 10)
+				})
+				ui.Column(c).Shrink(1).MinWidth(0).Gap(3).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+						ui.Text(c, ab.ChapterTitle).FontSize(13.5).FontWeight(600).SingleLine()
+
+						badgeText := "📻 有声专线"
+						badgeColor := ui.RGB(245, 158, 11)
+						if ab.Type == "novel" {
+							badgeText = "🎧 智能朗读"
+							badgeColor = ui.RGB(34, 197, 94)
+						}
+						ui.Box(c).Padding(1, 5, 1, 5).Radius(4).Background(badgeColor.Alpha(0.15)).
+							Border(0.8, badgeColor.Alpha(0.4)).Children(func() {
+							ui.Text(c, badgeText).FontSize(9).FontWeight(750).TextColor(badgeColor)
+						})
+					})
+					sub := fmt.Sprintf("《%s》 · %s", ab.BookTitle, ab.Author)
+					ui.Text(c, sub).FontSize(12).TextColor(p.muted).SingleLine()
+				})
+			})
+			if info.Clicked() {
+				if ab.Type == "audiobook" {
+					a.audiobookDrawerOpen = !a.audiobookDrawerOpen
+				} else if ab.Type == "novel" {
+					if a.novelActiveBook != nil && a.novelActiveChapter != nil {
+						a.openNovelReader(*a.novelActiveBook, a.novelActiveChapter.Index)
+					}
+				}
+			}
+		})
+
+		// 2. 中间播控与进度条
+		ui.Column(c).Width(440).Shrink(1).MinWidth(300).Gap(0).AlignItems(ui.Stretch).Children(func() {
+			// Transport Buttons: 上一集 | 播放/暂停 | 下一集
+			ui.Row(c).Height(32).Justify(ui.Center).AlignItems(ui.Center).Gap(16).Children(func() {
+				if iconButton(c.Key("ab-prev"), iconPrev, 18, p.muted, "上一集").Clicked() {
+					a.audiobookPrevChapter()
+				}
+
+				// Play / Pause Button
+				pIcon := iconPause
+				if a.audiobookIsPaused {
+					pIcon = iconPlay
+				}
+				btn := ui.ButtonBase(c.Key("ab-toggle")).Size(34, 34).Radius(17).Background(p.accent).
+					AlignItems(ui.Center).Justify(ui.Center).FocusRing(false).Label("播放/暂停")
+				btn.Children(func() {
+					ui.Icon(c, pIcon).Size(16, 16).TextColor(white)
+				})
+				if btn.Clicked() {
+					a.toggleAudiobookPlay()
+				}
+
+				if iconButton(c.Key("ab-next"), iconNext, 18, p.muted, "下一集").Clicked() {
+					a.audiobookNextChapter()
+				}
+			})
+
+			// Scrubber Slider
+			curSec := a.audiobookCurrentSec
+			durSec := max(a.audiobookDurationSec, 1)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(-2, 0, 0, 0).Children(func() {
+				ui.Text(c, clock(secs(curSec))).FontSize(10.5).FontFeatures("tnum").TextColor(p.faint).Width(34).TextAlign(ui.End)
+
+				// Slider
+				val := curSec
+				s := ui.SliderBase(c.Key("ab-scrub"), &val, 0, durSec).Height(14).FocusRing(false).Label("进度")
+				if s.Changed() {
+					a.seekAudiobook(val)
+				}
+				s.Grow(1)
+				s.Draw(func(painter *ui.Painter, r ui.Rect) {
+					thick := float32(4)
+					frac := float32(min(1, max(0, curSec/durSec)))
+					y := r.Y + (r.H-thick)/2
+					painter.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: thick}, p.press, thick/2)
+					painter.Fill(ui.Rect{X: r.X, Y: y, W: r.W * frac, H: thick}, p.accent, thick/2)
+					knobX := r.X + r.W*frac
+					knobY := r.Y + r.H/2
+					painter.Fill(ui.Rect{X: knobX - 4, Y: knobY - 4, W: 8, H: 8}, white, 4)
+				})
+
+				ui.Text(c, clock(secs(durSec))).FontSize(10.5).FontFeatures("tnum").TextColor(p.faint).Width(34)
+			})
+		})
+
+		// 3. 右侧音量与关闭
+		ui.Row(c).Grow(1).Basis(0).MinWidth(controls).Justify(ui.End).AlignItems(ui.Center).Gap(10).Children(func() {
+			a.volumeButton(c, p.text.Alpha(0.75))
+			if iconButton(c.Key("ab-close"), iconCross, 16, p.muted, "退出播放").Clicked() {
+				a.stopAudiobook()
+			}
 		})
 	})
 }

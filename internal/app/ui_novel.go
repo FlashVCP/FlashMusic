@@ -1,69 +1,67 @@
 package app
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"netease-music-mygo/internal/vcp"
 )
 
-// loadNovel fetches novel listings from the backend.
+// loadNovel fetches novel listings from the unified Station Audiobook Gateway.
 func (a *app) loadNovel() {
 	a.novelLoading = true
 	board := "recommend"
 	cat := a.novelCategory
+	query := a.novelQuery
 
 	go func() {
-		client := &http.Client{Timeout: 8 * time.Second}
-		apiURL := fmt.Sprintf("https://open.flashvcp.org/api/v1/station/audiobooks?kind=novel&offset=0&limit=24&board=%s", url.QueryEscape(board))
-		req, err := http.NewRequest("GET", apiURL, nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+
+		items, _, err := vcp.FetchAudiobookFeed(ctx, "novel", board, 0, 48, query)
 		if err != nil {
 			a.post(func() { a.novelLoading = false })
 			return
 		}
-		req.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
 
-		resp, err := client.Do(req)
-		if err != nil {
-			a.post(func() { a.novelLoading = false })
-			return
-		}
-		defer resp.Body.Close()
-
-		var result struct {
-			Code int `json:"code"`
-			Data struct {
-				Items []NovelItem `json:"items"`
-			} `json:"data"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&result); err == nil && len(result.Data.Items) > 0 {
-			a.post(func() {
-				if cat != "" && cat != "全部" {
-					var filtered []NovelItem
-					for _, it := range result.Data.Items {
-						if it.Category == cat {
-							filtered = append(filtered, it)
-						}
-					}
-					if len(filtered) > 0 {
-						a.novelItems = filtered
-					} else {
-						a.novelItems = result.Data.Items
-					}
-				} else {
-					a.novelItems = result.Data.Items
-				}
-				a.novelLoading = false
+		var converted []NovelItem
+		for _, it := range items {
+			converted = append(converted, NovelItem{
+				BookID:     it.BookID,
+				Title:      it.Title,
+				Author:     it.Author,
+				Category:   it.Category,
+				Score:      it.Score,
+				Abstract:   it.Abstract,
+				CoverURL:   it.CoverURL,
+				WordCount:  it.WordCount,
+				IsFinished: it.IsFinished,
+				Tags:       it.Tags,
 			})
-		} else {
-			a.post(func() { a.novelLoading = false })
 		}
+
+		a.post(func() {
+			if cat != "" && cat != "全部" && !strings.HasPrefix(cat, "📚 我的书架") {
+				var filtered []NovelItem
+				for _, it := range converted {
+					if it.Category == cat {
+						filtered = append(filtered, it)
+					}
+				}
+				if len(filtered) > 0 {
+					a.novelItems = filtered
+				} else {
+					a.novelItems = converted
+				}
+			} else {
+				a.novelItems = converted
+			}
+			a.novelLoading = false
+		})
 	}()
 }
 
@@ -80,59 +78,45 @@ func (a *app) openNovelReader(book NovelItem, chIdx int) {
 	a.novelReaderOpen = true
 
 	go func() {
-		client := &http.Client{Timeout: 8 * time.Second}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+
 		// 1. 获取目录
-		chaptersURL := fmt.Sprintf("https://open.flashvcp.org/api/v1/station/audiobooks/%s/chapters", book.BookID)
-		req, _ := http.NewRequest("GET", chaptersURL, nil)
-		req.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
-		resp, err := client.Do(req)
-		if err != nil {
-			return
-		}
-		defer resp.Body.Close()
-
-		var cRes struct {
-			Code int `json:"code"`
-			Data struct {
-				Chapters []AudiobookChapter `json:"chapters"`
-			} `json:"data"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&cRes); err != nil || len(cRes.Data.Chapters) == 0 {
+		chapters, _, err := vcp.FetchAudiobookChapters(ctx, book.BookID)
+		if err != nil || len(chapters) == 0 {
+			a.post(func() {
+				a.toast = "获取小说目录失败，请检查网络"
+			})
 			return
 		}
 
-		chapters := cRes.Data.Chapters
-		if chIdx < 0 || chIdx >= len(chapters) {
+		var cList []AudiobookChapter
+		for _, ch := range chapters {
+			cList = append(cList, AudiobookChapter{
+				ItemID:   ch.ItemID,
+				Index:    ch.ChapterNumber - 1,
+				Title:    ch.Title,
+				Duration: int(ch.DurationSeconds),
+			})
+		}
+
+		if chIdx < 0 || chIdx >= len(cList) {
 			chIdx = 0
 		}
-		targetCh := chapters[chIdx]
+		targetCh := cList[chIdx]
 
 		// 2. 获取章节正文与 TTS 听书音频
-		intentURL := fmt.Sprintf("https://open.flashvcp.org/api/v1/station/audiobooks/%s/chapters/%s/play-intent", book.BookID, targetCh.ItemID)
-		iReq, _ := http.NewRequest("POST", intentURL, nil)
-		iReq.Header.Set("Content-Type", "application/json")
-		iReq.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
-		iResp, iErr := client.Do(iReq)
-		if iErr != nil {
-			return
-		}
-		defer iResp.Body.Close()
-
-		var iRes struct {
-			Code int `json:"code"`
-			Data struct {
-				PlayURL    string   `json:"playUrl"`
-				Content    string   `json:"content"`
-				Paragraphs []string `json:"paragraphs"`
-			} `json:"data"`
-		}
-		if err := json.NewDecoder(iResp.Body).Decode(&iRes); err != nil {
+		intent, iErr := vcp.FetchAudiobookPlayIntent(ctx, book.BookID, targetCh.ItemID, 0)
+		if iErr != nil || intent == nil {
+			a.post(func() {
+				a.toast = "获取小说章节内容失败"
+			})
 			return
 		}
 
-		paragraphs := iRes.Data.Paragraphs
-		if len(paragraphs) == 0 && iRes.Data.Content != "" {
-			for _, line := range strings.Split(iRes.Data.Content, "\n") {
+		paragraphs := intent.Paragraphs
+		if len(paragraphs) == 0 && intent.Content != "" {
+			for _, line := range strings.Split(intent.Content, "\n") {
 				trim := strings.TrimSpace(line)
 				if trim != "" {
 					paragraphs = append(paragraphs, trim)
@@ -140,16 +124,18 @@ func (a *app) openNovelReader(book NovelItem, chIdx int) {
 			}
 		}
 
-		playURL := iRes.Data.PlayURL
+		playURL := intent.PlayURL
+		keyHex := intent.Encryption.KeyHex
+		backupURL := intent.CdnFallbackURL
 
 		a.post(func() {
-			a.novelChapters = chapters
+			targetCh.PlayURL = playURL
+			targetCh.KeyHex = keyHex
+			targetCh.BackupURL = backupURL
+			a.novelChapters = cList
 			a.novelActiveChapter = &targetCh
 			a.novelParagraphs = paragraphs
-			a.novelReaderContent = iRes.Data.Content
-			if targetCh.PlayURL == "" && playURL != "" {
-				targetCh.PlayURL = playURL
-			}
+			a.novelReaderContent = intent.Content
 		})
 	}()
 }
@@ -166,7 +152,7 @@ func (a *app) novelPage(c *ui.Context) {
 	}
 
 	if a.novelCategory == "" {
-		a.novelCategory = "📚 我的书架"
+		a.novelCategory = "全部"
 	}
 
 	ui.Scroll(c.Key("novel-page")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+4, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
@@ -192,10 +178,14 @@ func (a *app) novelPage(c *ui.Context) {
 				AlignItems(ui.Center).Width(220).Background(p.card).Border(1, p.hairline)
 			searchBox.Children(func() {
 				ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.faint)
-				ui.TextInput(c.Key("novel-query-in"), &a.novelQuery).Placeholder("搜索小说、作者...").FontSize(12).Grow(1)
+				input := ui.TextInput(c.Key("novel-query-in"), &a.novelQuery).Placeholder("搜索小说、作者...").FontSize(12).Grow(1)
+				if input.Submitted() {
+					a.loadNovel()
+				}
 				if a.novelQuery != "" {
 					if iconButton(c.Key("clear-novel-q"), iconX, 11, p.muted, "清除").Size(16, 16).Clicked() {
 						a.novelQuery = ""
+						a.loadNovel()
 					}
 				}
 			})
@@ -210,7 +200,7 @@ func (a *app) novelPage(c *ui.Context) {
 		}
 		shelfLabel := fmt.Sprintf("📚 我的书架 (%d)", shelfCount)
 
-		cats := []string{shelfLabel, "全部", "东方仙侠", "玄幻脑洞", "都市日常", "悬疑脑洞", "科幻末世", "传统玄幻"}
+		cats := []string{"全部", "东方仙侠", "玄幻脑洞", "都市日常", "悬疑脑洞", "科幻末世", "传统玄幻", shelfLabel}
 		ui.ScrollHorizontal(c.Key("novel-cats-scroll")).Height(34).Margin(0, 0, 14, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				for _, cat := range cats {
@@ -421,27 +411,7 @@ func (a *app) novelReaderView(c *ui.Context, top, bottom float32) {
 			// 核心操作：【🎧 AI 听书 / 立即朗读】按钮
 			listenBtn := pillButton(c.Key("reader-listen-btn"), iconHeadset, "🎧 AI 听书 · 立即朗读", navColorAudio, p.onAccent).FocusRing(false)
 			if listenBtn.Clicked() {
-				if a.novelActiveChapter != nil && a.novelActiveChapter.PlayURL != "" {
-					h := int64(0)
-					for _, r := range a.novelActiveChapter.ItemID {
-						h = h*31 + int64(r)
-					}
-					if h > 0 {
-						h = -h
-					}
-					track := netease.Track{
-						ID:              h,
-						Name:            a.novelActiveChapter.Title,
-						Artists:         []netease.Artist{{Name: book.Author + " (原著)"}},
-						Album:           netease.Album{Name: "《" + book.Title + "》", PicURL: book.CoverURL},
-						Duration:        300000,
-						DirectStreamURL: a.novelActiveChapter.PlayURL,
-					}
-					a.pl.PlaySingle(track)
-					a.toast = fmt.Sprintf("正在 AI 朗读《%s》%s", book.Title, a.novelActiveChapter.Title)
-				} else {
-					a.toast = "该章节正在生成 AI 朗读音源，请稍候"
-				}
+				a.playCurrentNovelChapterAudio()
 			}
 		})
 
@@ -613,4 +583,79 @@ func (a *app) novelCard(c *ui.Context, book NovelItem) {
 		}
 		a.openNovelReader(book, startIdx)
 	}
+}
+
+// playCurrentNovelChapterAudio triggers high-fidelity CENC TTS audio playback for the active chapter.
+func (a *app) playCurrentNovelChapterAudio() {
+	if a.pl != nil {
+		a.pl.Pause()
+	}
+	if a.novelActiveBook == nil || a.novelActiveChapter == nil {
+		a.toast = "未选择有效小说章节"
+		return
+	}
+	ch := a.novelActiveChapter
+	book := a.novelActiveBook
+
+	// 立即接管底栏播控
+	a.audiobookPlaying = true
+	a.audiobookTrack = &AudiobookPlaybackInfo{
+		BookID:       book.BookID,
+		BookTitle:    book.Title,
+		Author:       book.Author,
+		CoverURL:     book.CoverURL,
+		ChapterID:    ch.ItemID,
+		ChapterTitle: ch.Title,
+		ChapterIndex: ch.Index,
+		Type:         "novel",
+	}
+	a.redraw()
+
+	if ch.PlayURL == "" {
+		a.toast = "正在获取 AI 朗读音源，请稍候..."
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+
+			intent, iErr := vcp.FetchAudiobookPlayIntent(ctx, book.BookID, ch.ItemID, 0)
+			if iErr != nil || intent == nil || intent.PlayURL == "" {
+				a.post(func() { a.toast = "该章节 AI 朗读音源暂未就绪" })
+				return
+			}
+
+			a.post(func() {
+				ch.PlayURL = intent.PlayURL
+				ch.KeyHex = intent.Encryption.KeyHex
+				ch.BackupURL = intent.CdnFallbackURL
+				a.playAudiobookTrack(AudiobookPlaybackInfo{
+					BookID:       book.BookID,
+					BookTitle:    book.Title,
+					Author:       book.Author,
+					CoverURL:     book.CoverURL,
+					ChapterID:    ch.ItemID,
+					ChapterTitle: ch.Title,
+					ChapterIndex: ch.Index,
+					Type:         "novel",
+					PlayURL:      ch.PlayURL,
+					KeyHex:       ch.KeyHex,
+					BackupURL:    ch.BackupURL,
+				}, 0)
+			})
+		}()
+		return
+	}
+
+	a.playAudiobookTrack(AudiobookPlaybackInfo{
+		BookID:       book.BookID,
+		BookTitle:    book.Title,
+		Author:       book.Author,
+		CoverURL:     book.CoverURL,
+		ChapterID:    ch.ItemID,
+		ChapterTitle: ch.Title,
+		ChapterIndex: ch.Index,
+		Type:         "novel",
+		PlayURL:      ch.PlayURL,
+		KeyHex:       ch.KeyHex,
+		BackupURL:    ch.BackupURL,
+	}, 0)
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,5 +156,88 @@ func TestNodeServiceColdStartReportsAgentFailure(t *testing.T) {
 	}
 	if s := panel.controller.Status(); s.SessionID != "" || s.LeaseID != "" {
 		t.Fatal("missing agent produced a sharing session")
+	}
+}
+
+
+// TestNodeServiceIdentityFlow verifies creation, DPAPI persistence and reset of self-sovereign identity on panel.
+func TestNodeServiceIdentityFlow(t *testing.T) {
+	a := newTestApp()
+	root := t.TempDir()
+	t.Setenv("FLASHMUSIC_NODE_STATE_ROOT", root)
+	p := a.getNodeService()
+	defer a.closeNodeService()
+
+	if p.activeIdentity != nil {
+		t.Fatalf("activeIdentity should initially be nil")
+	}
+
+	// 1. Weak password rejection
+	p.password = "123456"
+	a.createIdentityQuick(p)
+	if p.activeIdentity != nil || p.message == "" {
+		t.Fatalf("Weak password should be rejected")
+	}
+
+	// 2. Strong password creation
+	p.password = "FlashMusic2026Node!"
+	a.createIdentityQuick(p)
+	if p.activeIdentity == nil {
+		t.Fatalf("Identity should be created with strong password")
+	}
+	if !strings.HasPrefix(p.activeIdentity.Address, "0x") {
+		t.Errorf("Invalid address format: %s", p.activeIdentity.Address)
+	}
+	if p.username != p.activeIdentity.Address {
+		t.Errorf("Username not auto-populated with address: %s", p.username)
+	}
+
+	// 3. Clear identity
+	a.clearCurrentIdentity(p)
+	if p.activeIdentity != nil {
+		t.Errorf("Identity not cleared")
+	}
+	if p.username != "" {
+		t.Errorf("Username not cleared")
+	}
+}
+
+// TestNodeServiceGoodPaySettlementAndClaimUIFlow verifies end-to-end contribution settlement and on-chain claim.
+func TestNodeServiceGoodPaySettlementAndClaimUIFlow(t *testing.T) {
+	a := newTestApp()
+	root := t.TempDir()
+	t.Setenv("FLASHMUSIC_NODE_STATE_ROOT", root)
+	p := a.getNodeService()
+	defer a.closeNodeService()
+
+	// 1. Create Identity
+	p.password = "FlashMusic2026Node!"
+	a.createIdentityQuick(p)
+	if p.activeIdentity == nil {
+		t.Fatalf("identity creation failed")
+	}
+
+	// 2. Settle contribution
+	a.settleCurrentContribution(p)
+	if p.lastSettlement == nil || p.lastSettlement.XFBAwardedUnits <= 0 {
+		t.Fatalf("contribution settlement failed: %s", p.message)
+	}
+	if p.entitlementBalance == nil || p.entitlementBalance.RemainingUnits <= 0 {
+		t.Fatalf("balance not updated after settlement: %+v", p.entitlementBalance)
+	}
+	initialRemaining := p.entitlementBalance.RemainingUnits
+
+	// 3. Claim / Withdraw to chain
+	a.claimXFBToChain(p)
+	if p.lastClaimReceipt == nil || p.lastClaimReceipt.Status != "CONFIRMED" || !strings.HasPrefix(p.lastClaimReceipt.TxHash, "0x") {
+		t.Fatalf("claim to chain failed: %s", p.message)
+	}
+
+	// 4. Verify post-claim balance
+	if p.entitlementBalance.RemainingUnits != 0 {
+		t.Errorf("expected remaining units 0 after full claim, got %d", p.entitlementBalance.RemainingUnits)
+	}
+	if p.entitlementBalance.ClaimedUnits != initialRemaining {
+		t.Errorf("expected claimed units %d, got %d", initialRemaining, p.entitlementBalance.ClaimedUnits)
 	}
 }
