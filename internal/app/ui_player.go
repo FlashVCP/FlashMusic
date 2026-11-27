@@ -201,7 +201,7 @@ func (a *app) volumeButton(c *ui.Context, color ui.Color) {
 				QuadTo(cx, foot+arrow, cx+1.2, foot+arrow-1.2).LineTo(cx+arrow+1, foot)
 			p.StrokePath(edge, 0.5, pop.edge)
 		})
-		ui.Textf(c, "%d%%", int(a.volume*100+0.5)).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(a.pal.muted)
+		ui.Textf(c, "%d%%", int(a.volume*100+0.5)).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(a.pal.muted)
 		a.nativeVolumeSlider(c, pop)
 	})
 }
@@ -443,7 +443,7 @@ func (a *app) playerBar(c *ui.Context) {
 						}
 						ui.Box(c).Padding(1, 5, 1, 5).Radius(4).Background(badgeBg).
 							Border(0.8, badgeFg.Alpha(0.4)).Children(func() {
-							ui.Text(c, badgeLabel).FontSize(9).FontWeight(750).TextColor(badgeFg)
+							ui.Text(c, badgeLabel).FontSize(12).FontWeight(750).TextColor(badgeFg)
 						})
 					})
 					// What it is waiting on shows in place of the artists.
@@ -475,9 +475,9 @@ func (a *app) playerBar(c *ui.Context) {
 		ui.Column(c).Width(440).Shrink(1).MinWidth(300).Gap(0).AlignItems(ui.Stretch).Children(func() {
 			a.transport(c, p.text, p.muted, p.accent, 18)
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(-2, 0, 0, 0).Children(func() {
-				ui.Text(c, clock(pl.Position())).FontSize(10.5).FontFeatures("tnum").TextColor(p.faint).Width(34).TextAlign(ui.End)
+				ui.Text(c, clock(pl.Position())).FontSize(12).FontFeatures("tnum").TextColor(p.faint).Width(34).TextAlign(ui.End)
 				a.scrubber(c.Key("bar-scrub"), &a.barScrub, p.press, p.text.Alpha(0.75), 14, p.accent).Grow(1)
-				ui.Text(c, clock(pl.Duration())).FontSize(10.5).FontFeatures("tnum").TextColor(p.faint).Width(34)
+				ui.Text(c, clock(pl.Duration())).FontSize(12).FontFeatures("tnum").TextColor(p.faint).Width(34)
 			})
 		})
 
@@ -536,7 +536,7 @@ func (a *app) audiobookPlayerBar(c *ui.Context) {
 						}
 						ui.Box(c).Padding(1, 5, 1, 5).Radius(4).Background(badgeColor.Alpha(0.15)).
 							Border(0.8, badgeColor.Alpha(0.4)).Children(func() {
-							ui.Text(c, badgeText).FontSize(9).FontWeight(750).TextColor(badgeColor)
+							ui.Text(c, badgeText).FontSize(12).FontWeight(750).TextColor(badgeColor)
 						})
 					})
 					sub := fmt.Sprintf("《%s》 · %s", ab.BookTitle, ab.Author)
@@ -585,7 +585,7 @@ func (a *app) audiobookPlayerBar(c *ui.Context) {
 			curSec := a.audiobookCurrentSec
 			durSec := max(a.audiobookDurationSec, 1)
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(-2, 0, 0, 0).Children(func() {
-				ui.Text(c, clock(secs(curSec))).FontSize(10.5).FontFeatures("tnum").TextColor(p.faint).Width(34).TextAlign(ui.End)
+				ui.Text(c, clock(secs(curSec))).FontSize(12).FontFeatures("tnum").TextColor(p.faint).Width(34).TextAlign(ui.End)
 
 				// Slider
 				val := curSec
@@ -605,7 +605,7 @@ func (a *app) audiobookPlayerBar(c *ui.Context) {
 					painter.Fill(ui.Rect{X: knobX - 4, Y: knobY - 4, W: 8, H: 8}, white, 4)
 				})
 
-				ui.Text(c, clock(secs(durSec))).FontSize(10.5).FontFeatures("tnum").TextColor(p.faint).Width(34)
+				ui.Text(c, clock(secs(durSec))).FontSize(12).FontFeatures("tnum").TextColor(p.faint).Width(34)
 			})
 		})
 

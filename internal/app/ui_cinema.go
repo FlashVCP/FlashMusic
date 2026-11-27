@@ -35,7 +35,7 @@ func (a *app) cinemaPage(c *ui.Context) {
 				// 体验品质标识胶囊
 				ui.Box(c.Key("cinema-quality-badge")).Padding(3, 8, 3, 8).Radius(6).
 					Background(p.accent.Alpha(0.12)).Border(0.8, p.accent.Alpha(0.3)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "🎬 4K蓝光原画 · 全网热播专线").FontSize(11).FontWeight(650).TextColor(p.accent)
+					ui.Text(c, "🎬 4K蓝光原画 · 全网热播专线").FontSize(12).FontWeight(650).TextColor(p.accent)
 				})
 			})
 
@@ -145,7 +145,7 @@ func (a *app) cinemaPage(c *ui.Context) {
 		subTags := subTagsForCategory(s.category)
 		if len(subTags) > 0 {
 			ui.Row(c.Key("cinema-sub-tags")).Gap(6).AlignItems(ui.Center).Margin(0, 0, 16, 0).Children(func() {
-				ui.Text(c, "题材分类:").FontSize(11.5).TextColor(p.faint).Margin(0, 4, 0, 0)
+				ui.Text(c, "题材分类:").FontSize(12).TextColor(p.faint).Margin(0, 4, 0, 0)
 				for _, tag := range subTags {
 					tg := tag
 					isSel := s.subTag == tg || (s.subTag == "" && tg == "全部")
@@ -159,7 +159,7 @@ func (a *app) cinemaPage(c *ui.Context) {
 						fg = p.text
 					}
 					pill.Background(bg).TextColor(fg).Children(func() {
-						ui.Text(c, tg).FontSize(11.5)
+						ui.Text(c, tg).FontSize(12)
 					})
 					if pill.Clicked() {
 						if s.subTag != tg {
@@ -286,7 +286,7 @@ func (a *app) cinemaCard(c *ui.Context, item vcp.VodItem, rankNum int) {
 							rankBg = ui.RGB(234, 179, 8) // 季军金
 						}
 						ui.Box(c.Key("rank-badge")).Padding(2, 6, 2, 6).Radius(5).Background(rankBg).Children(func() {
-							ui.Text(c, rankLabel).FontSize(10).FontWeight(800).TextColor(ui.RGB(255, 255, 255))
+							ui.Text(c, rankLabel).FontSize(12).FontWeight(800).TextColor(ui.RGB(255, 255, 255))
 						})
 					} else {
 						ui.Spacer(c)
@@ -300,12 +300,12 @@ func (a *app) cinemaCard(c *ui.Context, item vcp.VodItem, rankNum int) {
 					if score != "" {
 						ui.Box(c.Key("score-badge")).Padding(2, 6, 2, 6).Radius(5).
 							Background(ui.RGBA(0, 0, 0, 160)).Children(func() {
-							ui.Text(c, "★ "+score).FontSize(10.5).FontWeight(750).TextColor(ui.RGB(251, 191, 36))
+							ui.Text(c, "★ "+score).FontSize(12).FontWeight(750).TextColor(ui.RGB(251, 191, 36))
 						})
 					} else if item.Badge != "" {
 						ui.Box(c.Key("item-badge")).Padding(2, 6, 2, 6).Radius(5).
 							Background(p.accent.Alpha(0.85)).Children(func() {
-							ui.Text(c, item.Badge).FontSize(10).FontWeight(700).TextColor(p.onAccent)
+							ui.Text(c, item.Badge).FontSize(12).FontWeight(700).TextColor(p.onAccent)
 						})
 					}
 				})
@@ -319,7 +319,7 @@ func (a *app) cinemaCard(c *ui.Context, item vcp.VodItem, rankNum int) {
 					ui.Row(c.Key("poster-bottom-bar")).FillWidth().Justify(ui.End).Padding(6).Children(func() {
 						ui.Box(c.Key("remarks-badge")).Padding(2, 6, 2, 6).Radius(4).
 							Background(ui.RGBA(15, 15, 18, 180)).Children(func() {
-							ui.Text(c, remarks).FontSize(10).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
+							ui.Text(c, remarks).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
 						})
 					})
 				}
@@ -355,7 +355,7 @@ func (a *app) cinemaCard(c *ui.Context, item vcp.VodItem, rankNum int) {
 			}
 			meta := strings.Join(metaParts, " · ")
 			if meta != "" {
-				ui.Text(c, meta).FontSize(11.5).TextColor(p.muted).MaxLines(1)
+				ui.Text(c, meta).FontSize(12).TextColor(p.muted).MaxLines(1)
 			}
 		})
 	})
@@ -388,7 +388,7 @@ func (a *app) cinemaLiveCard(c *ui.Context, ch vcp.LiveChannelItem) {
 					ui.Text(c, ch.Title).FontSize(14).FontWeight(700).TextColor(p.text).MaxLines(1)
 					if ch.Category != "" {
 						ui.Box(c).Padding(1, 5, 1, 5).Radius(4).Background(p.hover).Children(func() {
-							ui.Text(c, ch.Category).FontSize(9.5).TextColor(p.muted)
+							ui.Text(c, ch.Category).FontSize(12).TextColor(p.muted)
 						})
 					}
 				})
@@ -397,13 +397,13 @@ func (a *app) cinemaLiveCard(c *ui.Context, ch vcp.LiveChannelItem) {
 				if program == "" {
 					program = "高清电视直播中 · 即点即看"
 				}
-				ui.Text(c, program).FontSize(11.5).TextColor(p.muted).MaxLines(1)
+				ui.Text(c, program).FontSize(12).TextColor(p.muted).MaxLines(1)
 			})
 
 			// 绿色直播中状态指示
 			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 				ui.Box(c).Size(8, 8).Radius(4).Background(ui.RGB(34, 197, 94))
-				ui.Text(c, "直播").FontSize(11).FontWeight(650).TextColor(ui.RGB(34, 197, 94))
+				ui.Text(c, "直播").FontSize(12).FontWeight(650).TextColor(ui.RGB(34, 197, 94))
 			})
 		})
 	})
@@ -431,7 +431,7 @@ func (a *app) cinemaPlayerPage(c *ui.Context) {
 				})
 			}
 			ui.Row(c.Key("cinema-shortcuts-hint")).Grow(1).Justify(ui.End).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, "快捷键: [空格] 播/暂 · [←/→] 步进 · [长按] 2.0x · [V] 比例 · [F] 全屏").FontSize(11.5).TextColor(p.muted)
+				ui.Text(c, "快捷键: [空格] 播/暂 · [←/→] 步进 · [长按] 2.0x · [V] 比例 · [F] 全屏").FontSize(12).TextColor(p.muted)
 			})
 			a.cinemaButton(c.Key("cinema-fs-btn"), "⛶ 全屏影院", false).OnClick(func() {
 				a.setCinemaFullscreen(true)

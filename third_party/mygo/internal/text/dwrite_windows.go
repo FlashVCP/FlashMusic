@@ -336,9 +336,9 @@ func utf16z(s string) []uint16 {
 
 // dwGeneric are the families the generic families stand for, best first.
 var dwGeneric = map[string][]string{
-	"system-ui":  {"Segoe UI", "Tahoma", "Arial"},
-	"sans-serif": {"Segoe UI", "Arial"},
-	"serif":      {"Times New Roman", "Cambria", "Georgia"},
+	"system-ui":  {"Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "SimHei", "Tahoma", "Arial"},
+	"sans-serif": {"Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "SimHei", "Arial"},
+	"serif":      {"Times New Roman", "Cambria", "Georgia", "Songti SC", "SimSun"},
 	"monospace":  {"Cascadia Mono", "Consolas", "Courier New"},
 }
 
@@ -558,8 +558,24 @@ func (e *dwrite) fallback(list string) uintptr {
 	first := true
 	for _, f := range familyList(list) {
 		if g := generic(f); g != "" {
-			// The system's generic families fall back as the system does.
-			first = first && !slices.ContainsFunc(dwGeneric[g], e.hasSystem)
+			for _, name := range dwGeneric[g] {
+				if e.hasSystem(name) {
+					if first {
+						first = false
+						continue
+					}
+					already := false
+					for _, existing := range families {
+						if strings.EqualFold(existing.name, name) {
+							already = true
+							break
+						}
+					}
+					if !already {
+						families = append(families, family{name, false})
+					}
+				}
+			}
 			continue
 		}
 		var fam family
@@ -1002,8 +1018,9 @@ func (e *dwrite) settings() {
 	var kind uint32
 	procSystemParams.Call(spiGetFontSmoothing, 0, uintptr(unsafe.Pointer(&smooth)), 0)
 	procSystemParams.Call(spiGetFontSmoothingType, 0, uintptr(unsafe.Pointer(&kind)), 0)
-	e.aliased = smooth == 0 || call(e.params, paramsGetRenderingMode) == renderingModeAliased
-	e.clearType = !e.aliased && kind == feFontSmoothingClearType && geometry != pixelGeometryFlat
+	// Force anti-aliased smoothing for modern desktop GUI typography to prevent 1-bit jagged burrs
+	e.aliased = call(e.params, paramsGetRenderingMode) == renderingModeAliased
+	e.clearType = !e.aliased && geometry != pixelGeometryFlat
 }
 
 func (e *dwrite) textParams() (scene.TextParams, bool) {

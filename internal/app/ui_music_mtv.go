@@ -155,7 +155,7 @@ func (a *app) musicMtvPage(c *ui.Context) {
 
 			ui.Box(c).Padding(3, 8, 3, 8).Radius(6).Background(p.accent.Alpha(0.12)).
 				Border(1, p.accent.Alpha(0.25)).Children(func() {
-				ui.Text(c, "🎬 超清 MV · 原声大碟舞台 · 现场 Live").FontSize(11).FontWeight(600).TextColor(p.accent)
+				ui.Text(c, "🎬 超清 MV · 原声大碟舞台 · 现场 Live").FontSize(12).FontWeight(600).TextColor(p.accent)
 			})
 
 			ui.Spacer(c)
@@ -240,7 +240,7 @@ func (a *app) mtvCard(c *ui.Context, mv MTVItem) {
 					timeTag := fmt.Sprintf("%02d:%02d", durSec/60, durSec%60)
 					ui.Box(c).Absolute().Bottom(6).Right(6).Padding(2, 6, 2, 6).Radius(4).
 						Background(ui.RGB(0, 0, 0).Alpha(0.75)).Children(func() {
-						ui.Text(c, timeTag).FontSize(10.5).FontWeight(600).TextColor(white)
+						ui.Text(c, timeTag).FontSize(12).FontWeight(600).TextColor(white)
 					})
 				}
 			})
@@ -252,7 +252,7 @@ func (a *app) mtvCard(c *ui.Context, mv MTVItem) {
 					ui.Text(c, mv.Artist).FontSize(12).TextColor(p.muted).SingleLine()
 					ui.Spacer(c)
 					if mv.PlayCount > 0 {
-						ui.Text(c, fmt.Sprintf("▶ %d", mv.PlayCount)).FontSize(11).TextColor(p.faint)
+						ui.Text(c, fmt.Sprintf("▶ %d", mv.PlayCount)).FontSize(12).TextColor(p.faint)
 					}
 				})
 			})

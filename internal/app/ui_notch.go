@@ -462,9 +462,9 @@ func (n *notch) expanded(c *ui.Context, tr *netease.Track, open, left float32) {
 			n.levels(c, tr, 26, 22, 5)
 		})
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, clock(pl.Position())).FontSize(10.5).FontFeatures("tnum").TextColor(white.Alpha(0.5)).Width(30)
+			ui.Text(c, clock(pl.Position())).FontSize(12).FontFeatures("tnum").TextColor(white.Alpha(0.5)).Width(30)
 			a.scrubber(c.Key("notch-scrub"), &n.scrub, white.Alpha(0.18), white.Alpha(0.9), 14, ui.Color{}).Grow(1)
-			ui.Text(c, "-"+clock(pl.Duration()-pl.Position())).FontSize(10.5).FontFeatures("tnum").TextColor(white.Alpha(0.5)).Width(34).TextAlign(ui.End)
+			ui.Text(c, "-"+clock(pl.Duration()-pl.Position())).FontSize(12).FontFeatures("tnum").TextColor(white.Alpha(0.5)).Width(34).TextAlign(ui.End)
 		})
 		ui.Box(c).Margin(-6, 0, 0, 0).Children(func() {
 			a.transport(c, white, white.Alpha(0.4), white, 20)
@@ -488,7 +488,7 @@ func (n *notch) helloRow(c *ui.Context, shown, left float32) {
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, title).FontSize(13.5).FontWeight(700).SingleLine()
-			ui.Text(c, hint).FontSize(11.5).TextColor(white.Alpha(0.55)).SingleLine()
+			ui.Text(c, hint).FontSize(12).TextColor(white.Alpha(0.55)).SingleLine()
 		})
 		b := ui.ButtonBase(c.Key("keep")).Padding(6, 14).Radius(999).Background(a.pal.accent).FocusRing(false).Label("开启刘海播放器")
 		b.Children(func() { ui.Text(c, "开启").FontSize(12.5).FontWeight(600) })

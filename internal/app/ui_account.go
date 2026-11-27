@@ -239,7 +239,7 @@ func (a *app) loginDialog(c *ui.Context) {
 				}
 			})
 		})
-		ui.Text(c, "登录后，每日推荐与歌单将根据你的口味生成").FontSize(11.5).TextColor(p.faint).Margin(16, 0, 0, 0)
+		ui.Text(c, "登录后，每日推荐与歌单将根据你的口味生成").FontSize(12).TextColor(p.faint).Margin(16, 0, 0, 0)
 	})
 }
 
@@ -283,7 +283,7 @@ func (a *app) accountRow(c *ui.Context) {
 		if runtime.GOOS == "darwin" {
 			shortcut = "⌘,"
 		}
-		ui.Text(c, shortcut).FontSize(11.5).TextColor(p.faint)
+		ui.Text(c, shortcut).FontSize(12).TextColor(p.faint)
 	})
 	if b.Clicked() {
 		a.openSettings()
@@ -361,7 +361,7 @@ func (a *app) myPlaylists(c *ui.Context, title string, lists []netease.Playlist,
 			b.Background(p.hover)
 		}
 		b.Children(func() {
-			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.faint).Grow(1)
+			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(p.faint).Grow(1)
 			arrow := iconDown
 			if *collapsed {
 				arrow = iconForward

@@ -488,16 +488,16 @@ func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					if hero.Category != "" {
 						ui.Box(c).Padding(3, 8, 3, 8).Radius(4).Background(p.hover).Children(func() {
-							ui.Text(c, hero.Category).FontSize(11.5).TextColor(p.text)
+							ui.Text(c, hero.Category).FontSize(12).TextColor(p.text)
 						})
 					}
 					if label := dramaCatalogEpisodeLabel(hero); label != "" {
 						ui.Box(c).Padding(3, 8, 3, 8).Radius(4).Background(p.bg).Border(1, p.hairline).Children(func() {
-							ui.Text(c, label).FontSize(11.5).TextColor(p.muted)
+							ui.Text(c, label).FontSize(12).TextColor(p.muted)
 						})
 					}
 					ui.Box(c).Padding(3, 8, 3, 8).Radius(4).Background(p.press).Children(func() {
-						ui.Text(c, hero.Origin.OriginLabel()).FontSize(11).FontWeight(600).TextColor(p.accent)
+						ui.Text(c, hero.Origin.OriginLabel()).FontSize(12).FontWeight(600).TextColor(p.accent)
 					})
 				})
 
@@ -561,13 +561,13 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 			ui.Row(c).Absolute().Top(7).Left(7).Right(7).AlignItems(ui.Center).Children(func() {
 				if drama.RankingPosition > 0 {
 					ui.Box(c).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
-						ui.Text(c, fmt.Sprintf("第 %d 名", drama.RankingPosition)).FontSize(10).FontWeight(600).TextColor(white)
+						ui.Text(c, fmt.Sprintf("第 %d 名", drama.RankingPosition)).FontSize(12).FontWeight(600).TextColor(white)
 					})
 				}
 				ui.Spacer(c)
 				if label := dramaCatalogEpisodeLabel(drama); label != "" {
 					ui.Box(c).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
-						ui.Text(c, label).FontSize(10).FontWeight(600).TextColor(white)
+						ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(white)
 					})
 				}
 			})
@@ -603,11 +603,11 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 					if drama.PlayCount > 0 {
 						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 							ui.Icon(c, iconPlay).Size(10, 10).TextColor(white.Alpha(0.9))
-							ui.Text(c, formatViews(drama.PlayCount)).FontSize(10.5).FontWeight(600).TextColor(white)
+							ui.Text(c, formatViews(drama.PlayCount)).FontSize(12).FontWeight(600).TextColor(white)
 						})
 					}
 					ui.Spacer(c)
-					ui.Text(c, drama.Origin.OriginLabel()).FontSize(10).FontWeight(500).TextColor(white.Alpha(0.75))
+					ui.Text(c, drama.Origin.OriginLabel()).FontSize(12).FontWeight(500).TextColor(white.Alpha(0.75))
 				})
 			})
 		})
@@ -623,7 +623,7 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			if drama.Category != "" {
 				ui.Box(c).Padding(1, 5).Radius(4).Background(p.hover).Children(func() {
-					ui.Text(c, drama.Category).FontSize(10.5).FontWeight(600).TextColor(p.accent)
+					ui.Text(c, drama.Category).FontSize(12).FontWeight(600).TextColor(p.accent)
 				})
 			}
 			desc := drama.Description
@@ -631,7 +631,7 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 				desc = drama.Tags[0]
 			}
 			if desc != "" {
-				ui.Text(c, desc).FontSize(11.5).TextColor(p.muted).SingleLine().Grow(1).Shrink(1)
+				ui.Text(c, desc).FontSize(12).TextColor(p.muted).SingleLine().Grow(1).Shrink(1)
 			}
 		})
 	})
@@ -680,7 +680,7 @@ func (a *app) dramaTheater(c *ui.Context) {
 				if drama.EpisodeCount > 0 {
 					label += fmt.Sprintf(" / 共 %d 集", drama.EpisodeCount)
 				}
-				ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(p.accent)
+				ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(p.accent)
 			})
 
 			ui.Spacer(c)
@@ -712,7 +712,7 @@ func (a *app) dramaTheater(c *ui.Context) {
 					wsTab.Background(ui.RGBA(0, 0, 0, 0)).TextColor(p.muted)
 				}
 				wsTab.Children(func() {
-					ui.Text(c, "🖥️ 16:9 影院大屏").FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[a.dramaWidescreenMode])
+					ui.Text(c, "🖥️ 16:9 影院大屏").FontSize(12).FontWeight(map[bool]int{true: 700, false: 500}[a.dramaWidescreenMode])
 				})
 				if wsTab.Clicked() {
 					a.dramaWidescreenMode = true
@@ -727,7 +727,7 @@ func (a *app) dramaTheater(c *ui.Context) {
 					ptTab.Background(ui.RGBA(0, 0, 0, 0)).TextColor(p.muted)
 				}
 				ptTab.Children(func() {
-					ui.Text(c, "📱 9:16 手机微窗").FontSize(11.5).FontWeight(map[bool]int{true: 700, false: 500}[!a.dramaWidescreenMode])
+					ui.Text(c, "📱 9:16 手机微窗").FontSize(12).FontWeight(map[bool]int{true: 700, false: 500}[!a.dramaWidescreenMode])
 				})
 				if ptTab.Clicked() {
 					a.dramaWidescreenMode = false
@@ -827,17 +827,17 @@ func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, curren
 						ui.Text(c, drama.Title).FontSize(16).FontWeight(700).TextColor(p.text)
 						if drama.Category != "" {
 							ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.hover).Children(func() {
-								ui.Text(c, drama.Category).FontSize(11).TextColor(p.accent)
+								ui.Text(c, drama.Category).FontSize(12).TextColor(p.accent)
 							})
 						}
 						for _, t := range drama.Tags {
 							ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.bg).Border(1, p.hairline).Children(func() {
-								ui.Text(c, t).FontSize(10.5).TextColor(p.muted)
+								ui.Text(c, t).FontSize(12).TextColor(p.muted)
 							})
 						}
 						ui.Spacer(c)
 						ui.Text(c, fmt.Sprintf("🔥 热度 %s · 点赞 %s", formatViews(drama.PlayCount), formatViews(drama.LikeCount))).
-							FontSize(11.5).TextColor(p.faint)
+							FontSize(12).TextColor(p.faint)
 					})
 					ui.Text(c, drama.Description).FontSize(12.5).TextColor(p.muted)
 				})
@@ -882,7 +882,7 @@ func (a *app) dramaPortraitTheater(c *ui.Context, drama *vcp.DramaItem, currentE
 								ui.Icon(c, iconPlay).Size(26, 26).TextColor(p.onAccent)
 							})
 							ui.Text(c, fmt.Sprintf("第 %d 集", currentEpNum)).FontSize(15).FontWeight(600).TextColor(white)
-							ui.Text(c, "9:16 沉浸竖屏 · 点击立即开播").FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.85))
+							ui.Text(c, "9:16 沉浸竖屏 · 点击立即开播").FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.85))
 						})
 					})
 					if overlay.Clicked() {
@@ -933,7 +933,7 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 				autoBtn := ui.ButtonBase(c.Key("toggle-auto-next")).Height(24).PaddingX(8).Radius(12).
 					Background(autoBg).Border(1, autoBorder).Center().FocusRing(false)
 				autoBtn.Children(func() {
-					ui.Text(c, autoLabel).FontSize(10.5).FontWeight(600).TextColor(autoText)
+					ui.Text(c, autoLabel).FontSize(12).FontWeight(600).TextColor(autoText)
 				})
 				if autoBtn.Clicked() {
 					a.dramaAutoNext = !a.dramaAutoNext
@@ -1007,7 +1007,7 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 							}
 							tabBtn.Background(tBg)
 							tabBtn.Children(func() {
-								ui.Text(c, label).FontSize(11).FontWeight(tWeight).TextColor(tText)
+								ui.Text(c, label).FontSize(12).FontWeight(tWeight).TextColor(tText)
 							})
 
 							if tabBtn.Clicked() {
@@ -1043,17 +1043,17 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 			endEp := min(startEp+pageSize, totalEp)
 			ui.Row(c).AlignItems(ui.Center).Padding(0, 2, 0, 2).Children(func() {
 				ui.Text(c, fmt.Sprintf("分集范围: 第 %d - %d 集", startEp+1, endEp)).
-					FontSize(11).TextColor(p.faint)
+					FontSize(12).TextColor(p.faint)
 				ui.Spacer(c)
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
 						ui.Box(c).Size(4, 4).Radius(2).Background(ui.Hex("#10b981"))
-						ui.Text(c, "已看").FontSize(10).TextColor(p.muted)
+						ui.Text(c, "已看").FontSize(12).TextColor(p.muted)
 					})
 					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 						ui.Box(c).Size(6, 6).Radius(3).Background(p.accent)
 						ui.Text(c, fmt.Sprintf("正在播放: 第 %d 集", currentEpNum)).
-							FontSize(11).FontWeight(600).TextColor(p.accent)
+							FontSize(12).FontWeight(600).TextColor(p.accent)
 					})
 				})
 			})

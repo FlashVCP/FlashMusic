@@ -144,7 +144,7 @@ func (a *app) algerPlaylistCard(c *ui.Context, pl *netease.Playlist) {
 				if pl.PlayCount > 0 {
 					ui.Box(c).Absolute().Top(6).Left(6).Padding(2, 5, 2, 5).Radius(4).
 						Background(ui.RGB(0, 0, 0).Alpha(0.6)).Children(func() {
-						ui.Text(c, formatPlayCount(int64(pl.PlayCount))).FontSize(9.5).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
+						ui.Text(c, formatPlayCount(int64(pl.PlayCount))).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
 					})
 				}
 

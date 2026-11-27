@@ -196,7 +196,7 @@ func (a *app) audiobookPage(c *ui.Context) {
 
 				ui.Box(c).Padding(2, 8, 2, 8).Radius(6).Background(navColorAudio.Alpha(0.12)).
 					Border(1, navColorAudio.Alpha(0.25)).Children(func() {
-					ui.Text(c, "📻 点击卡片立即起播 · 选集演播 · 追更书架").FontSize(11).FontWeight(600).TextColor(navColorAudio)
+					ui.Text(c, "📻 点击卡片立即起播 · 选集演播 · 追更书架").FontSize(12).FontWeight(600).TextColor(navColorAudio)
 				})
 
 				ui.Spacer(c)
@@ -323,7 +323,7 @@ func (a *app) audiobookShelfCard(c *ui.Context, book BookshelfItem) {
 					// 书架微标
 					ui.Box(c).Absolute().Top(6).Right(6).Padding(2, 5, 2, 5).Radius(4).
 						Background(navColorAudio).Children(func() {
-						ui.Text(c, "在书架").FontSize(9).FontWeight(700).TextColor(p.onAccent)
+						ui.Text(c, "在书架").FontSize(12).FontWeight(700).TextColor(p.onAccent)
 					})
 				})
 
@@ -338,7 +338,7 @@ func (a *app) audiobookShelfCard(c *ui.Context, book BookshelfItem) {
 						progText = "已听到 " + book.LastChapter
 					}
 					ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(navColorAudio.Alpha(0.12)).Children(func() {
-						ui.Text(c, progText).FontSize(11).FontWeight(600).TextColor(navColorAudio).MaxLines(1)
+						ui.Text(c, progText).FontSize(12).FontWeight(600).TextColor(navColorAudio).MaxLines(1)
 					})
 
 					ui.Spacer(c)
@@ -347,7 +347,7 @@ func (a *app) audiobookShelfCard(c *ui.Context, book BookshelfItem) {
 					playBtn := ui.ButtonBase(c.Key("continue-play-" + book.BookID)).Height(28).PaddingX(12).Radius(14).
 						Background(navColorAudio).AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
 					playBtn.Children(func() {
-						ui.Text(c, "▶ 继续收听").FontSize(11.5).FontWeight(600).TextColor(p.onAccent)
+						ui.Text(c, "▶ 继续收听").FontSize(12).FontWeight(600).TextColor(p.onAccent)
 					})
 					if playBtn.Clicked() {
 						item := AudiobookItem{BookID: book.BookID, Title: book.Title, Author: book.Author, CoverURL: book.CoverURL, Category: book.Category}
@@ -396,14 +396,14 @@ func (a *app) audiobookDrawer(c *ui.Context, top, bottom float32) {
 				ui.Column(c).Grow(1).Justify(ui.Center).Gap(3).Children(func() {
 					ui.Text(c, book.Title).FontSize(13.5).FontWeight(700).TextColor(p.text).MaxLines(1)
 					ui.Text(c, "演播："+book.Author).FontSize(12).TextColor(p.muted).MaxLines(1)
-					ui.Text(c, fmt.Sprintf("共 %d 回 · 连载中", max(len(a.audiobookChapters), 100))).FontSize(11).TextColor(p.faint)
+					ui.Text(c, fmt.Sprintf("共 %d 回 · 连载中", max(len(a.audiobookChapters), 100))).FontSize(12).TextColor(p.faint)
 				})
 			})
 
 			// 选集表头与快速分段
 			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Margin(4, 0, 4, 0).Children(func() {
 				ui.Text(c, fmt.Sprintf("章节选集 (%d)", len(a.audiobookChapters))).FontSize(13).FontWeight(650).TextColor(p.text)
-				ui.Text(c, "点击即刻换集").FontSize(11).TextColor(p.faint)
+				ui.Text(c, "点击即刻换集").FontSize(12).TextColor(p.faint)
 			})
 
 			// 超长章节快速分段选择器 (1-50集, 51-100集...)
@@ -432,7 +432,7 @@ func (a *app) audiobookDrawer(c *ui.Context, top, bottom float32) {
 							}
 							btn.Background(bg).Border(1, borderCol)
 							btn.Children(func() {
-								ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(textCol)
+								ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(textCol)
 							})
 							if btn.Clicked() {
 								a.audiobookSegmentIdx = segIdx
@@ -525,7 +525,7 @@ func (a *app) audiobookCard(c *ui.Context, book AudiobookItem) {
 					favBtn := ui.ButtonBase(c.Key("ab-fav-btn-" + book.BookID)).Absolute().Top(6).Right(6).
 						Padding(2, 6, 2, 6).Radius(4).Background(favBg).FocusRing(false)
 					favBtn.Children(func() {
-						ui.Text(c, favText).FontSize(9).FontWeight(700).TextColor(favCol)
+						ui.Text(c, favText).FontSize(12).FontWeight(700).TextColor(favCol)
 					})
 					if favBtn.Clicked() {
 						item := BookshelfItem{
@@ -553,22 +553,22 @@ func (a *app) audiobookCard(c *ui.Context, book AudiobookItem) {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 						if book.Score != "" {
 							ui.Box(c).Padding(1, 4, 1, 4).Radius(4).Background(ui.RGB(255, 160, 20).Alpha(0.2)).Children(func() {
-								ui.Text(c, "★ "+book.Score).FontSize(10.5).FontWeight(700).TextColor(ui.RGB(255, 170, 30))
+								ui.Text(c, "★ "+book.Score).FontSize(12).FontWeight(700).TextColor(ui.RGB(255, 170, 30))
 							})
 						}
 						ui.Box(c).Padding(1, 4, 1, 4).Radius(4).Background(p.press).Children(func() {
-							ui.Text(c, book.Category).FontSize(10.5).TextColor(p.accent)
+							ui.Text(c, book.Category).FontSize(12).TextColor(p.accent)
 						})
 					})
 
 					if book.ListenCount > 0 {
-						ui.Text(c, fmt.Sprintf("🎧 %d 人在听", book.ListenCount)).FontSize(11).TextColor(p.faint)
+						ui.Text(c, fmt.Sprintf("🎧 %d 人在听", book.ListenCount)).FontSize(12).TextColor(p.faint)
 					}
 
 					// 上次收听进度
 					if hasProg {
 						ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(navColorAudio.Alpha(0.12)).Children(func() {
-							ui.Text(c, "上次听到 "+lastCh).FontSize(10.5).FontWeight(600).TextColor(navColorAudio).MaxLines(1)
+							ui.Text(c, "上次听到 "+lastCh).FontSize(12).FontWeight(600).TextColor(navColorAudio).MaxLines(1)
 						})
 					}
 				})
@@ -576,7 +576,7 @@ func (a *app) audiobookCard(c *ui.Context, book AudiobookItem) {
 
 			// 简介截取
 			if book.Abstract != "" {
-				ui.Text(c, book.Abstract).FontSize(11.5).TextColor(p.faint).MaxLines(2)
+				ui.Text(c, book.Abstract).FontSize(12).TextColor(p.faint).MaxLines(2)
 			}
 		})
 	})

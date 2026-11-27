@@ -191,7 +191,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Text(c, "节点服务").FontSize(22).FontWeight(800).TextColor(pal.text)
 					ui.Box(c).Padding(2, 7, 2, 7).Radius(6).Background(pal.hover).Border(1, pal.hairline).Children(func() {
-						ui.Text(c, "v0.2.0 DePIN").FontSize(10.5).FontWeight(600).TextColor(pal.accent)
+						ui.Text(c, "v0.2.0 DePIN").FontSize(12).FontWeight(600).TextColor(pal.accent)
 					})
 				})
 				ui.Text(c, "去中心化主权节点驾驶舱 · 流量贡献实时结算与资产上链中枢").FontSize(12).TextColor(pal.muted)
@@ -208,7 +208,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 						txtCol = pal.text
 					}
 					ui.Box(c).Padding(5, 12, 5, 12).Radius(16).Background(bg).Children(func() {
-						ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(txtCol)
+						ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(txtCol)
 					})
 				}
 				pillBtn("节点总览", true)
@@ -227,7 +227,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 				if p.showAdvancedConfig {
 					label = "收起配置 ˄"
 				}
-				ui.Text(c, label).FontSize(11.5).TextColor(pal.text)
+				ui.Text(c, label).FontSize(12).TextColor(pal.text)
 			})
 			if advBtn.Clicked() {
 				p.showAdvancedConfig = !p.showAdvancedConfig
@@ -271,7 +271,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 							ui.Text(c, "业务供给能力").FontSize(12.5).FontWeight(600).TextColor(pal.text)
 							ui.Box(c).Background(ui.RGBA(16, 185, 129, 25)).Radius(4).Padding(2, 6, 2, 6).Children(func() {
-								ui.Text(c, "双擎自适应模式").FontSize(11).TextColor(ui.RGBA(5, 150, 105, 255)).FontWeight(600)
+								ui.Text(c, "双擎自适应模式").FontSize(12).TextColor(ui.RGBA(5, 150, 105, 255)).FontWeight(600)
 							})
 						})
 						ui.Row(c).Wrap().Gap(14).Children(func() {
@@ -298,7 +298,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							}
 						})
 						ui.Text(c, "系统默认全开双重业务：基础环境跑满分片缓存；若网络 NAT 穿透良好自动叠加实时媒体中继，获得双重收益。").
-							FontSize(11).TextColor(pal.muted)
+							FontSize(12).TextColor(pal.muted)
 					})
 				})
 				if media {
@@ -352,7 +352,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 									badgeTxt = "● SHARING"
 								}
 								ui.Box(c).Padding(2, 7, 2, 7).Radius(10).Background(badgeBg).Border(1, pal.hairline).Children(func() {
-									ui.Text(c, badgeTxt).FontSize(10).FontWeight(700).TextColor(pal.accent)
+									ui.Text(c, badgeTxt).FontSize(12).FontWeight(700).TextColor(pal.accent)
 								})
 							})
 
@@ -360,7 +360,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 								tagPill := func(lbl string) {
 									ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(pal.hover).Children(func() {
-										ui.Text(c, lbl).FontSize(10).TextColor(pal.muted)
+										ui.Text(c, lbl).FontSize(12).TextColor(pal.muted)
 									})
 								}
 								tagPill("Web3 DePIN")
@@ -376,14 +376,14 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 										shortAddr = shortAddr[:10] + "..." + shortAddr[len(shortAddr)-8:]
 									}
 									ui.Column(c).Gap(2).Children(func() {
-										ui.Text(c, "节点地址 (Address)").FontSize(10).TextColor(pal.muted)
+										ui.Text(c, "节点地址 (Address)").FontSize(12).TextColor(pal.muted)
 										ui.Text(c, shortAddr).FontSize(12.5).FontWeight(700).TextColor(pal.text).Selectable()
 									})
 									ui.Spacer(c)
 									copyBtn := ui.ButtonBase(c.Key("copy-card-addr-btn")).Padding(3, 8, 3, 8).
 										Radius(6).Background(pal.card).Border(1, pal.hairline).Label("复制完整地址")
 									copyBtn.Children(func() {
-										ui.Text(c, "复制").FontSize(11).TextColor(pal.text)
+										ui.Text(c, "复制").FontSize(12).TextColor(pal.text)
 									})
 									if copyBtn.Clicked() {
 										_ = copyText(p.activeIdentity.Address)
@@ -395,9 +395,9 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							// 纤细优雅健康度进度条 (对齐截图中的绿细条)
 							ui.Column(c).Gap(3).Children(func() {
 								ui.Row(c).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, "节点健康度 / 在线配额").FontSize(10).TextColor(pal.muted)
+									ui.Text(c, "节点健康度 / 在线配额").FontSize(12).TextColor(pal.muted)
 									ui.Spacer(c)
-									ui.Text(c, "100%").FontSize(10.5).FontWeight(700).TextColor(pal.accent)
+									ui.Text(c, "100%").FontSize(12).FontWeight(700).TextColor(pal.accent)
 								})
 								ui.Box(c).Height(4).Radius(2).Background(pal.hover).Children(func() {
 									ui.Box(c).Width(344).Height(4).Radius(2).Background(pal.accent)
@@ -409,8 +409,8 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 								miniMetric := func(label, val string) {
 									ui.Box(c).Grow(1).Padding(6, 6, 6, 6).Radius(6).Background(pal.hover).Children(func() {
 										ui.Column(c).Gap(2).Children(func() {
-											ui.Text(c, label).FontSize(9.5).TextColor(pal.muted)
-											ui.Text(c, val).FontSize(11.5).FontWeight(700).TextColor(pal.text)
+											ui.Text(c, label).FontSize(12).TextColor(pal.muted)
+											ui.Text(c, val).FontSize(12).FontWeight(700).TextColor(pal.text)
 										})
 									})
 								}
@@ -440,7 +440,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 
 							// 防丢温馨提示
 							ui.Text(c, "⚠️ 桌面文件容易被系统清理误删，建议点击【另存为...】备份到移动硬盘，并点击【备份私钥】抄写离线私钥。").
-								FontSize(11).TextColor(pal.muted).LineHeight(1.4)
+								FontSize(12).TextColor(pal.muted).LineHeight(1.4)
 						})
 					})
 				}
@@ -460,7 +460,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							})
 							ui.Spacer(c)
 							ui.Box(c).Padding(2, 7, 2, 7).Radius(10).Background(pal.hover).Border(1, pal.hairline).Children(func() {
-								ui.Text(c, "XFB VAULT").FontSize(10).FontWeight(700).TextColor(ui.RGBA(217, 119, 6, 255))
+								ui.Text(c, "XFB VAULT").FontSize(12).FontWeight(700).TextColor(ui.RGBA(217, 119, 6, 255))
 							})
 						})
 
@@ -468,14 +468,14 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							tagPill := func(lbl string) {
 								ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(pal.hover).Children(func() {
-									ui.Text(c, lbl).FontSize(10).TextColor(pal.muted)
+									ui.Text(c, lbl).FontSize(12).TextColor(pal.muted)
 								})
 							}
 							tagPill("流量自动结算")
 							tagPill("链上实时出块")
 							tagPill("零Gas费清算")
 							ui.Spacer(c)
-							ui.Text(c, "流量贡献自动结算 · 原生账本核销与一键提币上链").FontSize(10.5).TextColor(pal.muted)
+							ui.Text(c, "流量贡献自动结算 · 原生账本核销与一键提币上链").FontSize(12).TextColor(pal.muted)
 						})
 
 						balStr := "0.0000 XFB"
@@ -494,7 +494,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 									Background(pal.hover).Border(1, pal.hairline)
 								box.Children(func() {
 									ui.Column(c).Gap(2).Children(func() {
-										ui.Text(c, label).FontSize(10.5).TextColor(pal.muted)
+										ui.Text(c, label).FontSize(12).TextColor(pal.muted)
 										valTxt := ui.Text(c, value).FontSize(16).FontWeight(800).Selectable()
 										if isAccent {
 											valTxt.TextColor(pal.accent)
@@ -590,7 +590,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							{"会话 ID", status.SessionID}, {"租约 ID", status.LeaseID},
 						} {
 							if item.value != "" {
-								ui.Text(c, item.label+"  "+item.value).FontSize(11.5).TextColor(pal.muted).Selectable()
+								ui.Text(c, item.label+"  "+item.value).FontSize(12).TextColor(pal.muted).Selectable()
 							}
 						}
 
@@ -890,14 +890,14 @@ func (a *app) identityCardModal(c *ui.Context, p *nodeServicePanel) {
 			if p.activeIdentity != nil {
 				ui.Column(c.Key("modal-addr-card")).Padding(12, 14, 12, 14).Radius(10).
 					Background(pal.hover).Border(1, pal.hairline).Gap(4).Children(func() {
-					ui.Text(c, "您的专属节点公钥地址 (Ethereum-Compatible)").FontSize(11).TextColor(pal.muted)
+					ui.Text(c, "您的专属节点公钥地址 (Ethereum-Compatible)").FontSize(12).TextColor(pal.muted)
 					ui.Row(c).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, p.activeIdentity.Address).FontSize(13).FontWeight(700).TextColor(pal.text).Selectable()
 						ui.Spacer(c)
 						copyBtn := ui.ButtonBase(c.Key("modal-copy-btn")).Padding(3, 8, 3, 8).Radius(6).
 							Background(pal.card).Border(1, pal.hairline).Label("复制地址")
 						copyBtn.Children(func() {
-							ui.Text(c, "复制").FontSize(11).TextColor(pal.text)
+							ui.Text(c, "复制").FontSize(12).TextColor(pal.text)
 						})
 						if copyBtn.Clicked() {
 							_ = copyText(p.activeIdentity.Address)
@@ -911,7 +911,7 @@ func (a *app) identityCardModal(c *ui.Context, p *nodeServicePanel) {
 			ui.Column(c.Key("modal-desktop-card")).Padding(12, 14, 12, 14).Radius(10).
 				Background(pal.hover).Border(1, pal.hairline).Gap(8).Children(func() {
 				ui.Column(c).Gap(2).Children(func() {
-					ui.Text(c, "加密身份卡 (PNG) 已安全保存至：").FontSize(11).TextColor(pal.muted)
+					ui.Text(c, "加密身份卡 (PNG) 已安全保存至：").FontSize(12).TextColor(pal.muted)
 					ui.Text(c, p.identityExportPath).FontSize(12).FontWeight(600).TextColor(pal.accent).Selectable()
 				})
 				ui.Row(c.Key("modal-file-ops")).Gap(8).Children(func() {
@@ -921,7 +921,7 @@ func (a *app) identityCardModal(c *ui.Context, p *nodeServicePanel) {
 						OnClick(func() { a.saveIdentityCardAs(p) })
 				})
 				ui.Text(c, "💡 桌面文件极易误删，强烈建议点击【另存到其他位置...】备份至安全目录或 U 盘。").
-					FontSize(11).TextColor(pal.muted).LineHeight(1.4)
+					FontSize(12).TextColor(pal.muted).LineHeight(1.4)
 			})
 
 			// 完成按钮
@@ -1008,7 +1008,7 @@ func (a *app) backupPrivateKeyModal(c *ui.Context, p *nodeServicePanel) {
 							copyMnemonicBtn := ui.ButtonBase(c.Key("copy-mnemonic-btn")).Padding(3, 8, 3, 8).Radius(6).
 								Background(pal.card).Border(1, pal.hairline).Label("复制助记词")
 							copyMnemonicBtn.Children(func() {
-								ui.Text(c, "复制助记词").FontSize(11).TextColor(pal.text)
+								ui.Text(c, "复制助记词").FontSize(12).TextColor(pal.text)
 							})
 							if copyMnemonicBtn.Clicked() {
 								_ = copyText(p.activeIdentity.Mnemonic)
@@ -1028,7 +1028,7 @@ func (a *app) backupPrivateKeyModal(c *ui.Context, p *nodeServicePanel) {
 						copyPrivBtn := ui.ButtonBase(c.Key("copy-privhex-btn")).Padding(3, 8, 3, 8).Radius(6).
 							Background(pal.card).Border(1, pal.hairline).Label("复制私钥")
 						copyPrivBtn.Children(func() {
-							ui.Text(c, "复制私钥").FontSize(11).TextColor(pal.text)
+							ui.Text(c, "复制私钥").FontSize(12).TextColor(pal.text)
 						})
 						if copyPrivBtn.Clicked() {
 							_ = copyText(privHex)
@@ -1041,7 +1041,7 @@ func (a *app) backupPrivateKeyModal(c *ui.Context, p *nodeServicePanel) {
 				// 严正安全警告
 				ui.Box(c).Padding(10, 12, 10, 12).Radius(8).Background(pal.hover).Border(1, pal.hairline).Children(func() {
 					ui.Text(c, "⚠️ 警告：切勿将私钥或助记词透露给任何人！任何人拥有该私钥均可转走您名下的所有 XFB 资产。建议使用纸笔离线抄写并存放在保险箱中。").
-						FontSize(11.5).TextColor(pal.accent).LineHeight(1.4)
+						FontSize(12).TextColor(pal.accent).LineHeight(1.4)
 				})
 
 				ui.Row(c).Justify(ui.End).Margin(4, 0, 0, 0).Children(func() {

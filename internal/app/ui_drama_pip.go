@@ -37,7 +37,7 @@ func (a *app) dramaFloatingMiniPlayer(c *ui.Context) {
 			Background(ui.RGBA(15, 23, 42, 0.88)).Children(func() {
 			// 左侧：剧名与集数微标
 			ui.Text(c, fmt.Sprintf("《%s》第%d集", dramaTitle, currentEpNum)).
-				FontSize(11).FontWeight(600).TextColor(white).MaxLines(1)
+				FontSize(12).FontWeight(600).TextColor(white).MaxLines(1)
 
 			ui.Spacer(c)
 
@@ -45,7 +45,7 @@ func (a *app) dramaFloatingMiniPlayer(c *ui.Context) {
 			restoreBtn := ui.ButtonBase(c.Key("pip-restore-btn")).Height(24).PaddingX(8).Radius(12).
 				Background(p.accent).AlignItems(ui.Center).FocusRing(false)
 			restoreBtn.Children(func() {
-				ui.Text(c, "⛶ 还原").FontSize(11).FontWeight(700).TextColor(p.onAccent)
+				ui.Text(c, "⛶ 还原").FontSize(12).FontWeight(700).TextColor(p.onAccent)
 			})
 			if restoreBtn.Clicked() {
 				a.dramaMiniPiP = false
@@ -58,7 +58,7 @@ func (a *app) dramaFloatingMiniPlayer(c *ui.Context) {
 			closeBtn := ui.ButtonBase(c.Key("pip-close-btn")).Size(22, 22).Radius(11).
 				Background(ui.RGBA(255, 255, 255, 0.18)).Center().FocusRing(false)
 			closeBtn.Children(func() {
-				ui.Text(c, "✕").FontSize(11).FontWeight(700).TextColor(white)
+				ui.Text(c, "✕").FontSize(12).FontWeight(700).TextColor(white)
 			})
 			if closeBtn.Clicked() {
 				a.dramaMiniPiP = false

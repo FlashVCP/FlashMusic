@@ -10,6 +10,18 @@ import (
 	"netease-music-mygo/internal/player"
 )
 
+// Typography scale constants for clear, burr-free, and accessible text hierarchy.
+// Every UI label adheres to standard typography scales; no text falls below 12px.
+const (
+	FontCaption     float32 = 12.0 // Badges, timestamps, small tags, secondary units (minimum allowed)
+	FontBodySmall   float32 = 13.0 // Secondary lists, small metadata, form descriptions
+	FontBody        float32 = 14.0 // Standard body text, main songs list, novel reading, input labels
+	FontTitleSmall  float32 = 15.0 // Drawer category subtitles, tab labels
+	FontTitle       float32 = 16.0 // Card headers, section titles, modal headers
+	FontPageTitle   float32 = 20.0 // Main page headers (e.g. 节点服务, 精选歌单)
+	FontHeaderLarge float32 = 24.0 // Hero headlines, key metric numbers
+)
+
 // palette holds the app's colors, for the light and the dark appearance.
 type palette struct {
 	dark      bool

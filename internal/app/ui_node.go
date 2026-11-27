@@ -107,7 +107,7 @@ func (a *app) nodeMetricCard(c *ui.Context, label, val, sub string, icon *ui.SVG
 				ui.Icon(c, icon).Size(16, 16).TextColor(iconColor)
 			})
 			ui.Text(c, val).FontSize(20).FontWeight(700).TextColor(p.text)
-			ui.Text(c, sub).FontSize(11).TextColor(p.faint)
+			ui.Text(c, sub).FontSize(12).TextColor(p.faint)
 		})
 	})
 }
@@ -230,7 +230,7 @@ func (a *app) nodeSharingTab(c *ui.Context) {
 							ui.Column(c).Gap(3).Children(func() {
 								ui.Text(c, preset.label).FontSize(13).FontWeight(700).
 									TextColor(map[bool]ui.Color{true: p.accent, false: p.text}[active])
-								ui.Text(c, preset.desc).FontSize(11).TextColor(p.faint)
+								ui.Text(c, preset.desc).FontSize(12).TextColor(p.faint)
 							})
 						})
 
@@ -373,7 +373,7 @@ func (a *app) nodeAssetsTab(c *ui.Context) {
 								ui.Column(c).Gap(2).Children(func() {
 									ui.Text(c, coupon.title).FontSize(13).FontWeight(600).TextColor(p.text)
 									ui.Text(c, fmt.Sprintf("支持质押储备: %s · 有效期至: %s", coupon.xfbBack, coupon.expiry)).
-										FontSize(11.5).TextColor(p.faint)
+										FontSize(12).TextColor(p.faint)
 								})
 								ui.Spacer(c)
 								ui.Text(c, coupon.amount).FontSize(18).FontWeight(700).TextColor(p.accent)
@@ -444,7 +444,7 @@ func (a *app) nodeTaskHistoryTab(c *ui.Context) {
 						ui.Box(c).Width(90).Children(func() {
 							ui.Box(c).Padding(2, 6, 2, 6).Radius(4).
 								Background(ui.RGBA(16, 185, 129, 0.15)).Children(func() {
-								ui.Text(c, t.status).FontSize(10.5).FontWeight(700).TextColor(ui.Hex("#10b981"))
+								ui.Text(c, t.status).FontSize(12).FontWeight(700).TextColor(ui.Hex("#10b981"))
 							})
 						})
 					})
@@ -497,7 +497,7 @@ func (a *app) livePage(c *ui.Context) {
 				Border(1, ui.RGBA(239, 68, 68, 0.3)).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 					ui.Box(c).Size(6, 6).Radius(3).Background(ui.Hex("#ef4444"))
-					ui.Text(c, "LIVE NOW 实时开播中").FontSize(11).FontWeight(700).TextColor(ui.Hex("#ef4444"))
+					ui.Text(c, "LIVE NOW 实时开播中").FontSize(12).FontWeight(700).TextColor(ui.Hex("#ef4444"))
 				})
 			})
 
@@ -515,7 +515,7 @@ func (a *app) livePage(c *ui.Context) {
 				ui.Column(c).Grow(1).Gap(6).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Box(c).Padding(2, 6).Radius(4).Background(p.accent).Children(func() {
-							ui.Text(c, "焦点直通").FontSize(10.5).FontWeight(700).TextColor(p.onAccent)
+							ui.Text(c, "焦点直通").FontSize(12).FontWeight(700).TextColor(p.onAccent)
 						})
 						ui.Text(c, "FlashMusic 音乐人与短剧主创连麦直播间").FontSize(16).FontWeight(700).TextColor(p.text)
 					})
@@ -554,11 +554,11 @@ func (a *app) livePage(c *ui.Context) {
 						// Top Badges
 						ui.Row(c).Absolute().Top(6).Left(6).Right(6).AlignItems(ui.Center).Children(func() {
 							ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(239, 68, 68, 0.85)).Children(func() {
-								ui.Text(c, "LIVE").FontSize(9.5).FontWeight(800).TextColor(white)
+								ui.Text(c, "LIVE").FontSize(12).FontWeight(800).TextColor(white)
 							})
 							ui.Spacer(c)
 							ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
-								ui.Text(c, room.Tag).FontSize(10).FontWeight(600).TextColor(white)
+								ui.Text(c, room.Tag).FontSize(12).FontWeight(600).TextColor(white)
 							})
 						})
 
@@ -572,10 +572,10 @@ func (a *app) livePage(c *ui.Context) {
 								},
 							}).Padding(0, 8, 4, 8).AlignItems(ui.End).Children(func() {
 							ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
-								ui.Text(c, room.Host).FontSize(10.5).FontWeight(500).TextColor(white.Alpha(0.9)).SingleLine().Grow(1)
+								ui.Text(c, room.Host).FontSize(12).FontWeight(500).TextColor(white.Alpha(0.9)).SingleLine().Grow(1)
 								ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
 									ui.Icon(c, iconUser).Size(11, 11).TextColor(white)
-									ui.Text(c, room.Viewers).FontSize(10.5).FontWeight(600).TextColor(white)
+									ui.Text(c, room.Viewers).FontSize(12).FontWeight(600).TextColor(white)
 								})
 							})
 						})
@@ -626,7 +626,7 @@ func (a *app) voiceRoomPage(c *ui.Context) {
 				ui.Text(c, "语音空间").FontSize(20).FontWeight(700).TextColor(p.text)
 			})
 			ui.Box(c).Padding(2, 8).Radius(999).Background(p.press).Children(func() {
-				ui.Text(c, "3D 空间音频 · 端侧 AI 降噪").FontSize(11).FontWeight(600).TextColor(p.accent)
+				ui.Text(c, "3D 空间音频 · 端侧 AI 降噪").FontSize(12).FontWeight(600).TextColor(p.accent)
 			})
 			ui.Spacer(c)
 			ui.Text(c, "随时上麦，无拘束的声音陪伴").FontSize(12).TextColor(p.muted)
@@ -661,12 +661,12 @@ func (a *app) voiceRoomPage(c *ui.Context) {
 					ui.Column(c).Fill().Gap(10).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Children(func() {
 							ui.Box(c).Padding(2, 6).Radius(4).Background(p.hover).Children(func() {
-								ui.Text(c, v.Topic).FontSize(11).FontWeight(600).TextColor(p.accent)
+								ui.Text(c, v.Topic).FontSize(12).FontWeight(600).TextColor(p.accent)
 							})
 							ui.Spacer(c)
 							ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 								ui.Icon(c, iconHeadset).Size(12, 12).TextColor(p.muted)
-								ui.Textf(c, "%d 人在线", v.Online).FontSize(11).TextColor(p.muted)
+								ui.Textf(c, "%d 人在线", v.Online).FontSize(12).TextColor(p.muted)
 							})
 						})
 
@@ -690,7 +690,7 @@ func (a *app) voiceRoomPage(c *ui.Context) {
 								})
 							}
 							ui.Spacer(c)
-							ui.Text(c, "点击加入 >").FontSize(11.5).FontWeight(600).TextColor(p.accent)
+							ui.Text(c, "点击加入 >").FontSize(12).FontWeight(600).TextColor(p.accent)
 						})
 					})
 				})

@@ -430,10 +430,10 @@ func (a *app) searchLandingPage(c *ui.Context) {
 								}
 								ui.Text(c, word).FontSize(14).FontWeight(600).TextColor(wordColor).SingleLine()
 								if item.IconType == 1 {
-									ui.Text(c, "HOT").FontSize(9.5).FontWeight(800).TextColor(ui.RGB(239, 68, 68)).
+									ui.Text(c, "HOT").FontSize(12).FontWeight(800).TextColor(ui.RGB(239, 68, 68)).
 										Padding(1, 5).Radius(4).Background(ui.RGB(239, 68, 68).Alpha(0.12))
 								} else if item.IconType == 5 {
-									ui.Text(c, "NEW").FontSize(9.5).FontWeight(800).TextColor(p.accent).
+									ui.Text(c, "NEW").FontSize(12).FontWeight(800).TextColor(p.accent).
 										Padding(1, 5).Radius(4).Background(p.accent.Alpha(0.12))
 								}
 							})
@@ -444,7 +444,7 @@ func (a *app) searchLandingPage(c *ui.Context) {
 
 						// Score / Heat
 						if item.Score > 0 {
-							ui.Textf(c, "%d", item.Score).FontSize(11.5).FontFeatures("tnum").TextColor(p.faint)
+							ui.Textf(c, "%d", item.Score).FontSize(12).FontFeatures("tnum").TextColor(p.faint)
 						}
 					})
 					if card.Clicked() {
@@ -630,7 +630,7 @@ func (a *app) searchArtistHero(c *ui.Context, ar *netease.ArtistProfile) {
 				ui.Text(c, ar.Name).FontSize(22).FontWeight(800).TextColor(p.text)
 				// Capsule Tag: 热门 50 单曲 (bg-primary/10 text-primary rounded-full)
 				ui.Box(c).Padding(3, 10, 3, 10).Radius(999).Background(p.accent.Alpha(0.12)).Children(func() {
-					ui.Text(c, ar.Name+" 热门 50 单曲").FontSize(11).FontWeight(700).TextColor(p.accent)
+					ui.Text(c, ar.Name+" 热门 50 单曲").FontSize(12).FontWeight(700).TextColor(p.accent)
 				})
 				if ar.AlbumSize > 0 {
 					ui.Textf(c, "%d 张专辑", ar.AlbumSize).FontSize(12).TextColor(p.muted)

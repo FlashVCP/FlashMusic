@@ -458,7 +458,7 @@ func (a *app) localFolderCard(c *ui.Context, f *source.LocalFolder) {
 				ui.Icon(c, iconFolder).Size(22, 22).TextColor(p.accent)
 				ui.Text(c, f.Name).FontSize(14).FontWeight(600).SingleLine().Grow(1).Shrink(1)
 			})
-			ui.Text(c, f.Path).FontSize(11.5).TextColor(p.faint).MaxLines(1)
+			ui.Text(c, f.Path).FontSize(12).TextColor(p.faint).MaxLines(1)
 			ui.Textf(c, "包含 %d 首歌曲", len(f.Tracks)).FontSize(12).TextColor(p.muted)
 		})
 	})
@@ -765,7 +765,7 @@ func (a *app) songPropertiesDialog(c *ui.Context) {
 
 		// File Path
 		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, "文件物理路径").FontSize(11.5).TextColor(p.faint)
+			ui.Text(c, "文件物理路径").FontSize(12).TextColor(p.faint)
 			ui.Text(c, t.Path).FontSize(12).TextColor(p.muted).MaxLines(2).LineHeight(1.35)
 		})
 

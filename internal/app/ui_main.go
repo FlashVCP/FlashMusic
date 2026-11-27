@@ -398,10 +398,10 @@ func (a *app) sidebar(c *ui.Context) {
 func (a *app) navSectionHeader(c *ui.Context, label string, tag string, tagColor ui.Color) {
 	p := a.pal
 	ui.Row(c.Key("sec-"+label)).AlignItems(ui.Center).Margin(16, 8, 5, 8).Gap(8).Children(func() {
-		ui.Text(c, label).FontSize(11.5).FontWeight(700).TextColor(p.text.Alpha(0.65))
+		ui.Text(c, label).FontSize(12).FontWeight(700).TextColor(p.text.Alpha(0.65))
 		if tag != "" {
 			ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(tagColor.Alpha(0.12)).Border(0.8, tagColor.Alpha(0.3)).Children(func() {
-				ui.Text(c, tag).FontSize(9).FontWeight(700).TextColor(tagColor)
+				ui.Text(c, tag).FontSize(12).FontWeight(700).TextColor(tagColor)
 			})
 		}
 	})
@@ -568,7 +568,7 @@ func (a *app) sidebarNowPlaying(c *ui.Context, tr *netease.Track) {
 		a.cover(c, tr.Album.PicURL, 96, 40, 6).Shadow(0, 2, 6, 0, p.cardShade)
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, tr.Name).FontSize(12.5).FontWeight(600).SingleLine()
-			a.artistLinks(c, tr, p.muted, p.text).FontSize(11.5).SingleLine()
+			a.artistLinks(c, tr, p.muted, p.text).FontSize(12).SingleLine()
 		})
 	})
 	if card.Clicked() {

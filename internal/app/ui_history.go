@@ -53,7 +53,7 @@ func (a *app) historyPage(c *ui.Context) {
 						if a.syncingHistory {
 							label = "⏳ 正在同步云端记录…"
 						}
-						ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(p.accent)
+						ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(p.accent)
 					})
 					if syncPill.Clicked() {
 						a.syncCloudRecentPlays(true)
@@ -62,7 +62,7 @@ func (a *app) historyPage(c *ui.Context) {
 					loginTip := ui.ButtonBase(c.Key("login-tip-pill")).Height(26).PaddingX(8).Radius(6).
 						Background(p.hover).Border(0.8, p.hairline).AlignItems(ui.Center).FocusRing(false)
 					loginTip.Children(func() {
-						ui.Text(c, "📱 本地已记录 · 点击登录同步手机端").FontSize(11).FontWeight(600).TextColor(p.muted)
+						ui.Text(c, "📱 本地已记录 · 点击登录同步手机端").FontSize(12).FontWeight(600).TextColor(p.muted)
 					})
 					if loginTip.Clicked() {
 						a.openLogin()
@@ -245,10 +245,10 @@ func (a *app) renderMusicHistory(c *ui.Context) {
 								})
 								ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 									ui.Text(c, track.Name).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(1)
-									ui.Text(c, track.ArtistNames()).FontSize(11.5).TextColor(p.muted).SingleLine()
+									ui.Text(c, track.ArtistNames()).FontSize(12).TextColor(p.muted).SingleLine()
 								})
 								ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(ui.RGB(212, 168, 83).Alpha(0.15)).Children(func() {
-									ui.Text(c, "SQ 320K").FontSize(8.5).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
+									ui.Text(c, "SQ 320K").FontSize(12).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
 								})
 								ui.Icon(c, iconPlay).Size(14, 14).TextColor(p.accent).Margin(0, 0, 0, 6)
 							})
@@ -336,15 +336,15 @@ func (a *app) renderMusicHistory(c *ui.Context) {
 								badgeFg = ui.RGB(176, 142, 248)
 							}
 							ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(badgeBg).Border(0.8, badgeBorder).Children(func() {
-								ui.Text(c, badgeText).FontSize(8.5).FontWeight(700).TextColor(badgeFg)
+								ui.Text(c, badgeText).FontSize(12).FontWeight(700).TextColor(badgeFg)
 							})
 
 							if !tr.Playable() {
-								ui.Text(c, "VIP").FontSize(9).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))
+								ui.Text(c, "VIP").FontSize(12).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))
 							}
 							a.artistLinks(c, &tr, p.muted, p.text).FontSize(12).SingleLine().Shrink(1).MinWidth(0)
 							if tr.Album.Name != "" {
-								ui.Text(c, "· "+tr.Album.Name).FontSize(11.5).TextColor(p.faint).SingleLine().Shrink(1).MinWidth(0)
+								ui.Text(c, "· "+tr.Album.Name).FontSize(12).TextColor(p.faint).SingleLine().Shrink(1).MinWidth(0)
 							}
 						})
 					})
@@ -479,7 +479,7 @@ func (a *app) renderReadingHistory(c *ui.Context) {
 						if book.WordCount > 0 {
 							sub = fmt.Sprintf("共 %d 字", book.WordCount)
 						}
-						ui.Text(c, sub).FontSize(11.5).TextColor(p.faint).MaxLines(1)
+						ui.Text(c, sub).FontSize(12).TextColor(p.faint).MaxLines(1)
 
 						ui.Row(c).Gap(6).Margin(4, 0, 0, 0).Children(func() {
 							delBtn := pillButton(c.Key("del-read-"+book.BookID), iconX, "移除", p.card, p.muted).Border(0.8, p.hairline)
@@ -575,7 +575,7 @@ func (a *app) renderDramaHistory(c *ui.Context) {
 						if record.Completed {
 							progress = fmt.Sprintf("第 %d 集已看完", record.EpisodeIndex+1)
 						}
-						ui.Text(c, progress).FontSize(11.5).TextColor(p.accent).MaxLines(1)
+						ui.Text(c, progress).FontSize(12).TextColor(p.accent).MaxLines(1)
 
 						ui.Row(c).Gap(6).Margin(4, 0, 0, 0).Children(func() {
 							playBtn := pillButton(c.Key(fmt.Sprintf("play-drama-%d", drama.ID)), iconPlay, "继续观看", p.accent, p.onAccent)
@@ -657,7 +657,7 @@ func (a *app) renderCinemaHistory(c *ui.Context) {
 						} else {
 							progress = fmt.Sprintf("第 %d 集 · %02d:%02d", item.Episode, min, sec)
 						}
-						ui.Text(c, progress).FontSize(11.5).TextColor(p.accent).MaxLines(1)
+						ui.Text(c, progress).FontSize(12).TextColor(p.accent).MaxLines(1)
 
 						ui.Row(c).Gap(6).Margin(4, 0, 0, 0).Children(func() {
 							playBtn := pillButton(c.Key("play-cinema-"+item.VodID), iconPlay, "继续观影", p.accent, p.onAccent)

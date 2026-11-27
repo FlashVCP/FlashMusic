@@ -37,7 +37,7 @@ func (a *app) shortVideosPage(c *ui.Context) {
 
 			ui.Box(c).Padding(3, 8, 3, 8).Radius(6).Background(p.accent.Alpha(0.12)).
 				Border(1, p.accent.Alpha(0.25)).Children(func() {
-				ui.Text(c, "✨ 4K超清母带 · 沉浸视界").FontSize(11).FontWeight(600).TextColor(p.accent)
+				ui.Text(c, "✨ 4K超清母带 · 沉浸视界").FontSize(12).FontWeight(600).TextColor(p.accent)
 			})
 
 			ui.Spacer(c)
@@ -107,7 +107,7 @@ func (a *app) shortVideosPage(c *ui.Context) {
 					}
 					sBtn.Background(sBg).Border(1, p.hairline)
 					sBtn.Children(func() {
-						ui.Text(c, sortLbl).FontSize(11.5).FontWeight(map[bool]int{true: 600, false: 500}[active]).TextColor(sFg)
+						ui.Text(c, sortLbl).FontSize(12).FontWeight(map[bool]int{true: 600, false: 500}[active]).TextColor(sFg)
 					})
 					if sBtn.Clicked() {
 						a.svSort = sortKey
@@ -187,7 +187,7 @@ func (a *app) shortVideoCard(c *ui.Context, item *vcp.ShortVideoItem, next *vcp.
 				if item.Category != "" {
 					ui.Box(c).Padding(2.5, 7).Radius(6).
 						Background(ui.RGBA(15, 23, 42, 0.75)).Border(0.5, ui.RGBA(255, 255, 255, 0.2)).Children(func() {
-						ui.Text(c, item.Category).FontSize(10.5).FontWeight(600).TextColor(white)
+						ui.Text(c, item.Category).FontSize(12).FontWeight(600).TextColor(white)
 					})
 				}
 
@@ -196,7 +196,7 @@ func (a *app) shortVideoCard(c *ui.Context, item *vcp.ShortVideoItem, next *vcp.
 				if item.Duration != "" {
 					ui.Box(c).Padding(2.5, 7).Radius(6).
 						Background(ui.RGBA(15, 23, 42, 0.75)).Border(0.5, ui.RGBA(255, 255, 255, 0.2)).Children(func() {
-						ui.Text(c, item.Duration).FontSize(10.5).FontWeight(600).TextColor(white)
+						ui.Text(c, item.Duration).FontSize(12).FontWeight(600).TextColor(white)
 					})
 				}
 			})
@@ -235,12 +235,12 @@ func (a *app) shortVideoCard(c *ui.Context, item *vcp.ShortVideoItem, next *vcp.
 						if strings.HasPrefix(item.Author, "@") {
 							authorName = item.Author
 						}
-						ui.Text(c, authorName).FontSize(11.5).FontWeight(500).
+						ui.Text(c, authorName).FontSize(12).FontWeight(500).
 							TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine().Grow(1)
 
 						ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
 							ui.Icon(c, iconHeart).Size(12, 12).TextColor(p.accent)
-							ui.Text(c, formatViews(item.PlayCount)).FontSize(11).FontWeight(600).TextColor(white)
+							ui.Text(c, formatViews(item.PlayCount)).FontSize(12).FontWeight(600).TextColor(white)
 						})
 					})
 				})

@@ -166,7 +166,7 @@ func (a *app) stationCatalogPage(c *ui.Context) {
 
 							for _, tag := range item.Tags {
 
-								ui.Box(c).Padding(3, 7).Radius(999).Background(a.pal.bg).Children(func() { ui.Text(c, tag).FontSize(10).TextColor(a.pal.accent) })
+								ui.Box(c).Padding(3, 7).Radius(999).Background(a.pal.bg).Children(func() { ui.Text(c, tag).FontSize(12).TextColor(a.pal.accent) })
 
 							}
 

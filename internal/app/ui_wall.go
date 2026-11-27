@@ -349,7 +349,7 @@ func (a *app) wallTile(c *ui.Context, tr *netease.Track, i int, x float32, playi
 				Children(func() {
 					ui.Text(c, tr.Name).FontSize(12).FontWeight(700).SingleLine()
 					if names := tr.ArtistNames(); names != "" {
-						ui.Text(c, names).FontSize(10.5).TextColor(white.Alpha(0.7)).SingleLine()
+						ui.Text(c, names).FontSize(12).TextColor(white.Alpha(0.7)).SingleLine()
 					}
 				})
 		}
@@ -367,11 +367,11 @@ func (a *app) wallBar(c *ui.Context, accent ui.Color) {
 		a.scrubber(c.Key("wall-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14, accent.Mix(white, 0.35))
 		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				ui.Text(c, clock(pl.Position())).FontSize(11.5).FontFeatures("tnum").TextColor(white.Alpha(0.5))
+				ui.Text(c, clock(pl.Position())).FontSize(12).FontFeatures("tnum").TextColor(white.Alpha(0.5))
 			})
 			a.transport(c, white, white.Alpha(0.45), white, 22)
 			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Justify(ui.End).Children(func() {
-				ui.Text(c, "-"+clock(pl.Duration()-pl.Position())).FontSize(11.5).FontFeatures("tnum").TextColor(white.Alpha(0.5))
+				ui.Text(c, "-"+clock(pl.Duration()-pl.Position())).FontSize(12).FontFeatures("tnum").TextColor(white.Alpha(0.5))
 			})
 		})
 	})

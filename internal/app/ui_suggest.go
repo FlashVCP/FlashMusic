@@ -154,10 +154,10 @@ func (a *app) searchField(c *ui.Context) {
 						ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 							ui.Text(c, sg.name).FontSize(13).SingleLine()
 							if sg.detail != "" {
-								ui.Text(c, sg.detail).FontSize(11.5).TextColor(p.muted).SingleLine()
+								ui.Text(c, sg.detail).FontSize(12).TextColor(p.muted).SingleLine()
 							}
 						})
-						ui.Text(c, sg.kind).FontSize(11.5).TextColor(p.faint)
+						ui.Text(c, sg.kind).FontSize(12).TextColor(p.faint)
 					})
 				}
 			}

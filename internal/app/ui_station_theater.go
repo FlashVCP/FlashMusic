@@ -36,7 +36,7 @@ func (a *app) stationTheater(c *ui.Context) {
 
 				ui.Text(c, fmt.Sprintf("《%s》", vm.selected.Title)).FontSize(17).FontWeight(700).TextColor(p.text)
 
-				ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.press).Children(func() { ui.Text(c, a.stationEpisodeCaption()).FontSize(11.5).FontWeight(600).TextColor(p.accent) })
+				ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.press).Children(func() { ui.Text(c, a.stationEpisodeCaption()).FontSize(12).FontWeight(600).TextColor(p.accent) })
 
 				ui.Spacer(c)
 
@@ -56,7 +56,7 @@ func (a *app) stationTheater(c *ui.Context) {
 
 					ui.Text(c, modeLabel).FontSize(12).FontWeight(600).TextColor(p.text)
 
-					ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(p.press).Children(func() { ui.Text(c, modeBadge).FontSize(10).TextColor(p.accent) })
+					ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(p.press).Children(func() { ui.Text(c, modeBadge).FontSize(12).TextColor(p.accent) })
 
 				})
 
@@ -152,13 +152,13 @@ func (a *app) stationTheater(c *ui.Context) {
 
 								if vm.selected.Category != "" {
 
-									ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.hover).Children(func() { ui.Text(c, vm.selected.Category).FontSize(11).TextColor(p.accent) })
+									ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.hover).Children(func() { ui.Text(c, vm.selected.Category).FontSize(12).TextColor(p.accent) })
 
 								}
 
 								for _, tag := range vm.selected.Tags {
 
-									ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.bg).Border(1, p.hairline).Children(func() { ui.Text(c, tag).FontSize(10.5).TextColor(p.muted) })
+									ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(p.bg).Border(1, p.hairline).Children(func() { ui.Text(c, tag).FontSize(12).TextColor(p.muted) })
 
 								}
 
@@ -332,7 +332,7 @@ func (a *app) stationEpisodeDrawer(c *ui.Context) {
 
 							tab := ui.ButtonBase(c.Key(fmt.Sprintf("rtab-%d", r))).Label("Station 分区 " + label).Height(24).PaddingX(8).Radius(6).Background(bg).Center().FocusRing(false)
 
-							tab.Children(func() { ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(fg) })
+							tab.Children(func() { ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(fg) })
 
 							if tab.Clicked() {
 
@@ -388,7 +388,7 @@ func (a *app) stationEpisodeDrawer(c *ui.Context) {
 
 			if total > 0 {
 
-				ui.Text(c, fmt.Sprintf("分集范围: 第 %d - %d 集", vm.episodes[start].EpisodeNumber, vm.episodes[end-1].EpisodeNumber)).FontSize(11).TextColor(p.faint)
+				ui.Text(c, fmt.Sprintf("分集范围: 第 %d - %d 集", vm.episodes[start].EpisodeNumber, vm.episodes[end-1].EpisodeNumber)).FontSize(12).TextColor(p.faint)
 
 				ui.Grid(c.Key("ep-grid")).Columns(5).GapX(6).GapY(6).Children(func() {
 

@@ -243,7 +243,7 @@ func (a *app) serverChartCard(c *ui.Context, ch *vcp.MusicChart) {
 				cycle := getChartUpdateCycle(ch.Title)
 				ui.Box(c).Absolute().Top(6).Right(6).Padding(2, 6, 2, 6).Radius(4).
 					Background(ui.RGB(0, 0, 0).Alpha(0.65)).Children(func() {
-					ui.Text(c, cycle).FontSize(9.5).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
+					ui.Text(c, cycle).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
 				})
 				if active {
 					ui.Box(c).Absolute().Bottom(6).Right(6).Size(24, 24).Radius(12).
@@ -262,7 +262,7 @@ func (a *app) serverChartCard(c *ui.Context, ch *vcp.MusicChart) {
 			if ch.TrackCount > 0 {
 				subText = fmt.Sprintf("%d 首音轨", ch.TrackCount)
 			}
-			ui.Text(c, subText).FontSize(11).TextColor(p.muted).SingleLine().Center()
+			ui.Text(c, subText).FontSize(12).TextColor(p.muted).SingleLine().Center()
 		})
 	})
 
@@ -301,7 +301,7 @@ func (a *app) homePage(c *ui.Context) {
 				ui.Text(c, "音乐大馆").FontSize(22).FontWeight(800).TextColor(p.text)
 			})
 			ui.Box(c).Padding(3, 8, 3, 8).Radius(6).Background(navColorHall.Alpha(0.12)).Border(1, navColorHall.Alpha(0.25)).Children(func() {
-				ui.Text(c, "⚡ FlashVCP 官方权威专线曲库 · 4000万冷库 & VIP母带直通").FontSize(11).FontWeight(600).TextColor(navColorHall)
+				ui.Text(c, "⚡ FlashVCP 官方权威专线曲库 · 4000万冷库 & VIP母带直通").FontSize(12).FontWeight(600).TextColor(navColorHall)
 			})
 		})
 
@@ -338,14 +338,14 @@ func (a *app) homePage(c *ui.Context) {
 							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 								ui.Text(c, curTitle).FontSize(16).FontWeight(750).TextColor(p.text)
 								ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(navColorHall.Alpha(0.12)).Children(func() {
-									ui.Text(c, "专线音轨").FontSize(10).FontWeight(600).TextColor(navColorHall)
+									ui.Text(c, "专线音轨").FontSize(12).FontWeight(600).TextColor(navColorHall)
 								})
 							})
 							sub := fmt.Sprintf("共 %d 首精选音轨 · 专线实时取流", len(a.serverChartTracks))
 							if a.serverChartLoading {
 								sub = "正在同步服务端专线音轨..."
 							}
-							ui.Text(c, sub).FontSize(11.5).TextColor(p.muted)
+							ui.Text(c, sub).FontSize(12).TextColor(p.muted)
 						})
 
 						ui.Spacer(c)
@@ -396,10 +396,10 @@ func (a *app) homePage(c *ui.Context) {
 									ui.Textf(c, "%02d", songIdx+1).FontSize(12).FontFeatures("tnum").TextColor(p.faint).Width(24)
 									ui.Column(c).Grow(1).Gap(2).Children(func() {
 										ui.Text(c, track.Name).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(1)
-										ui.Text(c, track.ArtistNames()).FontSize(11).TextColor(p.muted).MaxLines(1)
+										ui.Text(c, track.ArtistNames()).FontSize(12).TextColor(p.muted).MaxLines(1)
 									})
 									ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(ui.RGB(212, 168, 83).Alpha(0.15)).Children(func() {
-										ui.Text(c, "SQ 320K").FontSize(8.5).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
+										ui.Text(c, "SQ 320K").FontSize(12).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
 									})
 									ui.Icon(c, iconPlay).Size(12, 12).TextColor(navColorHall).Margin(0, 0, 0, 8)
 								})
@@ -534,7 +534,7 @@ func (a *app) coverCard(c *ui.Context, name, cover string, playCount float64, su
 				ui.Row(c).Absolute().Top(8).Right(8).Padding(2, 7).Radius(999).Gap(3).AlignItems(ui.Center).
 					Background(ui.RGBA(0, 0, 0, 0.35)).TextColor(ui.RGB(255, 255, 255)).Children(func() {
 					ui.Icon(c, iconHeadset).Size(10, 10)
-					ui.Text(c, plays(playCount)).FontSize(10.5).FontWeight(600)
+					ui.Text(c, plays(playCount)).FontSize(12).FontWeight(600)
 				})
 			}
 			a.coverPlayButton(c, hovered, play)
@@ -601,7 +601,7 @@ func (a *app) chartCard(c *ui.Context, pl *netease.Playlist) {
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(5).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
 				ui.Text(c, pl.Name).FontSize(14).FontWeight(700).SingleLine()
-				ui.Text(c, pl.UpdateFreq).FontSize(11).TextColor(p.faint).SingleLine()
+				ui.Text(c, pl.UpdateFreq).FontSize(12).TextColor(p.faint).SingleLine()
 			})
 			for i, line := range pl.Preview {
 				ui.Row(c).Gap(7).Children(func() {
@@ -709,7 +709,7 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 				}
 				ui.Text(c, pl.Name).FontSize(19).FontWeight(800).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
 				ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(p.hover).Border(0.8, p.hairline).Children(func() {
-					ui.Textf(c, "%d 首", len(pl.Tracks)).FontSize(11).FontWeight(600).TextColor(p.muted)
+					ui.Textf(c, "%d 首", len(pl.Tracks)).FontSize(12).FontWeight(600).TextColor(p.muted)
 				})
 			})
 
@@ -807,7 +807,7 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 				}
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Box(c).Size(16, 16).Radius(8).Background(ui.RGB(245, 166, 35)).Center().Children(func() {
-						ui.Text(c, "★").FontSize(9.5).FontWeight(700).TextColor(ui.RGB(255, 255, 255))
+						ui.Text(c, "★").FontSize(12).FontWeight(700).TextColor(ui.RGB(255, 255, 255))
 					})
 					ui.Text(c, creatorName).FontSize(12.5).FontWeight(600).TextColor(p.text).SingleLine()
 				})
@@ -955,15 +955,15 @@ func (a *app) algerTrackRow(c *ui.Context, pl *netease.Playlist, tr *netease.Tra
 						badgeFg = ui.RGB(176, 142, 248)
 					}
 					ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(badgeBg).Border(0.8, badgeBorder).Children(func() {
-						ui.Text(c, badgeText).FontSize(8.5).FontWeight(700).TextColor(badgeFg)
+						ui.Text(c, badgeText).FontSize(12).FontWeight(700).TextColor(badgeFg)
 					})
 
 					if !tr.Playable() {
-						ui.Text(c, "VIP").FontSize(9).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))
+						ui.Text(c, "VIP").FontSize(12).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))
 					}
 					a.artistLinks(c, tr, p.muted, p.text).FontSize(12).SingleLine().Shrink(1).MinWidth(0)
 					if tr.Album.Name != "" {
-						ui.Text(c, "· "+tr.Album.Name).FontSize(11.5).TextColor(p.faint).SingleLine().Shrink(1).MinWidth(0)
+						ui.Text(c, "· "+tr.Album.Name).FontSize(12).TextColor(p.faint).SingleLine().Shrink(1).MinWidth(0)
 					}
 				})
 			})
@@ -1227,17 +1227,17 @@ func (a *app) trackRows(c *ui.Context, tracks []netease.Track, covers bool, head
 						}
 
 						ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(badgeBg).Border(0.8, badgeBorder).Children(func() {
-							ui.Text(c, badgeText).FontSize(8.5).FontWeight(700).TextColor(badgeFg)
+							ui.Text(c, badgeText).FontSize(12).FontWeight(700).TextColor(badgeFg)
 						})
 						if !tr.Playable() {
-							ui.Text(c, "VIP").FontSize(9).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))
+							ui.Text(c, "VIP").FontSize(12).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))
 						}
 						a.artistLinks(c, tr, p.muted, p.text).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
 						if !wide && tr.Album.Name != "" {
 							ui.Text(c, "· "+tr.Album.Name).FontSize(12).TextColor(p.faint).SingleLine().Shrink(1).MinWidth(0)
 						}
 						if tr.Reason != "" {
-							ui.Text(c, tr.Reason).FontSize(10.5).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(999).Background(p.accent.Alpha(0.1)).SingleLine()
+							ui.Text(c, tr.Reason).FontSize(12).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(999).Background(p.accent.Alpha(0.1)).SingleLine()
 						}
 					})
 				})
@@ -1309,10 +1309,10 @@ func (a *app) favoritesPage(c *ui.Context) {
 			ui.Column(c).Gap(10).Grow(1).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(ui.RGB(239, 68, 68).Alpha(0.12)).Border(0.8, ui.RGB(239, 68, 68).Alpha(0.3)).Children(func() {
-						ui.Text(c, "MY ASSET · 我的资产").FontSize(10).FontWeight(700).TextColor(ui.RGB(239, 68, 68))
+						ui.Text(c, "MY ASSET · 我的资产").FontSize(12).FontWeight(700).TextColor(ui.RGB(239, 68, 68))
 					})
 					ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(ui.RGB(16, 185, 129).Alpha(0.12)).Border(0.8, ui.RGB(16, 185, 129).Alpha(0.3)).Children(func() {
-						ui.Text(c, "⚡ 与手机端实时同步").FontSize(10).FontWeight(600).TextColor(ui.RGB(16, 185, 129))
+						ui.Text(c, "⚡ 与手机端实时同步").FontSize(12).FontWeight(600).TextColor(ui.RGB(16, 185, 129))
 					})
 				})
 
@@ -1402,7 +1402,7 @@ func (a *app) favoritesPage(c *ui.Context) {
 						ui.Text(c, track.Name).FontSize(13.5).FontWeight(500).TextColor(titleColor).MaxLines(1)
 						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 							ui.Box(c).Padding(0.5, 3, 0.5, 3).Radius(3).Background(ui.RGB(212, 168, 83).Alpha(0.15)).Border(0.6, ui.RGB(212, 168, 83).Alpha(0.6)).Children(func() {
-								ui.Text(c, "SQ 320K").FontSize(8).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
+								ui.Text(c, "SQ 320K").FontSize(12).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
 							})
 						})
 					})

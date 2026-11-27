@@ -267,7 +267,7 @@ func (a *app) commentRow(c *ui.Context, cm *netease.Comment, now time.Time) {
 			if loc := cm.IPLocation.Location; loc != "" {
 				meta += " · " + loc
 			}
-			ui.Text(c, meta).FontSize(11.5).TextColor(white.Alpha(0.38))
+			ui.Text(c, meta).FontSize(12).TextColor(white.Alpha(0.38))
 		})
 	})
 }

@@ -30,7 +30,7 @@ func (a *app) sidebarUserHeader(c *ui.Context) {
 				a.cover(c, avatarURL, 80, 32, 16)
 				ui.Column(c).Grow(1).Gap(1).Children(func() {
 					ui.Text(c, a.profile.Nickname).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(1)
-					ui.Text(c, "会员特权生效中").FontSize(10.5).TextColor(ui.Hex("#10b981"))
+					ui.Text(c, "会员特权生效中").FontSize(12).TextColor(ui.Hex("#10b981"))
 				})
 				ui.Icon(c, iconDown).Size(12, 12).TextColor(p.faint)
 			} else {
@@ -38,7 +38,7 @@ func (a *app) sidebarUserHeader(c *ui.Context) {
 				a.cover(c, "flashmusic://brand/logo", 80, 32, 16)
 				ui.Column(c).Grow(1).Gap(1).Children(func() {
 					ui.Text(c, "未登录").FontSize(13).FontWeight(600).TextColor(p.text)
-					ui.Text(c, "点击登录 / 注册").FontSize(11).TextColor(p.accent)
+					ui.Text(c, "点击登录 / 注册").FontSize(12).TextColor(p.accent)
 				})
 				ui.Icon(c, iconForward).Size(12, 12).TextColor(p.faint)
 			}
@@ -193,10 +193,10 @@ func (a *app) unifiedLoginModal(c *ui.Context) {
 				}
 
 				ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
-					ui.Text(c, "登录视为您已阅读并同意").FontSize(11.5).TextColor(p.faint)
-					ui.Text(c, "《服务条款》").FontSize(11.5).TextColor(p.accent)
-					ui.Text(c, "和").FontSize(11.5).TextColor(p.faint)
-					ui.Text(c, "《隐私政策》").FontSize(11.5).TextColor(p.accent)
+					ui.Text(c, "登录视为您已阅读并同意").FontSize(12).TextColor(p.faint)
+					ui.Text(c, "《服务条款》").FontSize(12).TextColor(p.accent)
+					ui.Text(c, "和").FontSize(12).TextColor(p.faint)
+					ui.Text(c, "《隐私政策》").FontSize(12).TextColor(p.accent)
 				})
 			})
 
@@ -216,7 +216,7 @@ func (a *app) unifiedLoginModal(c *ui.Context) {
 
 			// Third Party Social Quick Login
 			ui.Column(c).AlignItems(ui.Center).Gap(10).Margin(10, 0, 0, 0).Children(func() {
-				ui.Text(c, "或使用以下方式登录").FontSize(11.5).TextColor(p.faint)
+				ui.Text(c, "或使用以下方式登录").FontSize(12).TextColor(p.faint)
 				ui.Row(c).AlignItems(ui.Center).Gap(18).Children(func() {
 					// Wechat
 					a.socialLoginPill(c, "微信", ui.Hex("#07c160"))
@@ -283,7 +283,7 @@ func (a *app) renderPhoneCodeLoginPane(c *ui.Context) {
 		ui.Row(c).Justify(ui.End).Children(func() {
 			forgotBtn := ui.ButtonBase(c.Key("btn-forgot-pwd")).FocusRing(false)
 			forgotBtn.Children(func() {
-				ui.Text(c, "忘记密码？").FontSize(11.5).TextColor(p.faint)
+				ui.Text(c, "忘记密码？").FontSize(12).TextColor(p.faint)
 			})
 			if forgotBtn.Clicked() {
 				l.loginErrMsg = "请使用手机号验证码进行安全登录或找回"
