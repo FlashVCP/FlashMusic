@@ -19,6 +19,7 @@ func TestNodeServiceMediaSelection(t *testing.T) {
 	a := newTestApp()
 	t.Setenv("FLASHMUSIC_NODE_AGENT_EXE", "")
 	defer a.closeNodeService()
+	a.getNodeService().showAdvancedConfig = true
 	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
 	if err := view.Click("实时媒体"); err != nil {
 		t.Fatal(err)
@@ -110,6 +111,7 @@ func TestNodeServiceRejectsRelativeStateDirectory(t *testing.T) {
 	a := newTestApp()
 	t.Setenv("FLASHMUSIC_NODE_AGENT_EXE", filepath.Join(t.TempDir(), "agent.exe"))
 	t.Setenv("FLASHMUSIC_NODE_STATE_ROOT", "relative-state")
+	a.getNodeService().showAdvancedConfig = true
 	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
 	for _, field := range []struct{ label, value string }{
 		{"节点账号", "node-user"}, {"节点密码", "private-test-input"},

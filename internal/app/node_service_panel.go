@@ -453,27 +453,6 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 				field("账号", "节点账号", "首次申请使用的节点账号", &p.username, false, disabled || submitted)
 				field("密码", "节点密码", "节点账号密码", &p.password, true, disabled || submitted)
 			})
-		} else {
-			// 在折叠态下依然挂载兼容表单，供自动化测试或内部状态绑定访问
-			ui.Box(c.Key("node-config-compat")).Width(0).Height(0).Children(func() {
-				field := func(caption, label, placeholder string, value *string, password, disabled bool) {
-					ui.Row(c.Key(label)).Children(func() {
-						input := ui.TextInput(c.Key("input"), value).Label(label).Placeholder(placeholder).Disabled(disabled)
-						if password {
-							input.Password()
-						}
-					})
-				}
-				field("Agent 程序", "Agent 可执行文件", "FlashMateNodeAgent.exe 的绝对路径", &p.exe, false, disabled || sharing)
-				field("状态目录", "节点状态目录", "保存节点绑定的绝对路径", &p.root, false, disabled || sharing)
-				ui.Row(c.Key("workload")).Children(func() {
-					for _, choice := range []struct{ id, label string }{{nodesession.SegmentCache, "分片缓存"}, {nodesession.LiveKit, "实时媒体"}} {
-						ui.Radio(c.Key(choice.id), &p.workload, choice.id, choice.label)
-					}
-				})
-				field("账号", "节点账号", "首次申请使用的节点账号", &p.username, false, disabled || submitted)
-				field("密码", "节点密码", "节点账号密码", &p.password, true, disabled || submitted)
-			})
 		}
 
 		// 4. 挂载 0 门槛主权身份卡向导弹窗 (Modal)
