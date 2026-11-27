@@ -40,6 +40,9 @@ if %errorlevel% neq 0 (
 )
 
 :: 5. Verify outputs
+if exist "resources\windows-amd64\node-agent" (
+    xcopy /E /I /Y "resources\windows-amd64\node-agent" "build\windows-amd64\node-agent" >nul
+)
 if exist "build\windows-amd64\FlashMusic.exe" (
     echo.
     echo ===================================================

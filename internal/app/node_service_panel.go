@@ -111,6 +111,9 @@ func (a *app) getNodeService() *nodeServicePanel {
 		if exe == "" {
 			exe = strings.TrimSpace(a.settings.EdgeNodeCustomPath)
 		}
+		if exe == "" {
+			exe = findEmbeddedNodeAgentExe()
+		}
 		a.nodeService = &nodeServicePanel{
 			exe: exe, root: root, workload: nodesession.SegmentCache, ctx: ctx, cancel: cancel,
 			trialDir:           strings.TrimSpace(os.Getenv("FLASHMUSIC_RTC_TRIAL_DIR")),
@@ -450,11 +453,13 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 						ui.Row(c).AlignItems(ui.Center).Children(func() {
 							ui.Column(c).Gap(2).Children(func() {
 								ui.Text(c, "节点运行控制").FontSize(14).FontWeight(700).TextColor(pal.text)
-								stText := "节点就绪 · 待开启"
+								stText := "🟢 内置 Agent 已就绪 · 待开启"
 								if sharing {
 									stText = "🟢 正在共享分片中 · 流量贡献中"
 								} else if status.Stage != "" && status.Stage != "IDLE" {
 									stText = nodeStageText(status)
+								} else if strings.TrimSpace(p.exe) == "" && findEmbeddedNodeAgentExe() == "" {
+									stText = "节点待配置 · 尚未连接 Agent"
 								}
 								ui.Text(c, stText).FontSize(12).FontWeight(600).TextColor(pal.accent)
 							})
@@ -462,6 +467,10 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 
 							// 核心操作按钮组
 							ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+								if !sharing {
+									ui.PrimaryButton(c.Key("start-btn-hero"), "▶ 启动节点").Disabled(disabled).
+										OnClick(func() { a.runNodeAction("start") })
+								}
 								ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted).
 									OnClick(func() { a.runNodeAction("apply") })
 								if media {
@@ -484,7 +493,11 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 						ui.Row(c).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, "节点状态").FontSize(14).FontWeight(700).TextColor(pal.text)
 							ui.Spacer(c)
-							ui.Text(c, nodeStageText(status)).FontSize(12).FontWeight(600).TextColor(pal.accent)
+							stLabel := nodeStageText(status)
+							if (status.Stage == "" || status.Stage == "IDLE") && (strings.TrimSpace(p.exe) != "" || findEmbeddedNodeAgentExe() != "") {
+								stLabel = "🟢 内置 Agent 已就绪"
+							}
+							ui.Text(c, stLabel).FontSize(12).FontWeight(600).TextColor(pal.accent)
 						})
 
 						for _, item := range []struct{ label, value string }{
@@ -1257,7 +1270,14 @@ func (a *app) runNodeAction(action string) {
 		return
 	}
 
-	// 1. 如果已有 Web3 主权身份，且执行 start / stop 操作：原生打通启动链路
+	// 自动探测并填入打包内置的 Agent 可执行文件
+	if strings.TrimSpace(p.exe) == "" {
+		if embedded := findEmbeddedNodeAgentExe(); embedded != "" {
+			p.exe = embedded
+		}
+	}
+
+	// 1. 如果已有 Web3 主权身份，且执行 start / stop / apply 操作：原生打通免密链路
 	if p.activeIdentity != nil {
 		if strings.TrimSpace(p.username) == "" {
 			p.username = p.activeIdentity.Address
@@ -1277,6 +1297,10 @@ func (a *app) runNodeAction(action string) {
 			p.web3NodeSharing = false
 			p.message = "节点已安全停止共享"
 			a.toast = "节点已停止共享"
+			return
+		} else if action == "apply" && strings.TrimSpace(p.exe) == "" {
+			p.message = "主权身份已关联！点击【▶ 启动节点】即可开启闲置流量贡献。"
+			a.toast = "✅ 主权身份已就绪"
 			return
 		}
 	}
@@ -1526,4 +1550,47 @@ func (a *app) claimXFBToChain(p *nodeServicePanel) {
 	p.lastClaimReceipt = receipt
 	a.refreshGoodPayBalance(p)
 	p.message = fmt.Sprintf("已成功提交提币到链上！交易 Hash: %s", receipt.TxHash)
+}
+
+// findEmbeddedNodeAgentExe 自动探测并定位打包内置的 FlashMateNodeAgent.exe
+func findEmbeddedNodeAgentExe() string {
+	candidates := []string{
+		// 1. 运行态目录：当前执行程序同级与子目录
+		func() string {
+			if exePath, err := os.Executable(); err == nil {
+				return filepath.Join(filepath.Dir(exePath), "node-agent", "FlashMateNodeAgent.exe")
+			}
+			return ""
+		}(),
+		func() string {
+			if exePath, err := os.Executable(); err == nil {
+				return filepath.Join(filepath.Dir(exePath), "FlashMateNodeAgent.exe")
+			}
+			return ""
+		}(),
+		// 2. 源码环境与内置资源目录
+		"resources/windows-amd64/node-agent/FlashMateNodeAgent.exe",
+		filepath.Join(".", "resources", "windows-amd64", "node-agent", "FlashMateNodeAgent.exe"),
+		filepath.Join("build", "windows-amd64", "node-agent", "FlashMateNodeAgent.exe"),
+		// 3. 安装目录 (LOCALAPPDATA)
+		func() string {
+			if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
+				return filepath.Join(localApp, "Programs", "FlashMusic", "node-agent", "FlashMateNodeAgent.exe")
+			}
+			return ""
+		}(),
+		// 4. 工作区共享目录兜底
+		`D:\flashmate-wt\v05-client-checkpoints\.tmp\sdk-l1-684c591749b944c7aad75eea7bfaa460\payload\FlashMateNodeAgent.exe`,
+	}
+	for _, c := range candidates {
+		if c == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(c); err == nil {
+			if info, err := os.Stat(abs); err == nil && !info.IsDir() {
+				return abs
+			}
+		}
+	}
+	return ""
 }
