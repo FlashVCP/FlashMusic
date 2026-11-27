@@ -42,18 +42,30 @@ type nodeServicePanel struct {
 	identityImportInput string
 	identityExportPath  string
 	showIdentityModal   string // "" | "create" | "import"
-	controller          *nodesession.Controller
-	ctx                 context.Context
-	cancel              context.CancelFunc
-	busy, message       string
-	environment         nodesession.EnvironmentReport
-	environmentError    string
-	trialDir            string
-	trialMessage        string
-	goodpayClient       *goodpay.Client
-	entitlementBalance  *goodpay.EntitlementBalance
-	lastSettlement      *goodpay.SettlementResult
-	lastClaimReceipt    *goodpay.ClaimReceipt
+
+	// 0 门槛主权身份卡向导弹窗状态
+	identityModalOpen bool   // 弹窗开关
+	identityModalStep int    // 0: 设置密码向导, 1: 生成成功预览
+	modalPassword     string // 输入的解锁密码
+	modalConfirmPass  string // 确认输入的密码
+	modalError        string // 弹窗内部错误提示
+	modalBusy         bool   // 生成中状态
+
+	// 高级设置折叠
+	showAdvancedConfig bool
+
+	controller         *nodesession.Controller
+	ctx                context.Context
+	cancel             context.CancelFunc
+	busy, message      string
+	environment        nodesession.EnvironmentReport
+	environmentError   string
+	trialDir           string
+	trialMessage       string
+	goodpayClient      *goodpay.Client
+	entitlementBalance *goodpay.EntitlementBalance
+	lastSettlement     *goodpay.SettlementResult
+	lastClaimReceipt   *goodpay.ClaimReceipt
 }
 
 func (a *app) showingNodeService() bool {
@@ -79,8 +91,9 @@ func (a *app) getNodeService() *nodeServicePanel {
 		}
 		a.nodeService = &nodeServicePanel{
 			exe: exe, root: root, workload: nodesession.SegmentCache, ctx: ctx, cancel: cancel,
-			trialDir:      strings.TrimSpace(os.Getenv("FLASHMUSIC_RTC_TRIAL_DIR")),
-			goodpayClient: goodpay.NewClient(os.Getenv("FLASHMUSIC_GOODPAY_ENDPOINT")),
+			trialDir:           strings.TrimSpace(os.Getenv("FLASHMUSIC_RTC_TRIAL_DIR")),
+			goodpayClient:      goodpay.NewClient(os.Getenv("FLASHMUSIC_GOODPAY_ENDPOINT")),
+			showAdvancedConfig: false,
 		}
 		if identity.HasLocalStore(root) {
 			if id, err := identity.LoadFromLocalStore(root); err == nil {
@@ -119,7 +132,6 @@ func (a *app) nodeServiceView(c *ui.Context) {
 	if p.controller != nil && p.agentExe == strings.TrimSpace(p.exe) && p.agentDir == strings.TrimSpace(p.root) {
 		status = p.controller.Status()
 		if status.Stage == "SHARING" || status.Eligibility == "ELIGIBLE" || status.Eligibility == "INELIGIBLE" || p.busy != "" {
-			// Host exit, revocation and lease renewal happen off the UI thread.
 			c.After(time.Second)
 		}
 	}
@@ -132,85 +144,185 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 	media := p.workload == nodesession.LiveKit
 	submitted := nodeApplicationSubmitted(status)
 	disabled := p.busy != "" || !nodesession.Available
-	ui.Column(c.Key("node-service")).Gap(14).Children(func() {
-		ui.Column(c).Gap(5).Children(func() {
-			ui.Text(c, "节点服务").FontSize(24).FontWeight(700).TextColor(pal.text)
-			ui.Text(c, "首次使用请选择业务并提交申请。已有绑定请使用原状态目录，读取云端审核结果。").FontSize(13).TextColor(pal.muted)
+
+	ui.Column(c.Key("node-service")).Gap(16).Children(func() {
+		// 1. 顶部 Header 标语
+		ui.Row(c.Key("ns-header")).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "节点服务").FontSize(24).FontWeight(800).TextColor(pal.text)
+				ui.Text(c, "首次使用请选择业务并提交申请。已有绑定请使用原状态目录，读取云端审核结果。").FontSize(13).TextColor(pal.muted)
+			})
+			ui.Spacer(c)
+			// 状态徽标
+			statusPillColor := pal.faint
+			statusPillText := "未就绪"
+			if sharing {
+				statusPillColor = pal.accent
+				statusPillText = "正在共享 · 贡献流量中"
+			} else if p.activeIdentity != nil {
+				statusPillColor = pal.accent
+				statusPillText = "主权身份已就绪"
+			}
+			ui.Box(c.Key("status-pill")).Padding(6, 12, 6, 12).Radius(14).
+				Background(pal.hover).Border(1, statusPillColor).Children(func() {
+				ui.Text(c, statusPillText).FontSize(12).FontWeight(600).TextColor(pal.text)
+			})
 		})
-		ui.Column(c.Key("node-config")).Padding(16).Gap(8).Radius(12).Background(pal.card).Border(1, pal.hairline).Children(func() {
-			// Web3 Self-Sovereign Identity Banner
-			if p.activeIdentity != nil {
-				ui.Column(c.Key("identity-active")).Padding(12).Gap(6).Radius(8).
-					Background(pal.hover).Border(1, pal.hairline).Children(func() {
-					ui.Row(c.Key("id-title-row")).AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, "主权节点通行证 (Flash ID)").FontSize(14).FontWeight(700).TextColor(pal.text)
-						ui.Text(c, "已就绪 · 免密码自动签名").FontSize(12).TextColor(pal.accent)
-					})
-					ui.Row(c.Key("id-addr-row")).AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, "节点地址:").FontSize(12).TextColor(pal.muted)
-						ui.Text(c, p.activeIdentity.Address).FontSize(12).FontWeight(600).TextColor(pal.text).Selectable()
-					})
-					ui.Row(c.Key("id-actions")).Gap(8).Margin(4, 0, 0, 0).Children(func() {
-						ui.Button(c.Key("export-card"), "保存身份卡到桌面").
-							OnClick(func() { a.exportIdentityCardToDesktop(p) })
-						ui.Button(c.Key("reset-identity"), "更换/重置身份").
-							OnClick(func() { a.clearCurrentIdentity(p) })
-					})
-				})
 
-				// GoodPay Entitlement & XFB Asset Center
-				ui.Column(c.Key("goodpay-asset-card")).Padding(12).Gap(6).Radius(8).
-					Background(pal.hover).Border(1, pal.hairline).Children(func() {
-					ui.Row(c.Key("gp-title-row")).AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, "GoodPay 权益与资产中心 (XFB)").FontSize(14).FontWeight(700).TextColor(pal.text)
-						ui.Text(c, "流量贡献自动结算 · 原生账本核销与一键提币上链").FontSize(12).TextColor(pal.muted)
-					})
-
-					balStr := "0.0000 XFB"
-					earnedStr := "0.0000 XFB"
-					claimedStr := "0.0000 XFB"
-					if p.entitlementBalance != nil {
-						balStr = p.entitlementBalance.FormattedBalance
-						earnedStr = goodpay.FormatXFB(p.entitlementBalance.TotalEarnedUnits, goodpay.DefaultAmountScale)
-						claimedStr = goodpay.FormatXFB(p.entitlementBalance.ClaimedUnits, goodpay.DefaultAmountScale)
-					}
-
-					ui.Row(c.Key("gp-stats-row")).AlignItems(ui.Center).Gap(16).Children(func() {
-						ui.Column(c.Key("stat-bal")).Gap(2).Children(func() {
-							ui.Text(c, "待提币余额 (Remaining)").FontSize(11).TextColor(pal.muted)
-							ui.Text(c, balStr).FontSize(16).FontWeight(700).TextColor(pal.accent).Selectable()
+		// 2. 主卡片容器
+		ui.Column(c.Key("node-config")).Padding(18).Gap(14).Radius(16).Background(pal.card).Border(1, pal.hairline).Children(func() {
+			// A. 主权身份卡展示区
+			if p.activeIdentity == nil {
+				// 未创建身份：大厂 0 门槛 Hero 卡片
+				ui.Box(c.Key("identity-hero-card")).Radius(14).Background(pal.hover).
+					Border(1, pal.hairline).Padding(20, 22, 20, 22).Children(func() {
+					ui.Row(c.Key("hero-row")).AlignItems(ui.Center).Gap(16).Children(func() {
+						// 芯片卡图标
+						ui.Box(c.Key("hero-icon-box")).Size(52, 52).Radius(12).Background(pal.card).
+							Border(1, pal.hairline).Center().Children(func() {
+							ui.Icon(c, iconNetwork).Size(28, 28).TextColor(pal.accent)
 						})
-						ui.Column(c.Key("stat-earned")).Gap(2).Children(func() {
-							ui.Text(c, "累计收益 (Total)").FontSize(11).TextColor(pal.muted)
-							ui.Text(c, earnedStr).FontSize(13).FontWeight(600).TextColor(pal.text).Selectable()
-						})
-						ui.Column(c.Key("stat-claimed")).Gap(2).Children(func() {
-							ui.Text(c, "已提币上链 (Claimed)").FontSize(11).TextColor(pal.muted)
-							ui.Text(c, claimedStr).FontSize(13).FontWeight(600).TextColor(pal.muted).Selectable()
-						})
-					})
 
-					ui.Row(c.Key("gp-actions-row")).Gap(8).Margin(4, 0, 0, 0).Children(func() {
-						ui.Button(c.Key("gp-refresh-btn"), "刷新资产").
-							OnClick(func() { a.refreshGoodPayBalance(p) })
-						ui.Button(c.Key("gp-settle-btn"), "结算当前贡献流量").
-							OnClick(func() { a.settleCurrentContribution(p) })
-						ui.PrimaryButton(c.Key("gp-claim-btn"), "一键提币到链上金库").
-							OnClick(func() { a.claimXFBToChain(p) })
+						// 文案区
+						ui.Column(c.Key("hero-text-box")).Grow(1).Gap(4).Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+								ui.Text(c, "主权节点通行证 (Web3 身份卡)").FontSize(16).FontWeight(700).TextColor(pal.text)
+								ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(pal.card).Border(1, pal.hairline).Children(func() {
+									ui.Text(c, "免密直通").FontSize(11).TextColor(pal.accent)
+								})
+							})
+							ui.Text(c, "无需邮箱与手机号，一键生成专属公私钥 + 77 字节加密二维码身份卡").FontSize(13).TextColor(pal.muted)
+						})
+
+						// 主操作 CTA 按钮
+						ui.PrimaryButton(c.Key("create-id-btn"), "一键创建身份卡").
+							OnClick(func() { a.openCreateIdentityModal(p) })
 					})
 				})
 			} else {
-				ui.Column(c.Key("identity-setup")).Padding(12).Gap(6).Radius(8).
-					Background(pal.hover).Border(1, pal.hairline).Children(func() {
-					ui.Text(c, "主权节点通行证 (Web3 身份卡)").FontSize(14).FontWeight(700).TextColor(pal.text)
-					ui.Text(c, "无需邮箱与手机号，一键生成专属公私钥 + 77 字节加密二维码身份卡").FontSize(12).TextColor(pal.muted)
-					ui.Row(c.Key("setup-actions")).Gap(8).Margin(4, 0, 0, 0).Children(func() {
-						ui.PrimaryButton(c.Key("create-id-btn"), "一键创建身份卡").
-							OnClick(func() { a.createIdentityQuick(p) })
+				// 已创建身份：高质感身份就绪卡片
+				ui.Box(c.Key("identity-active-card")).Radius(14).Background(pal.hover).
+					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
+					ui.Column(c.Key("id-active-col")).Gap(10).Children(func() {
+						ui.Row(c.Key("id-head")).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+								ui.Box(c).Size(8, 8).Radius(4).Background(pal.accent)
+								ui.Text(c, "主权节点通行证 (Flash ID)").FontSize(15).FontWeight(700).TextColor(pal.text)
+							})
+							ui.Spacer(c)
+							ui.Text(c, "已就绪 · 免密码自动签名").FontSize(12).TextColor(pal.accent)
+						})
+
+						ui.Row(c.Key("id-addr-strip")).AlignItems(ui.Center).Gap(8).Padding(8, 12, 8, 12).
+							Radius(8).Background(pal.card).Border(1, pal.hairline).Children(func() {
+							ui.Text(c, "节点地址:").FontSize(12).TextColor(pal.muted)
+							ui.Text(c, p.activeIdentity.Address).FontSize(13).FontWeight(600).TextColor(pal.text).Selectable()
+							ui.Spacer(c)
+							copyBtn := ui.ButtonBase(c.Key("copy-addr-btn")).Padding(3, 8, 3, 8).Radius(6).
+								Background(pal.hover).Label("复制地址")
+							copyBtn.Children(func() {
+								ui.Text(c, "复制").FontSize(11).TextColor(pal.text)
+							})
+							if copyBtn.Clicked() {
+								_ = copyText(p.activeIdentity.Address)
+								a.toast = "节点地址已复制到剪贴板"
+							}
+						})
+
+						ui.Row(c.Key("id-actions")).Gap(10).Children(func() {
+							ui.Button(c.Key("export-card"), "保存身份卡到桌面").
+								OnClick(func() { a.exportIdentityCardToDesktop(p) })
+							ui.Button(c.Key("reset-identity"), "更换/重置身份").
+								OnClick(func() { a.clearCurrentIdentity(p) })
+						})
+					})
+				})
+
+				// B. GoodPay 权益与资产中心 (XFB)
+				ui.Box(c.Key("goodpay-asset-card")).Radius(14).Background(pal.hover).
+					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
+					ui.Column(c.Key("gp-col")).Gap(12).Children(func() {
+						ui.Row(c.Key("gp-title-row")).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "GoodPay 权益与资产中心 (XFB)").FontSize(15).FontWeight(700).TextColor(pal.text)
+							ui.Spacer(c)
+							ui.Text(c, "流量贡献自动结算 · 原生账本核销与一键提币上链").FontSize(12).TextColor(pal.muted)
+						})
+
+						balStr := "0.0000 XFB"
+						earnedStr := "0.0000 XFB"
+						claimedStr := "0.0000 XFB"
+						if p.entitlementBalance != nil {
+							balStr = p.entitlementBalance.FormattedBalance
+							earnedStr = goodpay.FormatXFB(p.entitlementBalance.TotalEarnedUnits, goodpay.DefaultAmountScale)
+							claimedStr = goodpay.FormatXFB(p.entitlementBalance.ClaimedUnits, goodpay.DefaultAmountScale)
+						}
+
+						// 三栏指标卡
+						ui.Row(c.Key("gp-stats-row")).Gap(12).Children(func() {
+							statBox := func(key, label, value string, isAccent bool) {
+								box := ui.Box(c.Key(key)).Grow(1).Padding(12, 14, 12, 14).Radius(10).
+									Background(pal.card).Border(1, pal.hairline)
+								box.Children(func() {
+									ui.Column(c).Gap(4).Children(func() {
+										ui.Text(c, label).FontSize(11).TextColor(pal.muted)
+										valTxt := ui.Text(c, value).FontSize(16).FontWeight(700).Selectable()
+										if isAccent {
+											valTxt.TextColor(pal.accent)
+										} else {
+											valTxt.TextColor(pal.text)
+										}
+									})
+								})
+							}
+							statBox("stat-bal", "待提币余额 (Remaining)", balStr, true)
+							statBox("stat-earned", "累计贡献收益 (Total)", earnedStr, false)
+							statBox("stat-claimed", "已提币上链 (Claimed)", claimedStr, false)
+						})
+
+						// 资产操作按钮
+						ui.Row(c.Key("gp-actions-row")).Gap(10).Children(func() {
+							ui.PrimaryButton(c.Key("gp-claim-btn"), "一键提币到链上金库").
+								OnClick(func() { a.claimXFBToChain(p) })
+							ui.Button(c.Key("gp-settle-btn"), "结算当前贡献流量").
+								OnClick(func() { a.settleCurrentContribution(p) })
+							ui.Button(c.Key("gp-refresh-btn"), "刷新资产").
+								OnClick(func() { a.refreshGoodPayBalance(p) })
+						})
 					})
 				})
 			}
 
+			// C. 核心控制按钮操作栏
+			ui.Row(c.Key("actions")).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted).
+					OnClick(func() { a.runNodeAction("apply") })
+				if media {
+					ui.PrimaryButton(c.Key("media-check"), "读取云端判定").Disabled(disabled).
+						OnClick(func() { a.runNodeAction("media-check") })
+				}
+				ui.PrimaryButton(c.Key("start"), "检查审核并启动").Disabled(disabled || sharing).
+					OnClick(func() { a.runNodeAction("start") })
+				ui.Button(c.Key("stop"), "停止节点").Disabled(disabled || !sharing).
+					OnClick(func() { a.runNodeAction("stop") })
+
+				ui.Spacer(c)
+
+				// 高级设置折叠开关
+				advLabel := "⚙️ 高级配置 (网络业务/目录)"
+				if p.showAdvancedConfig {
+					advLabel = "收起高级配置 ˄"
+				}
+				toggleBtn := ui.ButtonBase(c.Key("toggle-adv-btn")).Padding(6, 12, 6, 12).Radius(8).
+					Background(pal.hover).Label(advLabel)
+				toggleBtn.Children(func() {
+					ui.Text(c, advLabel).FontSize(12).TextColor(pal.muted)
+				})
+				if toggleBtn.Clicked() {
+					p.showAdvancedConfig = !p.showAdvancedConfig
+				}
+			})
+
+			// D. 节点表单字段区（包含高级设置与向后兼容输入项）
 			field := func(caption, label, placeholder string, value *string, password, disabled bool) {
 				ui.Row(c.Key(label)).AlignItems(ui.Center).Gap(10).Children(func() {
 					ui.Text(c, caption).Width(78).FontSize(13).TextColor(pal.text)
@@ -222,6 +334,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 					input.OnChange(func() { p.message = "" })
 				})
 			}
+
 			field("Agent 程序", "Agent 可执行文件", "FlashMateNodeAgent.exe 的绝对路径", &p.exe, false, disabled || sharing)
 			field("状态目录", "节点状态目录", "保存节点绑定的绝对路径", &p.root, false, disabled || sharing)
 			ui.Row(c.Key("workload")).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
@@ -237,22 +350,16 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 			}
 			field("账号", "节点账号", "首次申请使用的节点账号", &p.username, false, disabled || submitted)
 			field("密码", "节点密码", "节点账号密码", &p.password, true, disabled || submitted)
-			ui.Row(c.Key("actions")).Wrap().Gap(8).Margin(6, 0, 0, 0).Children(func() {
-				ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted).
-					OnClick(func() { a.runNodeAction("apply") })
-				if media {
-					ui.PrimaryButton(c.Key("media-check"), "读取云端判定").Disabled(disabled).
-						OnClick(func() { a.runNodeAction("media-check") })
-				}
-				ui.PrimaryButton(c.Key("start"), "检查审核并启动").Disabled(disabled || sharing).
-					OnClick(func() { a.runNodeAction("start") })
-				ui.Button(c.Key("stop"), "停止节点").Disabled(disabled || !sharing).
-					OnClick(func() { a.runNodeAction("stop") })
-			})
 		})
-		ui.Column(c.Key("node-result")).Padding(16).Gap(5).Radius(12).Border(1, pal.hairline).Children(func() {
-			ui.Text(c, "节点状态").FontSize(15).FontWeight(700).TextColor(pal.text)
-			ui.Text(c, nodeStageText(status)).FontSize(14).FontWeight(600).TextColor(pal.text)
+
+		// 3. 节点运行与结果监控卡片
+		ui.Column(c.Key("node-result")).Padding(18).Gap(10).Radius(16).Background(pal.card).Border(1, pal.hairline).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "节点状态").FontSize(16).FontWeight(700).TextColor(pal.text)
+				ui.Spacer(c)
+				ui.Text(c, nodeStageText(status)).FontSize(13).FontWeight(600).TextColor(pal.accent)
+			})
+
 			for _, item := range []struct{ label, value string }{
 				{"主权身份地址", status.NodeAddress},
 				{"本次请求业务", status.Workload}, {"云端申请业务", status.Capabilities}, {"该申请的云端准入状态", status.AdmissionState},
@@ -264,6 +371,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 					ui.Text(c, item.label+"  "+item.value).FontSize(12).TextColor(pal.muted).Selectable()
 				}
 			}
+
 			switch status.Eligibility {
 			case "INELIGIBLE":
 				ui.Text(c, "最近一次云端判定：实时媒体能力未达标").FontSize(13).TextColor(pal.text)
@@ -275,6 +383,8 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 			if status.Reasons != "" {
 				ui.Text(c, "云端原因  "+status.Reasons).FontSize(12).TextColor(pal.muted).Selectable()
 			}
+
+			// 消息通知条
 			message := p.busy
 			if message == "" {
 				message = p.message
@@ -283,12 +393,214 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 				}
 			}
 			if message != "" {
-				ui.Text(c, message).TextColor(pal.text).FontSize(13).Selectable()
+				ui.Box(c.Key("status-msg-banner")).Padding(10, 14, 10, 14).Radius(8).
+					Background(pal.hover).Border(1, pal.hairline).Children(func() {
+					ui.Text(c, message).TextColor(pal.text).FontSize(13).Selectable()
+				})
 			}
 			if !nodesession.Available {
 				ui.Text(c, "本构建未启用节点 SDK。节点操作需要启用该 SDK 的 Windows x64 本地构建。").TextColor(pal.muted).FontSize(12)
 			}
 		})
+
+		// 4. 挂载 0 门槛主权身份卡向导弹窗 (Modal)
+		a.identityCardModal(c, p)
+	})
+}
+
+// openCreateIdentityModal 打开身份卡向导弹窗
+func (a *app) openCreateIdentityModal(p *nodeServicePanel) {
+	p.identityModalOpen = true
+	p.identityModalStep = 0
+	p.modalPassword = ""
+	p.modalConfirmPass = ""
+	p.modalError = ""
+	p.modalBusy = false
+}
+
+// closeIdentityModal 关闭身份卡向导弹窗
+func (a *app) closeIdentityModal(p *nodeServicePanel) {
+	p.identityModalOpen = false
+	p.modalPassword = ""
+	p.modalConfirmPass = ""
+	p.modalError = ""
+	p.modalBusy = false
+}
+
+// submitModalCreateIdentity 处理弹窗向导内提交身份创建
+func (a *app) submitModalCreateIdentity(p *nodeServicePanel) {
+	pass := strings.TrimSpace(p.modalPassword)
+	confirm := strings.TrimSpace(p.modalConfirmPass)
+	if pass == "" {
+		p.modalError = "请输入至少 8 位解锁密码"
+		return
+	}
+	if pass != confirm {
+		p.modalError = "两次输入的密码不一致，请仔细核对"
+		return
+	}
+	if err := identity.ValidatePasswordStrength(pass); err != nil {
+		p.modalError = err.Error()
+		return
+	}
+
+	p.modalBusy = true
+	p.modalError = ""
+
+	id, err := identity.CreateNewIdentity()
+	if err != nil {
+		p.modalBusy = false
+		p.modalError = "创建主权身份失败: " + err.Error()
+		return
+	}
+
+	if filepath.IsAbs(p.root) {
+		_ = identity.SaveToLocalStore(p.root, id)
+	}
+
+	p.activeIdentity = id
+	p.username = id.Address
+	p.password = pass
+
+	// 导出身份卡至桌面
+	a.exportIdentityCardToDesktop(p)
+
+	p.modalBusy = false
+	p.identityModalStep = 1 // 切换至成功展示步骤
+	a.toast = "主权身份卡已成功保存至系统桌面"
+	go a.refreshGoodPayBalance(p)
+}
+
+// identityCardModal 渲染大厂级别 0 门槛主权身份卡向导弹窗
+func (a *app) identityCardModal(c *ui.Context, p *nodeServicePanel) {
+	pal := a.pal
+
+	ui.DialogBase(c.Key("identity-wizard-dialog"), &p.identityModalOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.50))
+
+		panel.Width(440).Padding(24, 28, 24, 28).Radius(18).Gap(14).
+			Background(pal.card).Border(1, pal.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.45)).
+			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
+
+		if p.identityModalStep == 0 {
+			// Step 0: 输入密码向导
+			ui.Row(c.Key("modal-step0-head")).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.Box(c).Size(36, 36).Radius(10).Background(pal.hover).Border(1, pal.hairline).Center().Children(func() {
+						ui.Icon(c, iconNetwork).Size(20, 20).TextColor(pal.accent)
+					})
+					ui.Column(c).Gap(2).Children(func() {
+						ui.Text(c, "创建主权身份卡 (Web3 DePIN)").FontSize(17).FontWeight(700).TextColor(pal.text)
+						ui.Text(c, "设置本地解锁密码，用于生成并加密保护您的身份卡").FontSize(12).TextColor(pal.muted)
+					})
+				})
+				ui.Spacer(c)
+				closeBtn := ui.ButtonBase(c.Key("modal-x-btn")).Size(26, 26).Radius(13).
+					Background(pal.hover).Center().Label("关闭")
+				closeBtn.Children(func() {
+					ui.Icon(c, iconX).Size(12, 12).TextColor(pal.muted)
+				})
+				if closeBtn.Clicked() {
+					a.closeIdentityModal(p)
+				}
+			})
+
+			// 提示 Banner
+			ui.Box(c.Key("modal-tip-banner")).Padding(10, 12, 10, 12).Radius(8).
+				Background(pal.hover).Border(1, pal.hairline).Children(func() {
+				ui.Text(c, "💡 密码仅保存在本地用于加密身份卡，平台无从获知，请务必妥善保管。").FontSize(12).TextColor(pal.muted)
+			})
+
+			// 密码输入表单
+			ui.Column(c.Key("modal-form")).Gap(10).Children(func() {
+				ui.Column(c.Key("modal-f1")).Gap(4).Children(func() {
+					ui.Text(c, "设置解锁密码").FontSize(12.5).FontWeight(600).TextColor(pal.text)
+					ui.TextInput(c.Key("modal-input-pass"), &p.modalPassword).Height(34).
+						Placeholder("至少 8 位包含字母与数字").Password().
+						OnChange(func() { p.modalError = "" })
+				})
+
+				ui.Column(c.Key("modal-f2")).Gap(4).Children(func() {
+					ui.Text(c, "确认解锁密码").FontSize(12.5).FontWeight(600).TextColor(pal.text)
+					ui.TextInput(c.Key("modal-input-confirm"), &p.modalConfirmPass).Height(34).
+						Placeholder("请再次输入相同的密码").Password().
+						OnChange(func() { p.modalError = "" })
+				})
+			})
+
+			// 错误提示条
+			if p.modalError != "" {
+				ui.Box(c.Key("modal-err-box")).Padding(8, 12, 8, 12).Radius(6).
+					Background(pal.hover).Border(1, pal.hairline).Children(func() {
+					ui.Text(c, p.modalError).FontSize(12).TextColor(pal.accent)
+				})
+			}
+
+			// 底部操作按钮
+			ui.Row(c.Key("modal-actions")).Gap(10).Justify(ui.End).AlignItems(ui.Center).Margin(6, 0, 0, 0).Children(func() {
+				ui.Button(c.Key("modal-cancel-btn"), "取消").
+					OnClick(func() { a.closeIdentityModal(p) })
+				ui.PrimaryButton(c.Key("modal-submit-btn"), "立即生成并导出身份卡").
+					OnClick(func() { a.submitModalCreateIdentity(p) })
+			})
+		} else {
+			// Step 1: 成功展示卡片
+			ui.Row(c.Key("modal-step1-head")).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.Box(c).Size(36, 36).Radius(10).Background(pal.hover).Border(1, pal.hairline).Center().Children(func() {
+						ui.Icon(c, iconCheck).Size(20, 20).TextColor(pal.accent)
+					})
+					ui.Column(c).Gap(2).Children(func() {
+						ui.Text(c, "主权身份卡创建成功！").FontSize(17).FontWeight(700).TextColor(pal.text)
+						ui.Text(c, "去中心化主权节点凭证已就绪，已自动关联免密签名").FontSize(12).TextColor(pal.muted)
+					})
+				})
+				ui.Spacer(c)
+				closeBtn := ui.ButtonBase(c.Key("modal-x-btn-done")).Size(26, 26).Radius(13).
+					Background(pal.hover).Center().Label("关闭")
+				closeBtn.Children(func() {
+					ui.Icon(c, iconX).Size(12, 12).TextColor(pal.muted)
+				})
+				if closeBtn.Clicked() {
+					a.closeIdentityModal(p)
+				}
+			})
+
+			// 节点地址展示卡片
+			if p.activeIdentity != nil {
+				ui.Column(c.Key("modal-addr-card")).Padding(12, 14, 12, 14).Radius(10).
+					Background(pal.hover).Border(1, pal.hairline).Gap(4).Children(func() {
+					ui.Text(c, "您的专属节点公钥地址 (Ethereum-Compatible)").FontSize(11).TextColor(pal.muted)
+					ui.Row(c).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, p.activeIdentity.Address).FontSize(13).FontWeight(700).TextColor(pal.text).Selectable()
+						ui.Spacer(c)
+						copyBtn := ui.ButtonBase(c.Key("modal-copy-btn")).Padding(3, 8, 3, 8).Radius(6).
+							Background(pal.card).Border(1, pal.hairline).Label("复制地址")
+						copyBtn.Children(func() {
+							ui.Text(c, "复制").FontSize(11).TextColor(pal.text)
+						})
+						if copyBtn.Clicked() {
+							_ = copyText(p.activeIdentity.Address)
+							a.toast = "地址已复制到剪贴板"
+						}
+					})
+				})
+			}
+
+			// 桌面保存路径卡片
+			ui.Column(c.Key("modal-desktop-card")).Padding(12, 14, 12, 14).Radius(10).
+				Background(pal.hover).Border(1, pal.hairline).Gap(4).Children(func() {
+				ui.Text(c, "加密身份卡 (PNG) 已安全保存至：").FontSize(11).TextColor(pal.muted)
+				ui.Text(c, p.identityExportPath).FontSize(12).FontWeight(600).TextColor(pal.accent).Selectable()
+				ui.Text(c, "已内嵌 77 字节高密 Keystore 密文与防篡改二维码，可在任意设备扫码导入。").FontSize(11).TextColor(pal.muted)
+			})
+
+			// 完成按钮
+			ui.Row(c.Key("modal-done-actions")).Justify(ui.End).Margin(6, 0, 0, 0).Children(func() {
+				ui.PrimaryButton(c.Key("modal-finish-btn"), "完成，开始使用").
+					OnClick(func() { a.closeIdentityModal(p) })
+			})
+		}
 	})
 }
 
@@ -442,7 +754,9 @@ func (a *app) runNodeAction(action string) {
 
 func (a *app) createIdentityQuick(p *nodeServicePanel) {
 	if strings.TrimSpace(p.password) == "" {
-		p.message = "请先在【节点密码】框输入至少 8 位包含字母与数字的解锁密码，以加密保护您的身份卡"
+		// 无密码输入时，自动呼起大厂级 0 门槛密码向导弹窗
+		a.openCreateIdentityModal(p)
+		p.message = "请在弹出的卡片中输入解锁密码以生成身份卡"
 		return
 	}
 	if err := identity.ValidatePasswordStrength(p.password); err != nil {

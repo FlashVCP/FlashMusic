@@ -10,7 +10,7 @@
   "updates": {
     "publicKey": "8OVNh8EU+b7td0FHO9a3cgM0EtLlNWWLVY5LLOn4tbQ=",
     "privateKey": ".keys/mygo-update.key",
-    "github": "FlashVCP/FlashMusic",
+    "url": "https://dl.flashvcp.com/desktop",
     "tagPrefix": "v",
     "changelog": "CHANGELOG.md",
     "deltas": 0

@@ -241,3 +241,79 @@ func TestNodeServiceGoodPaySettlementAndClaimUIFlow(t *testing.T) {
 		t.Errorf("expected claimed units %d, got %d", initialRemaining, p.entitlementBalance.ClaimedUnits)
 	}
 }
+
+// TestNodeServiceIdentityWizardModalFlow verifies the step-by-step card modal UX for 0-barrier identity creation.
+func TestNodeServiceIdentityWizardModalFlow(t *testing.T) {
+	a := newTestApp()
+	root := t.TempDir()
+	t.Setenv("FLASHMUSIC_NODE_STATE_ROOT", root)
+	p := a.getNodeService()
+	defer a.closeNodeService()
+
+	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
+
+	// 1. Initial State: identity is nil, modal is closed
+	if p.identityModalOpen {
+		t.Fatal("modal should initially be closed")
+	}
+
+	// 2. Click "一键创建身份卡" -> Modal opens at Step 0
+	if err := view.Click("一键创建身份卡"); err != nil {
+		t.Fatalf("failed to click create identity button: %v", err)
+	}
+	view.Frame()
+	if !p.identityModalOpen || p.identityModalStep != 0 {
+		t.Fatalf("modal did not open at Step 0: open=%v step=%d", p.identityModalOpen, p.identityModalStep)
+	}
+	if !view.HasText("创建主权身份卡 (Web3 DePIN)") {
+		t.Fatal("modal title not found in view tree")
+	}
+
+	// 3. Password mismatch validation
+	p.modalPassword = "Password123"
+	p.modalConfirmPass = "MismatchPassword"
+	a.submitModalCreateIdentity(p)
+	if p.modalError != "两次输入的密码不一致，请仔细核对" || p.activeIdentity != nil {
+		t.Fatalf("password mismatch should be blocked, got err: %s", p.modalError)
+	}
+
+	// 4. Weak password validation
+	p.modalPassword = "weak"
+	p.modalConfirmPass = "weak"
+	a.submitModalCreateIdentity(p)
+	if p.modalError == "" || p.activeIdentity != nil {
+		t.Fatal("weak password should be blocked")
+	}
+
+	// 5. Successful submission with strong password -> Transitions to Step 1
+	p.modalPassword = "StrongNodePassword2026!"
+	p.modalConfirmPass = "StrongNodePassword2026!"
+	a.submitModalCreateIdentity(p)
+	view.Frame()
+
+	if p.activeIdentity == nil {
+		t.Fatal("active identity was not created")
+	}
+	if p.identityModalStep != 1 {
+		t.Fatalf("expected modal step 1, got %d", p.identityModalStep)
+	}
+	if !view.HasText("主权身份卡创建成功！") {
+		t.Fatal("step 1 success view not rendered")
+	}
+	if !view.HasText(p.activeIdentity.Address) {
+		t.Fatal("created identity address not shown in success modal")
+	}
+
+	// 6. Click "完成，开始使用" -> Modal closes and active identity is retained
+	if err := view.Click("完成，开始使用"); err != nil {
+		t.Fatalf("failed to click finish button: %v", err)
+	}
+	view.Frame()
+	if p.identityModalOpen {
+		t.Fatal("modal should be closed after finishing")
+	}
+	if !view.HasText("主权节点通行证 (Flash ID)") {
+		t.Fatal("main panel should now display active identity card")
+	}
+}
+
