@@ -40,7 +40,7 @@ func GenerateQRCodePNG(compactBase64 string) ([]byte, error) {
 	return code.PNG(), nil
 }
 
-// RenderIdentityCard generates a complete high-fidelity PNG Identity Card (Paper Wallet).
+// RenderIdentityCard generates a complete high-fidelity PNG Identity Card (Paper Wallet) in Apple Card clean light theme.
 // It embeds the encrypted keystore both visually as a Level-H QR code and inside the PNG metadata chunk for 100% reliable import.
 func RenderIdentityCard(id *Identity, password string) ([]byte, error) {
 	if id == nil {
@@ -64,63 +64,64 @@ func RenderIdentityCard(id *Identity, password string) ([]byte, error) {
 
 	canvas := image.NewRGBA(image.Rect(0, 0, CardWidth, CardHeight))
 
-	// 1. 背景渐变 (曜石黑到深海墨蓝)
+	// 1. 纯净优雅亮色底板渐变 (纯白至微奶白 / 钛银质感: #ffffff -> #f8fafc -> #f1f5f9)
 	for y := 0; y < CardHeight; y++ {
 		t := float64(y) / float64(CardHeight)
-		r := uint8(13 + t*8)
-		g := uint8(16 + t*10)
-		b := uint8(25 + t*18)
+		r := uint8(255 - t*8)
+		g := uint8(255 - t*6)
+		b := uint8(255 - t*4)
 		for x := 0; x < CardWidth; x++ {
 			canvas.SetRGBA(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
 		}
 	}
 
-	// 2. 细微科技防伪斜线纹理 (微弱精致网格)
+	// 2. 细微科技防伪浅色网格 (极淡的灰银色)
 	for y := 0; y < CardHeight; y++ {
 		for x := 0; x < CardWidth; x++ {
-			if (x+y)%24 == 0 || (x-y+1000)%24 == 0 {
+			if (x+y)%28 == 0 || (x-y+1000)%28 == 0 {
 				c := canvas.RGBAAt(x, y)
 				canvas.SetRGBA(x, y, color.RGBA{
-					R: min255(int(c.R) + 12),
-					G: min255(int(c.G) + 16),
-					B: min255(int(c.B) + 26),
+					R: sub255(int(c.R) - 6),
+					G: sub255(int(c.G) - 6),
+					B: sub255(int(c.B) - 6),
 					A: 255,
 				})
 			}
 		}
 	}
 
-	// 3. 卡片外层边缘金质双边框与内边距
-	goldAccent := color.RGBA{R: 218, G: 168, B: 42, A: 255} // Champagne Gold
-	goldMuted := color.RGBA{R: 140, G: 108, B: 30, A: 255}
-	drawRoundedRectBorder(canvas, 16, 16, CardWidth-16, CardHeight-16, 20, goldMuted, 1)
-	drawRoundedRectBorder(canvas, 19, 19, CardWidth-19, CardHeight-19, 18, color.RGBA{40, 50, 70, 255}, 1)
+	// 3. 卡片外层双层高雅银灰/钛金微边框
+	borderOuter := color.RGBA{R: 203, G: 213, B: 225, A: 255} // Slate-300
+	borderInner := color.RGBA{R: 226, G: 232, B: 240, A: 255} // Slate-200
+	drawRoundedRectBorder(canvas, 16, 16, CardWidth-16, CardHeight-16, 20, borderOuter, 1)
+	drawRoundedRectBorder(canvas, 19, 19, CardWidth-19, CardHeight-19, 18, borderInner, 1)
 
-	// 顶部高光弧线
-	for x := 60; x < CardWidth-60; x++ {
+	// 顶部香槟金流光微边 (高雅点缀)
+	for x := 80; x < CardWidth-80; x++ {
 		ratio := 1.0 - math.Abs(float64(x-CardWidth/2))/float64(CardWidth/2)
 		alpha := uint8(ratio * 220)
-		canvas.SetRGBA(x, 18, color.RGBA{R: 245, G: 205, B: 85, A: alpha})
+		canvas.SetRGBA(x, 18, color.RGBA{R: 217, G: 119, B: 6, A: alpha})
 	}
 
-	// 4. 左侧二维码卡槽 (珍珠白底板 + 柔和圆角)
+	// 4. 左侧二维码卡槽 (高纯度雪白卡槽 + 柔和细边框 + 微内阴影)
 	qrSize := 216
 	plateX := 48
 	plateY := 72
 	plateW := qrSize + 32
 	plateH := qrSize + 32
-	fillRoundedRect(canvas, plateX, plateY, plateX+plateW, plateY+plateH, 14, color.RGBA{248, 250, 252, 255})
-	drawRoundedRectBorder(canvas, plateX, plateY, plateX+plateW, plateY+plateH, 14, color.RGBA{210, 215, 225, 255}, 1)
+	fillRoundedRect(canvas, plateX, plateY, plateX+plateW, plateY+plateH, 14, color.White)
+	drawRoundedRectBorder(canvas, plateX, plateY, plateX+plateW, plateY+plateH, 14, color.RGBA{203, 213, 225, 255}, 1)
+	drawRoundedRectBorder(canvas, plateX+1, plateY+1, plateX+plateW-1, plateY+plateH-1, 13, color.RGBA{241, 245, 249, 255}, 1)
 
-	// 缩放并居中绘制二维码
+	// 绘制二维码
 	scaleNearest(canvas, image.Rect(plateX+16, plateY+16, plateX+16+qrSize, plateY+16+qrSize), qrImg)
 
-	// 二维码中心嵌入金色安全徽标 (28x28 圆角卡槽 + 盾牌)
+	// 二维码中心嵌入高辨识度徽标 (28x28 雪白圆角底座 + 翡翠绿盾牌)
 	emblemX := plateX + 16 + qrSize/2 - 14
 	emblemY := plateY + 16 + qrSize/2 - 14
-	fillRoundedRect(canvas, emblemX, emblemY, emblemX+28, emblemY+28, 6, color.RGBA{18, 22, 34, 255})
-	drawRoundedRectBorder(canvas, emblemX, emblemY, emblemX+28, emblemY+28, 6, goldAccent, 1)
-	drawMiniShield(canvas, emblemX+6, emblemY+5, goldAccent)
+	fillRoundedRect(canvas, emblemX, emblemY, emblemX+28, emblemY+28, 6, color.White)
+	drawRoundedRectBorder(canvas, emblemX, emblemY, emblemX+28, emblemY+28, 6, color.RGBA{16, 185, 129, 255}, 1)
+	drawMiniShield(canvas, emblemX+6, emblemY+5, color.RGBA{16, 185, 129, 255})
 
 	// 5. 字体渲染系统
 	regularFont, _ := opentype.Parse(goregular.TTF)
@@ -159,73 +160,77 @@ func RenderIdentityCard(id *Identity, password string) ([]byte, error) {
 		drawer.DrawString(text)
 	}
 
-	// 二维码下方辅助说明
-	drawText(plateX+36, plateY+plateH+24, "[ SCAN TO IMPORT / 扫码导入 ]", 11.5, color.RGBA{130, 180, 240, 255}, true, false)
-	drawText(plateX+22, plateY+plateH+42, "Level-H Error Correction · AES-256", 10.5, color.RGBA{130, 140, 160, 255}, false, false)
+	// 二维码下方辅助说明 (高级科技蓝灰)
+	drawText(plateX+36, plateY+plateH+24, "[ SCAN TO IMPORT / 扫码导入 ]", 11.5, color.RGBA{2, 132, 199, 255}, true, false)
+	drawText(plateX+22, plateY+plateH+42, "Level-H Error Correction · AES-256", 10.5, color.RGBA{100, 116, 139, 255}, false, false)
 
 	// 6. 右侧区域内容绘制
 	rightX := 336
+	boxW := CardWidth - rightX - 48 // 476px
 
-	// A. 顶部品牌与卡种标题
-	drawText(rightX, 72, "FLASHVCP DEPIN NETWORK", 11.5, goldAccent, true, false)
-	drawText(rightX, 102, "SOVEREIGN IDENTITY CARD", 22, color.RGBA{245, 248, 255, 255}, true, false)
-	drawText(rightX, 126, "去中心化主权节点通行证 · 免密验签凭据", 12.5, color.RGBA{140, 155, 180, 255}, false, false)
+	// A. 顶部品牌与卡种标题 (石墨黑高对比排版)
+	drawText(rightX, 72, "FLASHVCP DEPIN NETWORK", 11.5, color.RGBA{180, 83, 9, 255}, true, false) // 琥珀暗金
+	drawText(rightX, 102, "SOVEREIGN IDENTITY CARD", 22, color.RGBA{15, 23, 42, 255}, true, false)  // Slate-900
+	drawText(rightX, 126, "去中心化主权节点通行证 · 免密验签凭据", 12.5, color.RGBA{71, 85, 105, 255}, false, false)
 
-	// 右上角智能芯片图标 (Smart Chip 46x34)
-	chipX := CardWidth - 110
+	// 右上角智能金色芯片 (Smart Chip 46x34 在亮底上尤为醒目)
+	chipX := CardWidth - 106
 	chipY := 68
 	drawSmartChip(canvas, chipX, chipY)
 
-	// Web3 状态徽章 (绿点 + ACTIVE)
+	// Web3 状态徽章 (极简柔和绿底 + 翠绿微标)
 	badgeX := rightX
 	badgeY := 142
-	fillRoundedRect(canvas, badgeX, badgeY, badgeX+136, badgeY+22, 11, color.RGBA{20, 42, 35, 255})
-	drawRoundedRectBorder(canvas, badgeX, badgeY, badgeX+136, badgeY+22, 11, color.RGBA{34, 197, 94, 255}, 1)
-	fillCircle(canvas, badgeX+12, badgeY+11, 4, color.RGBA{34, 197, 94, 255})
-	drawText(badgeX+24, badgeY+15, "SECURED & ACTIVE", 9.5, color.RGBA{74, 222, 128, 255}, true, false)
+	fillRoundedRect(canvas, badgeX, badgeY, badgeX+142, badgeY+22, 11, color.RGBA{236, 253, 245, 255})
+	drawRoundedRectBorder(canvas, badgeX, badgeY, badgeX+142, badgeY+22, 11, color.RGBA{52, 211, 153, 255}, 1)
+	fillCircle(canvas, badgeX+13, badgeY+11, 4, color.RGBA{16, 185, 129, 255})
+	drawText(badgeX+25, badgeY+15, "SECURED & ACTIVE", 9.5, color.RGBA{5, 150, 105, 255}, true, false)
 
-	// B. 核心公钥地址控制台卡槽
+	// B. 核心公钥地址控制台卡槽 (极简亮灰底 + 纯黑等宽文字)
 	boxY := 182
-	boxW := CardWidth - rightX - 52
 	boxH := 104
-	fillRoundedRect(canvas, rightX, boxY, rightX+boxW, boxY+boxH, 12, color.RGBA{22, 28, 42, 255})
-	drawRoundedRectBorder(canvas, rightX, boxY, rightX+boxW, boxY+boxH, 12, color.RGBA{50, 65, 95, 255}, 1)
+	fillRoundedRect(canvas, rightX, boxY, rightX+boxW, boxY+boxH, 12, color.RGBA{248, 250, 252, 255})
+	drawRoundedRectBorder(canvas, rightX, boxY, rightX+boxW, boxY+boxH, 12, color.RGBA{203, 213, 225, 255}, 1)
 
-	// 地址卡槽内部
-	drawText(rightX+18, boxY+28, "NODE PUBLIC ADDRESS / 专属节点公钥地址 (Ethereum-Compatible)", 10.5, color.RGBA{140, 155, 180, 255}, false, false)
-	drawText(rightX+18, boxY+58, id.Address, 14.5, color.RGBA{255, 255, 255, 255}, true, true)
-	drawText(rightX+18, boxY+84, "Key Algorithm: secp256k1 · Curve: Koblitz · Non-Custodial", 10.5, color.RGBA{100, 175, 255, 255}, false, false)
+	drawText(rightX+18, boxY+28, "NODE PUBLIC ADDRESS / 专属节点公钥地址 (Ethereum-Compatible)", 10.5, color.RGBA{100, 116, 139, 255}, false, false)
+	drawText(rightX+18, boxY+58, id.Address, 14.5, color.RGBA{15, 23, 42, 255}, true, true)
+	drawText(rightX+18, boxY+84, "Key Algorithm: secp256k1 · Curve: Koblitz · Non-Custodial", 10.5, color.RGBA{2, 132, 199, 255}, false, false)
 
 	// C. 双栏参数规格区 (Specifications)
 	specY := 304
-	fillRoundedRect(canvas, rightX, specY, rightX+boxW, specY+76, 10, color.RGBA{18, 23, 35, 255})
-	drawRoundedRectBorder(canvas, rightX, specY, rightX+boxW, specY+76, 10, color.RGBA{38, 48, 70, 255}, 1)
+	specH := 76
+	fillRoundedRect(canvas, rightX, specY, rightX+boxW, specY+specH, 10, color.RGBA{248, 250, 252, 255})
+	drawRoundedRectBorder(canvas, rightX, specY, rightX+boxW, specY+specH, 10, color.RGBA{226, 232, 240, 255}, 1)
 
 	col1X := rightX + 18
-	col2X := rightX + boxW/2 + 10
-	drawText(col1X, specY+26, "STANDARD :", 10, goldMuted, true, false)
-	drawText(col1X+72, specY+26, "EIP-191 / BIP-39", 10, color.RGBA{220, 230, 245, 255}, false, true)
+	col2X := rightX + boxW/2 + 8
+	labelCol := color.RGBA{120, 53, 15, 255} // Amber-900
+	valCol := color.RGBA{30, 41, 59, 255}    // Slate-800
 
-	drawText(col1X, specY+52, "WORKLOAD :", 10, goldMuted, true, false)
-	drawText(col1X+72, specY+52, "MEDIA_SEGMENT_CACHE", 10, color.RGBA{220, 230, 245, 255}, false, true)
+	drawText(col1X, specY+26, "STANDARD :", 10, labelCol, true, false)
+	drawText(col1X+72, specY+26, "EIP-191 / BIP-39", 10, valCol, false, true)
 
-	drawText(col2X, specY+26, "SECURITY :", 10, goldMuted, true, false)
-	drawText(col2X+68, specY+26, "Scrypt + AES-256-GCM", 10, color.RGBA{220, 230, 245, 255}, false, true)
+	drawText(col1X, specY+52, "WORKLOAD :", 10, labelCol, true, false)
+	drawText(col1X+72, specY+52, "MEDIA_SEGMENT_CACHE", 10, valCol, false, true)
 
-	drawText(col2X, specY+52, "NETWORK  :", 10, goldMuted, true, false)
-	drawText(col2X+68, specY+52, "FlashVCP DePIN Edge", 10, color.RGBA{220, 230, 245, 255}, false, true)
+	drawText(col2X, specY+26, "SECURITY :", 10, labelCol, true, false)
+	drawText(col2X+68, specY+26, "Scrypt + AES-256-GCM", 10, valCol, false, true)
 
-	// D. 底部金融级安全警示条 (Security Notice)
-	warnY := 402
-	warnH := 66
-	fillRoundedRect(canvas, rightX, warnY, rightX+boxW, warnY+warnH, 10, color.RGBA{36, 20, 26, 255})
-	drawRoundedRectBorder(canvas, rightX, warnY, rightX+boxW, warnY+warnH, 10, color.RGBA{185, 60, 75, 255}, 1)
+	drawText(col2X, specY+52, "NETWORK  :", 10, labelCol, true, false)
+	drawText(col2X+68, specY+52, "FlashVCP DePIN Edge", 10, valCol, false, true)
+
+	// D. 底部金融级安全警示条 (大厂标准：温和浅琥珀色底 + 规范双行留白防溢出)
+	warnY := 396
+	warnH := 76
+	fillRoundedRect(canvas, rightX, warnY, rightX+boxW, warnY+warnH, 10, color.RGBA{254, 242, 242, 255}) // 浅暖粉白
+	drawRoundedRectBorder(canvas, rightX, warnY, rightX+boxW, warnY+warnH, 10, color.RGBA{248, 113, 113, 255}, 1) // 浅红边框
 
 	// 原生矢量黄色三角警示标
-	drawWarningTriangle(canvas, rightX+16, warnY+14)
+	drawWarningTriangle(canvas, rightX+16, warnY+13)
 
-	drawText(rightX+38, warnY+26, "SECURITY EMERGENCY NOTICE / 安全保密守则", 11, color.RGBA{250, 110, 120, 255}, true, false)
-	drawText(rightX+16, warnY+48, "本卡包含高密离线加密私钥，仅供本机免密验签与清算。请妥善离线保存，严禁分享他人或上传公开网络！", 10.5, color.RGBA{225, 175, 185, 255}, false, false)
+	drawText(rightX+38, warnY+25, "SECURITY EMERGENCY NOTICE / 安全保密守则", 10.5, color.RGBA{185, 28, 28, 255}, true, false)
+	drawText(rightX+16, warnY+46, "• 本卡内嵌高密离线加密私钥，仅用于本机免密验签与清算。", 9.5, color.RGBA{127, 29, 29, 255}, false, false)
+	drawText(rightX+16, warnY+64, "• 请务必离线妥善保管，严禁分享他人、截图泄露或上传至公开网络！", 9.5, color.RGBA{127, 29, 29, 255}, false, false)
 
 	// 7. 编码为 PNG
 	var buf bytes.Buffer
@@ -278,10 +283,7 @@ func ParseIdentityCard(input []byte) (string, error) {
 	return "", errors.New("未能从所选图片中识别出有效的 FlashMusic 节点身份卡数据，请确认文件完整性")
 }
 
-func min255(v int) uint8 {
-	if v > 255 {
-		return 255
-	}
+func sub255(v int) uint8 {
 	if v < 0 {
 		return 0
 	}
@@ -377,9 +379,9 @@ func fillCircle(dst draw.Image, cx, cy, r int, col color.Color) {
 
 // drawSmartChip 绘制高质感金色智能芯片图案 (46x34)
 func drawSmartChip(dst draw.Image, x, y int) {
-	goldBase := color.RGBA{R: 228, G: 180, B: 55, A: 255}
-	goldDark := color.RGBA{R: 165, G: 125, B: 25, A: 255}
-	chipBg := color.RGBA{R: 205, G: 160, B: 40, A: 255}
+	goldBase := color.RGBA{R: 217, G: 119, B: 6, A: 255} // Amber-600
+	goldDark := color.RGBA{R: 180, G: 83, B: 9, A: 255}  // Amber-700
+	chipBg := color.RGBA{R: 251, G: 191, B: 36, A: 255}  // Amber-400
 
 	fillRoundedRect(dst, x, y, x+46, y+34, 5, chipBg)
 	drawRoundedRectBorder(dst, x, y, x+46, y+34, 5, goldBase, 1)
@@ -395,8 +397,8 @@ func drawSmartChip(dst draw.Image, x, y int) {
 
 // drawWarningTriangle 绘制矢量黄色三角警示图标 (16x15)
 func drawWarningTriangle(dst draw.Image, x, y int) {
-	yellow := color.RGBA{R: 250, G: 204, B: 21, A: 255}
-	black := color.RGBA{R: 24, G: 24, B: 27, A: 255}
+	yellow := color.RGBA{R: 245, G: 158, B: 11, A: 255} // Amber-500
+	black := color.RGBA{R: 255, G: 255, B: 255, A: 255}
 
 	for row := 0; row < 14; row++ {
 		halfW := row * 8 / 13
@@ -410,7 +412,7 @@ func drawWarningTriangle(dst draw.Image, x, y int) {
 	dst.Set(x+7, y+11, black)
 }
 
-// drawMiniShield 绘制中心金色盾牌微标 (16x16)
+// drawMiniShield 绘制中心盾牌微标 (16x16)
 func drawMiniShield(dst draw.Image, x, y int, c color.Color) {
 	for row := 0; row < 16; row++ {
 		w := 7
