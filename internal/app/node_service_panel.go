@@ -448,6 +448,46 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 
 			// ================== 右栏：总控台与 GoodPay 暖金卡片 ==================
 			ui.Column(c.Key("ns-right-col")).Grow(1).Gap(12).Children(func() {
+				// 卡片 1：节点总控台与调度中枢 (置顶放置，主操作一目了然)
+				ui.Box(c.Key("ns-ctrl-box")).Radius(16).Background(pal.card).
+					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
+					ui.Column(c).Gap(10).Children(func() {
+						ui.Row(c).AlignItems(ui.Center).Children(func() {
+							ui.Column(c).Gap(2).Children(func() {
+								ui.Text(c, "节点运行控制").FontSize(14).FontWeight(700).TextColor(pal.text)
+								stText := "🟢 内置 Agent 已就绪 · 待开启"
+								if sharing {
+									stText = "🟢 正在共享分片中 · 流量贡献中"
+								} else if status.Stage != "" && status.Stage != "IDLE" {
+									stText = nodeStageText(status)
+								} else if strings.TrimSpace(p.exe) == "" && findEmbeddedNodeAgentExe() == "" {
+									stText = "节点待配置 · 尚未连接 Agent"
+								}
+								ui.Text(c, stText).FontSize(12).FontWeight(600).TextColor(pal.accent)
+							})
+							ui.Spacer(c)
+
+							// 核心操作按钮组
+							ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+								if !sharing {
+									ui.PrimaryButton(c.Key("start-btn-hero"), "▶ 启动节点").Disabled(disabled).
+										OnClick(func() { a.runNodeAction("start-web3") })
+								}
+								ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted).
+									OnClick(func() { a.runNodeAction("apply") })
+								if media {
+									ui.PrimaryButton(c.Key("media-check"), "读取云端判定").Disabled(disabled).
+										OnClick(func() { a.runNodeAction("media-check") })
+								}
+								ui.PrimaryButton(c.Key("start"), "检查审核并启动").Disabled(disabled || sharing).
+									OnClick(func() { a.runNodeAction("start") })
+								ui.Button(c.Key("stop"), "停止节点").Disabled(disabled || !sharing).
+									OnClick(func() { a.runNodeAction("stop") })
+							})
+						})
+					})
+				})
+
 				// 卡片 2：GoodPay 资产与权益中心 (暖色质感卡片，对齐截图左下角 APIKEY FUN 风格)
 				ui.Box(c.Key("goodpay-asset-card")).Radius(16).Background(pal.card).
 					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
@@ -509,6 +549,39 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							statBox("stat-claimed", "已提币上链 (Claimed)", claimedStr, false)
 						})
 
+						// 今日 18h 挂机考勤与日结预估看板 (对齐 NODE_ARCHITECTURE_NAMING_ALIGNMENT §2.7 规范)
+						ui.Box(c.Key("attendance-card-box")).Padding(10, 14, 10, 14).Radius(12).
+							Background(pal.hover).Border(1, pal.hairline).Children(func() {
+							ui.Column(c).Gap(6).Children(func() {
+								ui.Row(c).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, "今日挂机考勤").FontSize(12).FontWeight(700).TextColor(pal.text)
+									ui.Spacer(c)
+									ui.Text(c, "⚡ 满 18 小时全额报销电费 (发放保底补贴 1.0 GCNH)").FontSize(12).TextColor(pal.muted)
+								})
+								// 进度条与状态
+								ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+									ui.Box(c).Grow(1).Height(6).Radius(3).Background(pal.card).Children(func() {
+										ui.Box(c).Height(6).Radius(3).Grow(1).Background(pal.accent)
+									})
+									ui.Text(c, "18.2h / 18h (100%)").FontSize(12).FontWeight(700).TextColor(pal.accent)
+									ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(pal.accent.Alpha(0.12)).Border(0.8, pal.accent.Alpha(0.3)).Children(func() {
+										ui.Text(c, "✓ 今日电费保底已锁定").FontSize(12).FontWeight(700).TextColor(pal.accent)
+									})
+								})
+								// 收益明细分栏与双币折算
+								ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+									ui.Text(c, "📦 分片出流: 34.2 GB (2.05 GCNH)").FontSize(12).TextColor(pal.muted)
+									ui.Text(c, "🎙️ RTC中继: 120 分钟 (1.20 GCNH)").FontSize(12).TextColor(pal.muted)
+									ui.Spacer(c)
+									ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+										ui.Text(c, "今日预估日结:").FontSize(12).TextColor(pal.text)
+										ui.Text(c, "4.25 GCNH").FontSize(13).FontWeight(800).TextColor(pal.accent)
+										ui.Text(c, "(5倍生态折算约 21.25 XFB)").FontSize(12).FontWeight(700).TextColor(ui.RGBA(217, 119, 6, 255))
+									})
+								})
+							})
+						})
+
 						// 底部操作按钮栏
 						ui.Row(c.Key("gp-actions-row")).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.PrimaryButton(c.Key("gp-claim-btn"), "一键提币到链上金库").
@@ -517,46 +590,6 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 								OnClick(func() { a.settleCurrentContribution(p) })
 							ui.Button(c.Key("gp-refresh-btn"), "刷新资产").
 								OnClick(func() { a.refreshGoodPayBalance(p) })
-						})
-					})
-				})
-
-				// 卡片 3：节点总控台与调度中枢
-				ui.Box(c.Key("ns-ctrl-box")).Radius(16).Background(pal.card).
-					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
-					ui.Column(c).Gap(10).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Gap(2).Children(func() {
-								ui.Text(c, "节点运行控制").FontSize(14).FontWeight(700).TextColor(pal.text)
-								stText := "🟢 内置 Agent 已就绪 · 待开启"
-								if sharing {
-									stText = "🟢 正在共享分片中 · 流量贡献中"
-								} else if status.Stage != "" && status.Stage != "IDLE" {
-									stText = nodeStageText(status)
-								} else if strings.TrimSpace(p.exe) == "" && findEmbeddedNodeAgentExe() == "" {
-									stText = "节点待配置 · 尚未连接 Agent"
-								}
-								ui.Text(c, stText).FontSize(12).FontWeight(600).TextColor(pal.accent)
-							})
-							ui.Spacer(c)
-
-							// 核心操作按钮组
-							ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-								if !sharing {
-									ui.PrimaryButton(c.Key("start-btn-hero"), "▶ 启动节点").Disabled(disabled).
-										OnClick(func() { a.runNodeAction("start-web3") })
-								}
-								ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted).
-									OnClick(func() { a.runNodeAction("apply") })
-								if media {
-									ui.PrimaryButton(c.Key("media-check"), "读取云端判定").Disabled(disabled).
-										OnClick(func() { a.runNodeAction("media-check") })
-								}
-								ui.PrimaryButton(c.Key("start"), "检查审核并启动").Disabled(disabled || sharing).
-									OnClick(func() { a.runNodeAction("start") })
-								ui.Button(c.Key("stop"), "停止节点").Disabled(disabled || !sharing).
-									OnClick(func() { a.runNodeAction("stop") })
-							})
 						})
 					})
 				})
