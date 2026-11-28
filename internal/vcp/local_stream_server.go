@@ -309,6 +309,7 @@ type LocalStreamServer struct {
 	playbackCtx       context.Context
 	playbackCancel    context.CancelFunc
 	theaterGateway    *theaterGatewayAttempt
+	theaterGateways   map[string]*theaterGatewayAttempt
 	prewarmMu         sync.Mutex
 	prewarmSeq        uint64
 	prewarmCtx        context.Context
@@ -422,6 +423,7 @@ func (s *LocalStreamServer) BeginPlaybackSession() uint64 {
 	}
 	s.playbackSeq++
 	s.theaterGateway = nil
+	s.theaterGateways = nil
 	s.playbackCtx, s.playbackCancel = context.WithCancel(context.Background())
 	return s.playbackSeq
 }
@@ -438,6 +440,7 @@ func (s *LocalStreamServer) CancelPlaybackSession() {
 	}
 	s.playbackSeq++
 	s.theaterGateway = nil
+	s.theaterGateways = nil
 	s.playbackCtx, s.playbackCancel = context.WithCancel(context.Background())
 }
 
@@ -1932,13 +1935,13 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     }
 
     function scheduleNextEpisodePredecode(targetEp) {
-      if (wasmActive || !targetEp || targetEp <= 0) return;
+      if (!targetEp || targetEp <= 0) return;
       if (prewarmSlotState.ep === targetEp && (prewarmSlotState.ready || prewarmSlotState.loading)) return;
       resetPrewarmSlot();
       const scheduledEp = targetEp;
       prewarmSlotState.timer = setTimeout(async () => {
         prewarmSlotState.timer = null;
-        if (wasmActive || epNum + 1 !== scheduledEp) return;
+        if (epNum + 1 !== scheduledEp) return;
         const bgSlotIdx = 1 - activeSlotIdx;
         const bgSlot = videoSlots[bgSlotIdx];
         if (!bgSlot) return;
@@ -1979,6 +1982,12 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
             } catch (_) {}
           }
 
+          if (!res) {
+            try {
+              res = await resolveEpisodeStreams(scheduledEp);
+            } catch (_) {}
+          }
+
           if (epNum + 1 !== scheduledEp || prewarmSlotState.ep !== scheduledEp || bgSlot === video) {
             prewarmSlotState.loading = false;
             return;
@@ -1989,14 +1998,16 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           }
 
           const h264Key = hasH264Stream(res);
-          const canNative = !!(h264Key || supportsNativeHevc());
+          const hasNativeHevc = supportsNativeHevc();
+          const canNative = !!(h264Key || hasNativeHevc);
           if (!canNative) {
             prewarmSlotState.loading = false;
             return;
           }
           let preferredQ = '';
           try { preferredQ = localStorage.getItem('fm_preferred_quality') || ''; } catch (_) {}
-          const picked = pickNativeStream(res, h264Key, [], preferredQ);
+          const safePrefQ = hasNativeHevc ? preferredQ : '';
+          const picked = pickNativeStream(res, h264Key, [], safePrefQ);
           if (!picked || !picked.url) {
             prewarmSlotState.loading = false;
             return;
@@ -2053,7 +2064,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         } catch (_) {
           prewarmSlotState.loading = false;
         }
-      }, 800);
+      }, 350);
     }
 
     let switchGen = 0;
@@ -2585,7 +2596,8 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       }).catch(() => {});
     }
 
-    async function tryFetchAndParsePlay(reqSpec, targetVid, vidToEpMap, officialSeriesId) {
+    async function tryFetchAndParsePlay(reqSpec, targetVid, vidToEpMap, officialSeriesId, targetEpParam) {
+      const reqEp = (typeof targetEpParam === 'number' && targetEpParam > 0) ? targetEpParam : epNum;
       const parseSeriesId = officialSeriesId || dramaId;
       const resp = await callProxyOfficial(reqSpec);
       if (!resp.ok || !resp.text || !resp.text.trim()) {
@@ -2604,7 +2616,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
                 cacheEpisodeResult(parseInt(epKey, 10), epRes);
               }
             }
-            const curEpObj = batchObj.episodes[String(epNum)];
+            const curEpObj = batchObj.episodes[String(reqEp)];
             if (curEpObj) {
               const filteredCur = filterCompatibleStreams(curEpObj);
               if (Object.keys(filteredCur.streams).length > 0) {
@@ -2617,7 +2629,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
 
       let res;
       try {
-        const parsedStr = window.HongguoRuleEngine.parsePlayResponse(resp.text, parseSeriesId, targetVid, epNum);
+        const parsedStr = window.HongguoRuleEngine.parsePlayResponse(resp.text, parseSeriesId, targetVid, reqEp);
         res = JSON.parse(parsedStr);
       } catch (e) {
         return { emptyResponse: false, res: null };
@@ -2631,7 +2643,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         });
         if (fbResp.ok && fbResp.text && fbResp.text.trim()) {
           try {
-            res = JSON.parse(window.HongguoRuleEngine.parsePlayResponse(fbResp.text, parseSeriesId, targetVid, epNum));
+            res = JSON.parse(window.HongguoRuleEngine.parsePlayResponse(fbResp.text, parseSeriesId, targetVid, reqEp));
           } catch (_) {
             res = null;
           }
@@ -2655,8 +2667,9 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       return { emptyResponse: false, res: null };
     }
 
-    async function resolveEpisodeStreams() {
-      if (initialPreloadedStream && initialPreloadedStream.code === 0 && initialPreloadedStream.streams && Object.keys(initialPreloadedStream.streams).length > 0) {
+    async function resolveEpisodeStreams(targetEpParam) {
+      const targetEp = (typeof targetEpParam === 'number' && targetEpParam > 0) ? targetEpParam : epNum;
+      if (targetEp === epNum && initialPreloadedStream && initialPreloadedStream.code === 0 && initialPreloadedStream.streams && Object.keys(initialPreloadedStream.streams).length > 0) {
         const filtered = filterCompatibleStreams(initialPreloadedStream);
         initialPreloadedStream = null;
         if (Object.keys(filtered.streams).length > 0) {
@@ -2665,7 +2678,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       }
       // 1. Check in-memory TTL cache first (0ms)
       try {
-        const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epNum + '&cache_only=1');
+        const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + targetEp + '&cache_only=1');
         if (cData && cData.code === 0 && cData.streams && Object.keys(cData.streams).length > 0) {
           const filtered = filterCompatibleStreams(cData);
           if (Object.keys(filtered.streams).length > 0) {
@@ -2676,7 +2689,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
 
       // 1.1 Fast path: Go native waterfall engine resolve (Tier 1~3 with local CENC decrypt)
       try {
-        const nativeData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epNum);
+        const nativeData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + targetEp);
         if (nativeData && nativeData.code === 0 && nativeData.streams && Object.keys(nativeData.streams).length > 0) {
           const filtered = filterCompatibleStreams(nativeData);
           if (Object.keys(filtered.streams).length > 0) {
@@ -2715,7 +2728,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         }
 
         if (cachedAllVids.length === 0) {
-          if (epNum === 1 && seriesInfo.firstEpVid && /^\d{5,30}$/.test(String(seriesInfo.firstEpVid))) {
+          if (targetEp === 1 && seriesInfo.firstEpVid && /^\d{5,30}$/.test(String(seriesInfo.firstEpVid))) {
             cachedAllVids = await fetchEpisodeVids(officialSeriesId, seriesInfo.firstEpVid, true);
             if (cachedAllVids.length === 0) {
               // 第 1 集已拿到 firstEpVid，后台静默预拉全集索引，不阻塞首帧起播
@@ -2725,15 +2738,15 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
             cachedAllVids = await fetchEpisodeVids(officialSeriesId, seriesInfo.firstEpVid, false);
           }
         }
-        const targetVid = (cachedAllVids.length >= epNum && cachedAllVids[epNum - 1])
-          ? cachedAllVids[epNum - 1]
-          : (epNum === 1 && seriesInfo.firstEpVid ? seriesInfo.firstEpVid : officialSeriesId);
+        const targetVid = (cachedAllVids.length >= targetEp && cachedAllVids[targetEp - 1])
+          ? cachedAllVids[targetEp - 1]
+          : (targetEp === 1 && seriesInfo.firstEpVid ? seriesInfo.firstEpVid : officialSeriesId);
 
         const batchVids = [];
         const vidToEpMap = {};
-        if (cachedAllVids.length >= epNum) {
-          const maxEp = Math.min(cachedAllVids.length, epNum + 5);
-          for (let e = epNum; e <= maxEp; e++) {
+        if (cachedAllVids.length >= targetEp) {
+          const maxEp = Math.min(cachedAllVids.length, targetEp + 5);
+          for (let e = targetEp; e <= maxEp; e++) {
             const v = cachedAllVids[e - 1];
             if (v && !vidToEpMap[v]) {
               batchVids.push(v);
@@ -2743,30 +2756,30 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         }
         if (batchVids.length === 0) {
           batchVids.push(targetVid);
-          vidToEpMap[targetVid] = epNum;
+          vidToEpMap[targetVid] = targetEp;
         }
 
-        const reqData = JSON.parse(window.HongguoRuleEngine.buildPlayRequest(officialSeriesId, batchVids, epNum, identity));
+        const reqData = JSON.parse(window.HongguoRuleEngine.buildPlayRequest(officialSeriesId, batchVids, targetEp, identity));
 
         // 优先尝试 POST multi_video_model (批量拉多集且已配备真实 Argus/Ladon)，失败或空响应再回退 GET video_tab 与 shortplay_request
-        const postOutcome = await tryFetchAndParsePlay(reqData, targetVid, vidToEpMap, officialSeriesId);
+        const postOutcome = await tryFetchAndParsePlay(reqData, targetVid, vidToEpMap, officialSeriesId, targetEp);
         if (postOutcome.res) {
-          cacheEpisodeResult(epNum, postOutcome.res);
+          cacheEpisodeResult(targetEp, postOutcome.res);
           return postOutcome.res;
         }
 
         if (reqData.tab_request) {
-          const tabOutcome = await tryFetchAndParsePlay(reqData.tab_request, targetVid, vidToEpMap, officialSeriesId);
+          const tabOutcome = await tryFetchAndParsePlay(reqData.tab_request, targetVid, vidToEpMap, officialSeriesId, targetEp);
           if (tabOutcome.res) {
-            cacheEpisodeResult(epNum, tabOutcome.res);
+            cacheEpisodeResult(targetEp, tabOutcome.res);
             return tabOutcome.res;
           }
         }
 
         if (reqData.shortplay_request) {
-          const spOutcome = await tryFetchAndParsePlay(reqData.shortplay_request, targetVid, { [targetVid]: epNum }, officialSeriesId);
+          const spOutcome = await tryFetchAndParsePlay(reqData.shortplay_request, targetVid, { [targetVid]: targetEp }, officialSeriesId, targetEp);
           if (spOutcome.res) {
-            cacheEpisodeResult(epNum, spOutcome.res);
+            cacheEpisodeResult(targetEp, spOutcome.res);
             return spOutcome.res;
           }
         }
@@ -3395,6 +3408,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
             }
             hideLoader();
             scheduleNextEpisodesPrefetch(false);
+            scheduleNextEpisodePredecode(epNum + 1);
           }
         } else if (msg.type === 'error') {
           console.warn('HEVC worker error:', msg.error);

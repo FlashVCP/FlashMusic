@@ -29,6 +29,22 @@ type theaterGatewayAttempt struct {
 	err      error
 }
 
+func (s *LocalStreamServer) storeTheaterGatewayAttemptLocked(attempt *theaterGatewayAttempt) {
+	if s.theaterGateways == nil {
+		s.theaterGateways = make(map[string]*theaterGatewayAttempt)
+	}
+	if len(s.theaterGateways) >= 6 {
+		for k, v := range s.theaterGateways {
+			if v != s.theaterGateway && k != attempt.ticket {
+				delete(s.theaterGateways, k)
+				break
+			}
+		}
+	}
+	s.theaterGateways[attempt.ticket] = attempt
+	s.theaterGateway = attempt
+}
+
 func (s *LocalStreamServer) theaterURLWithGateway(rawURL, drama string, number int) string {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme+"://"+u.Host != s.GetBaseURL() || u.Path != "/player/theater" || !stationIdentity(drama) || number < 1 {
@@ -56,7 +72,7 @@ func (s *LocalStreamServer) theaterURLWithGateway(rawURL, drama string, number i
 		s.playbackMu.Unlock()
 		return rawURL
 	}
-	s.theaterGateway = attempt
+	s.storeTheaterGatewayAttemptLocked(attempt)
 	s.playbackMu.Unlock()
 	q := u.Query()
 	q.Set("station_ticket", attempt.ticket)
@@ -78,7 +94,13 @@ func (s *LocalStreamServer) theaterGatewayFor(ticket string) *theaterGatewayAtte
 	}
 	s.playbackMu.Lock()
 	defer s.playbackMu.Unlock()
-	a := s.theaterGateway
+	var a *theaterGatewayAttempt
+	if s.theaterGateways != nil {
+		a = s.theaterGateways[ticket]
+	}
+	if a == nil {
+		a = s.theaterGateway
+	}
 	if a == nil || a.ticket != ticket || a.sequence != s.playbackSeq || a.ctx.Err() != nil ||
 		a.endpoint != GetStationEndpoint() || a.operator != StationOperatorID() {
 		return nil
@@ -265,7 +287,7 @@ func (s *LocalStreamServer) issueTheaterTicket(drama string, number int) string 
 		s.playbackMu.Unlock()
 		return ""
 	}
-	s.theaterGateway = attempt
+	s.storeTheaterGatewayAttemptLocked(attempt)
 	s.playbackMu.Unlock()
 	return attempt.ticket
 }
