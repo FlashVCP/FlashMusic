@@ -702,6 +702,9 @@ func (a *app) resetCinemaDetail() {
 	}
 	s.flushProgress()
 	s.token, s.playback = "", cinemaPlaybackBinding{}
+	if a.cinemaMPV != nil {
+		a.cinemaMPV.Stop()
+	}
 	a.setCinemaFullscreen(false)
 	if s.web != nil {
 		s.web.Destroy()

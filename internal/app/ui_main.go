@@ -46,6 +46,7 @@ func (a *app) view(c *ui.Context) {
 	root.Children(func() {
 		// 全屏沉浸播放：当处于视频/短剧/影院全屏模式时，画面铺满整个屏幕，并配备右上角安全退出全屏通道
 		winFull := a.win != nil && a.win.IsFullScreen()
+		isCinemaMPVFullscreen := a.route.page == pageCinema && a.cinema.selected != nil && a.cinemaMPV != nil && a.cinema.token != "" && (a.cinema.fullscreen || winFull)
 		isCinemaFullscreen := a.route.page == pageCinema && a.cinema.selected != nil && a.cinema.web != nil && !a.cinema.web.IsDestroyed() && (a.cinema.fullscreen || winFull)
 		isStationFullscreen := winFull && a.stationCatalog != nil && a.stationCatalog.playbackReady && a.stationWeb != nil && !a.stationWeb.IsDestroyed()
 		isDramaMPVFullscreen := winFull && a.dramaPlaying && a.dramaMPV != nil
@@ -54,6 +55,12 @@ func (a *app) view(c *ui.Context) {
 		if isDramaMPVFullscreen {
 			ui.Box(c.Key("fullscreen-mpv-container")).Fill().Background(ui.Hex("#000")).Children(func() {
 				a.dramaMPVStage(c, false)
+			})
+			return
+		}
+		if isCinemaMPVFullscreen {
+			ui.Box(c.Key("fullscreen-cinema-mpv-container")).Fill().Background(ui.Hex("#000")).Children(func() {
+				a.cinemaMPVStage(c)
 			})
 			return
 		}
@@ -160,6 +167,13 @@ func (a *app) shortcuts(c *ui.Context) {
 				a.win.ToggleFullScreen()
 				a.redraw()
 			}
+		})
+	} else if a.route.page == pageCinema && a.cinemaMPV != nil && a.cinema.token != "" {
+		c.OnShortcut(0, ui.KeySpace, a.cinemaMPV.TogglePause)
+		c.OnShortcut(0, ui.KeyLeft, func() { a.cinemaMPV.SeekRelative(-5) })
+		c.OnShortcut(0, ui.KeyRight, func() { a.cinemaMPV.SeekRelative(5) })
+		c.OnShortcut(0, ui.KeyF, func() {
+			a.setCinemaFullscreen(!(a.cinema.fullscreen || (a.win != nil && a.win.IsFullScreen())))
 		})
 	} else if a.route.page == pageDramas && a.stationCatalog != nil && a.stationCatalog.playbackReady {
 		c.OnShortcut(0, ui.KeySpace, a.stationPauseResume)

@@ -451,7 +451,9 @@ func (a *app) cinemaPlayerPage(c *ui.Context) {
 		ui.Row(c.Key("cinema-player-layout")).AlignItems(ui.Start).Gap(14).Children(func() {
 			ui.Column(c.Key("cinema-left")).Grow(1).MinWidth(0).MinHeight(0).Gap(8).Children(func() {
 				ui.Box(c.Key("cinema-video")).Height(videoHeight).Radius(9).Clip().Background(ui.RGB(16, 16, 20)).Children(func() {
-					if s.web != nil && !s.web.IsDestroyed() {
+					if a.cinemaMPV != nil && s.token != "" {
+						a.cinemaMPVStage(c)
+					} else if s.web != nil && !s.web.IsDestroyed() {
 						ui.WebView(c, s.web).Fill()
 					}
 				})

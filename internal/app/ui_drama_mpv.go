@@ -21,8 +21,60 @@ func formatClockSec(sec float64) string {
 	return fmt.Sprintf("%02d:%02d", m, s)
 }
 
+type mpvStageOpts struct {
+	keyPrefix    string
+	mini         bool
+	allowPiP     bool
+	isFullscreen bool
+	onPrev       func()
+	onNext       func()
+	onRetry      func(pos float64)
+	onToggleFS   func()
+}
+
 func (a *app) dramaMPVStage(c *ui.Context, mini bool) {
-	p := a.dramaMPV
+	a.mpvStage(c, a.dramaMPV, &a.dramaScrub, mpvStageOpts{
+		keyPrefix:    "drama",
+		mini:         mini,
+		allowPiP:     true,
+		isFullscreen: a.win != nil && a.win.IsFullScreen(),
+		onPrev:       a.dramaPrevEpisode,
+		onNext:       a.dramaNextEpisode,
+		onRetry: func(pos float64) {
+			if drama := a.getActiveDrama(); drama != nil {
+				a.playDramaFrom(drama, a.activeEpisodeIndex, pos)
+			}
+		},
+		onToggleFS: func() {
+			if a.win != nil {
+				a.win.SetFullScreen(!a.win.IsFullScreen())
+				a.redraw()
+			}
+		},
+	})
+}
+
+func (a *app) cinemaMPVStage(c *ui.Context) {
+	a.mpvStage(c, a.cinemaMPV, &a.cinemaScrub, mpvStageOpts{
+		keyPrefix:    "cinema",
+		mini:         false,
+		allowPiP:     false,
+		isFullscreen: a.cinema.fullscreen || (a.win != nil && a.win.IsFullScreen()),
+		onPrev:       func() { a.stepCinemaEpisode(-1) },
+		onNext:       func() { a.stepCinemaEpisode(1) },
+		onRetry: func(_ float64) {
+			if a.cinema.line >= 0 {
+				a.cinema.failed = make(map[int]bool)
+				a.playCinemaLine(a.cinema.line)
+			}
+		},
+		onToggleFS: func() {
+			a.setCinemaFullscreen(!(a.cinema.fullscreen || (a.win != nil && a.win.IsFullScreen())))
+		},
+	})
+}
+
+func (a *app) mpvStage(c *ui.Context, p *dramaMPVPlayer, scrub *scrubState, opts mpvStageOpts) {
 	if p == nil {
 		return
 	}
@@ -30,17 +82,17 @@ func (a *app) dramaMPVStage(c *ui.Context, mini bool) {
 	snap := p.snapshot()
 	pal := a.pal
 
-	ui.Column(c.Key("mpv-stage-root")).Fill().Background(ui.Hex("#000")).Children(func() {
+	ui.Column(c.Key(opts.keyPrefix+"-mpv-stage-root")).Fill().Background(ui.Hex("#000")).Children(func() {
 		// 1. Native Texture Video Viewport (zero flicker, zero cross-thread HWND deadlocks)
-		videoHost := ui.Box(c.Key("mpv-video-host")).Grow(1).Background(ui.Hex("#000")).Clip()
+		videoHost := ui.Box(c.Key(opts.keyPrefix+"-mpv-video-host")).Grow(1).Background(ui.Hex("#000")).Clip()
 		videoHost.HandleInput(func(ev ui.InputEvent) bool {
-			if !mini && ev.Kind == ui.InputScroll && ev.DY != 0 {
+			if !opts.mini && ev.Kind == ui.InputScroll && ev.DY != 0 {
 				if time.Since(a.dramaWheelAt) >= 260*time.Millisecond {
 					a.dramaWheelAt = time.Now()
-					if ev.DY < 0 {
-						a.dramaPrevEpisode()
-					} else {
-						a.dramaNextEpisode()
+					if ev.DY < 0 && opts.onPrev != nil {
+						opts.onPrev()
+					} else if ev.DY > 0 && opts.onNext != nil {
+						opts.onNext()
 					}
 					return true
 				}
@@ -54,19 +106,18 @@ func (a *app) dramaMPVStage(c *ui.Context, mini bool) {
 				if snap.coverFill {
 					fit = ui.Cover
 				}
-				ui.Image(c.Key("mpv-video-frame"), bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(fit)
+				ui.Image(c.Key(opts.keyPrefix+"-mpv-video-frame"), bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(fit)
 			}
 
-			if !mini && !snap.loading && snap.errorMsg == "" {
-				hit := ui.ButtonBase(c.Key("mpv-surface-hit")).Absolute().Fill().
+			if !opts.mini && !snap.loading && snap.errorMsg == "" {
+				hit := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-surface-hit")).Absolute().Fill().
 					Background(ui.RGBA(0, 0, 0, 0)).FocusRing(false)
 				if hit.Clicked() {
 					now := time.Now()
 					if !a.dramaClickAt.IsZero() && now.Sub(a.dramaClickAt) < 280*time.Millisecond {
 						a.dramaClickAt = time.Time{}
-						if a.win != nil {
-							a.win.SetFullScreen(!a.win.IsFullScreen())
-							a.redraw()
+						if opts.onToggleFS != nil {
+							opts.onToggleFS()
 						}
 					} else {
 						a.dramaClickAt = now
@@ -80,7 +131,7 @@ func (a *app) dramaMPVStage(c *ui.Context, mini bool) {
 				if msg == "" {
 					msg = "正在缓存"
 				}
-				ui.Box(c.Key("mpv-loading-mask")).Absolute().Fill().
+				ui.Box(c.Key(opts.keyPrefix+"-mpv-loading-mask")).Absolute().Fill().
 					Background(ui.RGBA(0, 0, 0, 0.78)).Center().Children(func() {
 					ui.Column(c).Center().Gap(12).Children(func() {
 						ui.Spinner(c).Size(34, 34).TextColor(pal.accent).Label(msg)
@@ -88,25 +139,23 @@ func (a *app) dramaMPVStage(c *ui.Context, mini bool) {
 					})
 				})
 			} else if snap.errorMsg != "" {
-				ui.Box(c.Key("mpv-error-mask")).Absolute().Fill().
+				ui.Box(c.Key(opts.keyPrefix+"-mpv-error-mask")).Absolute().Fill().
 					Background(ui.RGBA(0, 0, 0, 0.88)).Center().Children(func() {
 					ui.Column(c).Center().Gap(12).Children(func() {
 						ui.Text(c, "暂时无法播放").FontSize(16).FontWeight(700).TextColor(white)
 						ui.Text(c, snap.errorMsg).FontSize(12.5).TextColor(ui.RGBA(255, 255, 255, 0.75))
-						retryBtn := ui.ButtonBase(c.Key("mpv-retry-btn")).Height(32).PaddingX(16).Radius(16).
+						retryBtn := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-retry-btn")).Height(32).PaddingX(16).Radius(16).
 							Background(pal.accent).Center().FocusRing(false)
 						retryBtn.Children(func() {
 							ui.Text(c, "重试").FontSize(12.5).FontWeight(600).TextColor(pal.onAccent)
 						})
-						if retryBtn.Clicked() {
-							if drama := a.getActiveDrama(); drama != nil {
-								a.playDramaFrom(drama, a.activeEpisodeIndex, snap.position)
-							}
+						if retryBtn.Clicked() && opts.onRetry != nil {
+							opts.onRetry(snap.position)
 						}
 					})
 				})
 			} else if snap.stalled {
-				ui.Box(c.Key("mpv-stall-pill")).Absolute().Fill().Center().Children(func() {
+				ui.Box(c.Key(opts.keyPrefix+"-mpv-stall-pill")).Absolute().Fill().Center().Children(func() {
 					ui.Box(c).Padding(10, 18, 10, 18).Radius(20).Background(ui.RGBA(0, 0, 0, 0.72)).
 						Border(1, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
@@ -119,16 +168,16 @@ func (a *app) dramaMPVStage(c *ui.Context, mini bool) {
 		})
 
 		// 2. Native Bottom Control Bar
-		if !mini {
-			a.dramaMPVControlBar(c, p, snap)
+		if !opts.mini {
+			a.mpvControlBar(c, p, snap, scrub, opts)
 		}
 	})
 }
 
-func (a *app) dramaMPVControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPVSnapshot) {
+func (a *app) mpvControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPVSnapshot, st *scrubState, opts mpvStageOpts) {
 	pal := a.pal
 
-	ui.Box(c.Key("mpv-bottom-controls")).Padding(6, 14, 10, 14).
+	ui.Box(c.Key(opts.keyPrefix+"-mpv-bottom-controls")).Padding(6, 14, 10, 14).
 		Background(ui.Hex("#0a0c12")).Border(1, ui.RGBA(255, 255, 255, 0.06)).Children(func() {
 		ui.Column(c).Gap(6).Children(func() {
 			// Inline submenu strip (opens cleanly above toolbar row, never occluded by HWND)
@@ -197,12 +246,11 @@ func (a *app) dramaMPVControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPV
 
 			// Progress Slider
 			dur := max(snap.duration, 1.0)
-			st := &a.dramaScrub
 			if !st.active && !st.held {
 				st.v = snap.position
 			}
-			slider := ui.SliderBase(c.Key("mpv-progress-slider"), &st.v, 0, dur).
-				Height(14).FocusRing(false).Label("剧集进度").Cursor(ui.CursorPointer)
+			slider := ui.SliderBase(c.Key(opts.keyPrefix+"-mpv-progress-slider"), &st.v, 0, dur).
+				Height(14).FocusRing(false).Label("播放进度").Cursor(ui.CursorPointer)
 			slider.HandleInput(func(ev ui.InputEvent) bool {
 				switch ev.Kind {
 				case ui.InputPointerDown:
@@ -252,14 +300,14 @@ func (a *app) dramaMPVControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPV
 
 			// Bottom Toolbar Row (matching user's reference layout)
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				prevBtn := ui.ButtonBase(c.Key("mpv-prev-ep")).Size(28, 28).Radius(6).
+				prevBtn := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-prev-ep")).Size(28, 28).Radius(6).
 					Background(ui.RGBA(255, 255, 255, 0.08)).Center().FocusRing(false)
 				prevBtn.Children(func() { ui.Icon(c, iconPrev).Size(13, 13).TextColor(white) })
-				if prevBtn.Clicked() {
-					a.dramaPrevEpisode()
+				if prevBtn.Clicked() && opts.onPrev != nil {
+					opts.onPrev()
 				}
 
-				playBtn := ui.ButtonBase(c.Key("mpv-toggle-play")).Size(30, 30).Radius(15).
+				playBtn := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-toggle-play")).Size(30, 30).Radius(15).
 					Background(pal.accent).Center().FocusRing(false)
 				playBtn.Children(func() {
 					ic := iconPause
@@ -272,11 +320,11 @@ func (a *app) dramaMPVControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPV
 					p.TogglePause()
 				}
 
-				nextBtn := ui.ButtonBase(c.Key("mpv-next-ep")).Size(28, 28).Radius(6).
+				nextBtn := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-next-ep")).Size(28, 28).Radius(6).
 					Background(ui.RGBA(255, 255, 255, 0.08)).Center().FocusRing(false)
 				nextBtn.Children(func() { ui.Icon(c, iconNext).Size(13, 13).TextColor(white) })
-				if nextBtn.Clicked() {
-					a.dramaNextEpisode()
+				if nextBtn.Clicked() && opts.onNext != nil {
+					opts.onNext()
 				}
 
 				ui.Text(c, fmt.Sprintf("%s / %s", formatClockSec(snap.position), formatClockSec(snap.duration))).
@@ -365,28 +413,29 @@ func (a *app) dramaMPVControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPV
 					p.ToggleMute()
 				}
 
-				pipBtn := ui.ButtonBase(c.Key("mpv-pip-btn")).Height(26).PaddingX(8).Radius(6).
-					Background(ui.RGBA(255, 255, 255, 0.08)).Center().FocusRing(false)
-				pipBtn.Children(func() { ui.Text(c, "小窗").FontSize(11.5).TextColor(white) })
-				if pipBtn.Clicked() {
-					if a.win != nil && a.win.IsFullScreen() {
-						a.win.SetFullScreen(false)
+				if opts.allowPiP {
+					pipBtn := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-pip-btn")).Height(26).PaddingX(8).Radius(6).
+						Background(ui.RGBA(255, 255, 255, 0.08)).Center().FocusRing(false)
+					pipBtn.Children(func() { ui.Text(c, "小窗").FontSize(11.5).TextColor(white) })
+					if pipBtn.Clicked() {
+						if a.win != nil && a.win.IsFullScreen() {
+							a.win.SetFullScreen(false)
+						}
+						a.activeDramaTab = 0
+						a.dramaMiniPiP = true
+						a.redraw()
 					}
-					a.activeDramaTab = 0
-					a.dramaMiniPiP = true
-					a.redraw()
 				}
 
 				fsLabel := "全屏"
-				if a.win != nil && a.win.IsFullScreen() {
+				if opts.isFullscreen {
 					fsLabel = "退出"
 				}
-				fsBtn := ui.ButtonBase(c.Key("mpv-fs-btn")).Height(26).PaddingX(8).Radius(6).
+				fsBtn := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-fs-btn")).Height(26).PaddingX(8).Radius(6).
 					Background(ui.RGBA(255, 255, 255, 0.08)).Center().FocusRing(false)
 				fsBtn.Children(func() { ui.Text(c, fsLabel).FontSize(11.5).TextColor(white) })
-				if fsBtn.Clicked() && a.win != nil {
-					a.win.SetFullScreen(!a.win.IsFullScreen())
-					a.redraw()
+				if fsBtn.Clicked() && opts.onToggleFS != nil {
+					opts.onToggleFS()
 				}
 			})
 		})

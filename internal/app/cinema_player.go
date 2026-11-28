@@ -55,6 +55,88 @@ func (a *app) playCinemaLine(line int) {
 	if !a.captureCinemaProgress() {
 		return
 	}
+
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		s.status = "无法启动播放器"
+		return
+	}
+	token := hex.EncodeToString(nonce[:])
+	paused := s.playback.episode == s.episode && s.playback.paused
+
+	// Prefer native libmpv dual-slot player (HEVC/4K/fast HLS seek & standby preloading)
+	if a.cinemaMPV == nil {
+		if p, err := newDramaMPVPlayer(a); err == nil {
+			a.cinemaMPV = p
+		}
+	}
+	if a.cinemaMPV != nil {
+		if s.web != nil {
+			s.web.Destroy()
+			s.web = nil
+		}
+		s.flushProgress()
+		s.token = token
+		s.line, s.status = line, "正在连接线路…"
+		if paused {
+			s.status = "已暂停，点击视频内的播放键继续"
+		}
+		s.playback = cinemaPlaybackBinding{token: token, episode: s.episode, line: line, paused: paused}
+		win := a.win
+		epNum := s.episode
+		endpoint := s.endpoint
+		a.cinemaMPV.PlayDirectStream(
+			stream,
+			epNum,
+			s.position,
+			token,
+			paused,
+			func(curEp int) (int, string) {
+				var nextEp int
+				var nextURL string
+				if win != nil && !win.IsDestroyed() {
+					done := make(chan struct{})
+					win.Update(func() {
+						defer close(done)
+						cs := &a.cinema
+						if cs.endpoint != endpoint || cs.line != line {
+							return
+						}
+						for _, ep := range cs.episodes() {
+							if ep.Number > curEp {
+								if u := cs.stream(line, ep.Number); u != "" {
+									nextEp = ep.Number
+									nextURL = u
+								}
+								break
+							}
+						}
+					})
+					<-done
+				}
+				return nextEp, nextURL
+			},
+			func(ev string, tok string, pos float64, ready bool, isPaused bool) {
+				if win == nil || win.IsDestroyed() {
+					return
+				}
+				win.Update(func() {
+					cs := &a.cinema
+					if a.win != win || win.IsDestroyed() || a.route.page != pageCinema || cs.token != tok ||
+						cs.endpoint != vcp.GetStationEndpoint() || cs.line != line {
+						return
+					}
+					report := cinemaReport{Event: ev, Seconds: pos, Ready: ready, Playing: !isPaused}
+					if cs.playback.acceptReport(tok, cs.episode, cs.line, report) {
+						a.handleCinemaReport(report)
+					}
+				})
+			},
+		)
+		a.redraw()
+		return
+	}
+
 	if s.web == nil || s.web.IsDestroyed() {
 		web, err := a.win.NewWebView(mygo.WebViewOptions{BackgroundColor: "#101014"})
 		if err != nil {
@@ -77,13 +159,6 @@ func (a *app) playCinemaLine(line int) {
 			}
 		})
 	}
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		s.status = "无法启动播放器"
-		return
-	}
-	token := hex.EncodeToString(nonce[:])
-	paused := s.playback.episode == s.episode && s.playback.paused
 	config, err := json.Marshal(struct {
 		Token    string  `json:"token"`
 		URL      string  `json:"url"`
@@ -136,6 +211,13 @@ func (a *app) watchCinemaBridgeMount(web *mygo.WebView, token string, episode, l
 // captureCinemaProgress reports whether the caller still owns playback after EvalContext pumps UI events.
 func (a *app) captureCinemaProgress() bool {
 	s := &a.cinema
+	if a.cinemaMPV != nil && s.token != "" {
+		snap := a.cinemaMPV.snapshot()
+		if snap.position > 0 {
+			s.updatePosition(snap.position)
+		}
+		return true
+	}
 	if s.snapshotting || s.web == nil || s.web.IsDestroyed() || !s.canSnapshotProgress() {
 		return true
 	}
@@ -161,9 +243,26 @@ func (a *app) captureCinemaProgress() bool {
 	return true
 }
 
+func (a *app) stepCinemaEpisode(delta int) {
+	s := &a.cinema
+	eps := s.episodes()
+	for i, ep := range eps {
+		if ep.Number == s.episode {
+			target := i + delta
+			if target >= 0 && target < len(eps) {
+				a.selectCinemaEpisode(eps[target].Number, 0)
+				a.redraw()
+			}
+			return
+		}
+	}
+}
+
 func (a *app) setCinemaFullscreen(full bool) {
 	s := &a.cinema
-	if full && (a.route.page != pageCinema || s.web == nil || s.web.IsDestroyed()) {
+	hasWeb := s.web != nil && !s.web.IsDestroyed()
+	hasMPV := a.cinemaMPV != nil && s.token != ""
+	if full && (a.route.page != pageCinema || (!hasWeb && !hasMPV)) {
 		return
 	}
 	s.fullscreen = full

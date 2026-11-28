@@ -255,6 +255,8 @@ type app struct {
 			videoWebURL          string        // 当前 WebView 加载的 URL
 			dramaMPV             *dramaMPVPlayer
 			dramaScrub           scrubState
+			cinemaMPV            *dramaMPVPlayer
+			cinemaScrub          scrubState
 			dramaWheelAt         time.Time
 			dramaClickAt         time.Time
 			searchWeb            *mygo.WebView // 隐藏的全网规则检索 / 预热 WebView2 通道

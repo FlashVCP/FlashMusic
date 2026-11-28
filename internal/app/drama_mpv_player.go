@@ -82,6 +82,11 @@ type dramaMPVPlayer struct {
 	standbyFailed  bool
 	standbyCancel  context.CancelFunc
 
+	// Direct stream mode callbacks (for cinema long-form / HLS playback)
+	directMode      bool
+	resolveNextURL  func(curEp int) (int, string)
+	onDirectEvent   func(event string, token string, pos float64, ready bool, paused bool)
+
 	// UI state
 	openMenu      string
 	lastUITickAt  time.Time
@@ -236,7 +241,13 @@ func (p *dramaMPVPlayer) onSlotLoaded(s *mpvSlot) {
 		p.loadingMsg = ""
 		p.errorMsg = ""
 		p.cancelStallLocked()
+		directCb := p.onDirectEvent
+		paused := s.paused
+		pos := s.position
 		p.mu.Unlock()
+		if directCb != nil && token != "" {
+			directCb("ready", token, pos, true, paused)
+		}
 		select {
 		case s.frameWake <- struct{}{}:
 		default:
@@ -268,8 +279,14 @@ func (p *dramaMPVPlayer) onSlotEndFile(s *mpvSlot, reason mpv.EndFileReason, cod
 	drama := p.drama
 	ep := p.episodeIndex
 	sleepEnd := p.sleepEndEp
+	directCb := p.onDirectEvent
 	autoNext := p.app != nil && p.app.dramaAutoNext
 	p.mu.Unlock()
+
+	s.mu.Lock()
+	dur := s.duration
+	tok := s.token
+	s.mu.Unlock()
 
 	if reason == mpv.EndFileError {
 		p.mu.Lock()
@@ -277,6 +294,9 @@ func (p *dramaMPVPlayer) onSlotEndFile(s *mpvSlot, reason mpv.EndFileReason, cod
 		p.cancelStallLocked()
 		p.errorMsg = fmt.Sprintf("视频播放失败 (code %d)", code)
 		p.mu.Unlock()
+		if directCb != nil && tok != "" {
+			directCb("failed", tok, dur, false, true)
+		}
 		p.requestRedraw()
 		return
 	}
@@ -284,11 +304,12 @@ func (p *dramaMPVPlayer) onSlotEndFile(s *mpvSlot, reason mpv.EndFileReason, cod
 		return
 	}
 
+	if directCb != nil && tok != "" {
+		directCb("ended", tok, dur, true, false)
+		return
+	}
+
 	if p.app != nil && p.app.win != nil {
-		s.mu.Lock()
-		dur := s.duration
-		tok := s.token
-		s.mu.Unlock()
 		p.app.win.Update(func() {
 			p.app.consumeDramaProgress(dramaPlaybackReport{
 				Token:    tok,
@@ -376,15 +397,21 @@ func (p *dramaMPVPlayer) onSlotProperty(s *mpvSlot, ev mpv.Event) {
 	if shouldRedraw {
 		p.requestRedraw()
 	}
-	if shouldSyncProgress && p.app != nil && p.app.win != nil && tok != "" {
-		p.app.win.Update(func() {
-			p.app.consumeDramaProgress(dramaPlaybackReport{
-				Token:    tok,
-				Sequence: uint64(time.Now().UnixNano()),
-				Second:   pos,
-				Ended:    false,
+	if shouldSyncProgress && tok != "" {
+		if p.onDirectEvent != nil {
+			cb := p.onDirectEvent
+			paused := s.paused
+			go cb("progress", tok, pos, true, paused)
+		} else if p.app != nil && p.app.win != nil {
+			p.app.win.Update(func() {
+				p.app.consumeDramaProgress(dramaPlaybackReport{
+					Token:    tok,
+					Sequence: uint64(time.Now().UnixNano()),
+					Second:   pos,
+					Ended:    false,
+				})
 			})
-		})
+		}
 	}
 	if ev.PropName == "time-pos" {
 		p.maybePreloadNext(pos, dur, ahead)
@@ -429,15 +456,25 @@ func (p *dramaMPVPlayer) cancelStallLocked() {
 
 func (p *dramaMPVPlayer) maybePreloadNext(pos, dur, ahead float64) {
 	p.mu.Lock()
-	if p.closed || p.drama == nil || p.loading || p.standbyLoading || p.standbyFailed {
+	if p.closed || p.loading || p.standbyLoading || p.standbyFailed {
+		p.mu.Unlock()
+		return
+	}
+	if !p.directMode {
+		if p.drama == nil {
+			p.mu.Unlock()
+			return
+		}
+		nextEp := p.episodeIndex + 1
+		if nextEp >= dramaEpisodeCount(p.drama) {
+			p.mu.Unlock()
+			return
+		}
+	} else if p.resolveNextURL == nil {
 		p.mu.Unlock()
 		return
 	}
 	nextEp := p.episodeIndex + 1
-	if nextEp >= dramaEpisodeCount(p.drama) {
-		p.mu.Unlock()
-		return
-	}
 	standby := p.slots[1-p.activeIdx]
 	standby.mu.Lock()
 	alreadyReady := standby.ready && standby.episode == nextEp
@@ -457,21 +494,44 @@ func (p *dramaMPVPlayer) maybePreloadNext(pos, dur, ahead float64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	p.standbyCancel = cancel
 	drama := p.drama
+	curEp := p.episodeIndex
+	direct := p.directMode
+	resolveNext := p.resolveNextURL
 	gen := p.generation
 	p.mu.Unlock()
 
 	go func() {
 		defer cancel()
-		plan, err := vcp.ResolveTheaterEpisodeStream(ctx, drama, nextEp)
-		if err != nil {
-			p.mu.Lock()
-			if p.generation == gen {
-				p.standbyLoading = false
-				p.standbyFailed = true
+		var nextURL string
+		var plan *vcp.TheaterStreamPlan
+		targetEp := nextEp
+		if direct {
+			ep, u := resolveNext(curEp)
+			if u == "" {
+				p.mu.Lock()
+				if p.generation == gen {
+					p.standbyLoading = false
+					p.standbyFailed = true
+				}
+				p.mu.Unlock()
+				return
 			}
-			p.mu.Unlock()
-			log.Printf("FlashMusic MPV: standby resolve ep %d failed: %v", nextEp+1, err)
-			return
+			targetEp = ep
+			nextURL = u
+		} else {
+			var err error
+			plan, err = vcp.ResolveTheaterEpisodeStream(ctx, drama, nextEp)
+			if err != nil {
+				p.mu.Lock()
+				if p.generation == gen {
+					p.standbyLoading = false
+					p.standbyFailed = true
+				}
+				p.mu.Unlock()
+				log.Printf("FlashMusic MPV: standby resolve ep %d failed: %v", nextEp+1, err)
+				return
+			}
+			nextURL = plan.URL
 		}
 		p.mu.Lock()
 		if p.closed || p.generation != gen || p.slots[1-p.activeIdx] != standby {
@@ -481,11 +541,13 @@ func (p *dramaMPVPlayer) maybePreloadNext(pos, dur, ahead float64) {
 		p.mu.Unlock()
 
 		standby.mu.Lock()
-		standby.episode = nextEp
-		standby.token = fmt.Sprintf("standby-%d-%d", gen, nextEp)
-		standby.url = plan.URL
+		standby.episode = targetEp
+		standby.token = fmt.Sprintf("standby-%d-%d", gen, targetEp)
+		standby.url = nextURL
 		standby.plan = plan
-		standby.quality = plan.DefaultQuality
+		if plan != nil {
+			standby.quality = plan.DefaultQuality
+		}
 		standby.ready = false
 		standby.mu.Unlock()
 
@@ -497,12 +559,121 @@ func (p *dramaMPVPlayer) maybePreloadNext(pos, dur, ahead float64) {
 		_ = standby.client.SetPropertyInt64("demuxer-max-bytes", mpvStandbyCacheBytes)
 		_ = standby.client.SetPropertyFlag("mute", true)
 		_ = standby.client.SetPropertyFlag("pause", true)
-		if err := standby.client.Command("loadfile", plan.URL, "replace"); err != nil {
+		if err := standby.client.Command("loadfile", nextURL, "replace"); err != nil {
 			p.mu.Lock()
 			if p.generation == gen {
 				p.standbyLoading = false
 			}
 			p.mu.Unlock()
+		}
+	}()
+}
+
+// PlayDirectStream loads and plays a direct stream URL (e.g. HLS m3u8 / MP4 for Cinema),
+// supporting instant standby swap when the preloaded URL matches.
+func (p *dramaMPVPlayer) PlayDirectStream(
+	streamURL string,
+	epNum int,
+	resumeSec float64,
+	token string,
+	paused bool,
+	resolveNext func(curEp int) (int, string),
+	onEvent func(event string, token string, pos float64, ready bool, paused bool),
+) {
+	if streamURL == "" {
+		return
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.generation++
+	gen := p.generation
+	p.directMode = true
+	p.drama = nil
+	p.episodeIndex = epNum
+	p.standbyFailed = false
+	p.openMenu = ""
+	p.resolveNextURL = resolveNext
+	p.onDirectEvent = onEvent
+
+	standby := p.slots[1-p.activeIdx]
+	standby.mu.Lock()
+	canSwap := resumeSec <= 0.1 && !paused && standby.ready && standby.episode == epNum && standby.url == streamURL
+	standby.mu.Unlock()
+
+	if canSwap {
+		p.swapToStandbyLocked(token)
+		p.mu.Unlock()
+		if onEvent != nil {
+			go onEvent("ready", token, 0, true, false)
+		}
+		p.requestRedraw()
+		return
+	}
+
+	if p.standbyCancel != nil {
+		p.standbyCancel()
+		p.standbyCancel = nil
+	}
+	p.standbyLoading = false
+	p.dropStandbyLocked()
+
+	p.loading = true
+	p.loadingMsg = "正在缓存"
+	p.errorMsg = ""
+	p.cancelStallLocked()
+
+	active := p.slots[p.activeIdx]
+	active.mu.Lock()
+	active.episode = epNum
+	active.token = token
+	active.url = streamURL
+	active.plan = nil
+	active.quality = ""
+	active.ready = false
+	active.position = resumeSec
+	active.duration = 0
+	active.mu.Unlock()
+
+	active.bufMu.Lock()
+	active.hasFrame = false
+	active.hasNew = false
+	active.bufMu.Unlock()
+
+	vol, muted, spd := p.volume, p.muted, p.speed
+	p.mu.Unlock()
+
+	p.requestRedraw()
+	go func() {
+		p.mu.Lock()
+		stillValid := !p.closed && p.generation == gen && p.slots[p.activeIdx] == active
+		p.mu.Unlock()
+		if !stillValid {
+			return
+		}
+		_ = active.client.SetPropertyInt64("demuxer-max-bytes", mpvMainCacheBytes)
+		_ = active.client.SetPropertyDouble("volume", vol)
+		_ = active.client.SetPropertyFlag("mute", muted)
+		_ = active.client.SetPropertyDouble("speed", spd)
+		_ = active.client.SetPropertyFlag("pause", paused)
+		if resumeSec > 0.5 {
+			_ = active.client.SetPropertyString("start", fmt.Sprintf("%.3f", resumeSec))
+		} else {
+			_ = active.client.SetPropertyString("start", "none")
+		}
+		if err := active.client.Command("loadfile", streamURL, "replace"); err != nil {
+			p.mu.Lock()
+			if p.generation == gen {
+				p.loading = false
+				p.errorMsg = "播放器打开失败，请重试"
+			}
+			p.mu.Unlock()
+			if onEvent != nil {
+				onEvent("failed", token, resumeSec, false, true)
+			}
+			p.requestRedraw()
 		}
 	}()
 }
