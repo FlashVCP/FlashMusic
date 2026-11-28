@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 )
@@ -24,6 +26,7 @@ type videoDownloadStatus struct {
 	Active   bool
 	Done     bool
 	Progress int // 0..100
+	MB       float64
 	Local    string
 	Err      string
 }
@@ -31,6 +34,7 @@ type videoDownloadStatus struct {
 type videoDownloadTask struct {
 	cancel   context.CancelFunc
 	progress int
+	mb       float64
 	err      string
 }
 
@@ -38,12 +42,14 @@ type videoDownloadManager struct {
 	mu    sync.Mutex
 	tasks map[string]*videoDownloadTask
 	onUI  func()
+	onErr func(string)
 }
 
-func newVideoDownloadManager(onUI func()) *videoDownloadManager {
+func newVideoDownloadManager(onUI func(), onErr func(string)) *videoDownloadManager {
 	return &videoDownloadManager{
 		tasks: make(map[string]*videoDownloadTask),
 		onUI:  onUI,
+		onErr: onErr,
 	}
 }
 
@@ -101,7 +107,7 @@ func (m *videoDownloadManager) Status(key string) videoDownloadStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if t, ok := m.tasks[key]; ok {
-		return videoDownloadStatus{Active: true, Progress: t.progress, Err: t.err}
+		return videoDownloadStatus{Active: true, Progress: t.progress, MB: t.mb, Err: t.err}
 	}
 	return videoDownloadStatus{}
 }
@@ -141,10 +147,11 @@ func (m *videoDownloadManager) Toggle(key, streamURL string) {
 				m.onUI()
 			}
 		}()
-		err := downloadMediaToDisk(ctx, key, streamURL, func(pct int) {
+		err := downloadMediaToDisk(ctx, key, streamURL, func(pct int, mb float64) {
 			m.mu.Lock()
-			if cur, ok := m.tasks[key]; ok && cur == t && cur.progress != pct {
+			if cur, ok := m.tasks[key]; ok && cur == t && (cur.progress != pct || cur.mb != mb) {
 				cur.progress = pct
+				cur.mb = mb
 				m.mu.Unlock()
 				if m.onUI != nil {
 					m.onUI()
@@ -157,6 +164,9 @@ func (m *videoDownloadManager) Toggle(key, streamURL string) {
 			m.mu.Lock()
 			t.err = err.Error()
 			m.mu.Unlock()
+			if m.onErr != nil {
+				m.onErr(err.Error())
+			}
 		}
 	}()
 }
@@ -164,12 +174,19 @@ func (m *videoDownloadManager) Toggle(key, streamURL string) {
 func newDownloadHTTPClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			DialContext: (&net.Dialer{
+				Timeout:   8 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			TLSHandshakeTimeout:   8 * time.Second,
+			ResponseHeaderTimeout: 12 * time.Second,
+			TLSClientConfig:       &tls.Config{InsecureSkipVerify: true},
+			MaxIdleConnsPerHost:   8,
 		},
 	}
 }
 
-func downloadMediaToDisk(ctx context.Context, key, rawURL string, onProgress func(int)) error {
+func downloadMediaToDisk(ctx context.Context, key, rawURL string, onProgress func(int, float64)) error {
 	dir, err := videoDownloadsDir()
 	if err != nil {
 		return err
@@ -215,6 +232,7 @@ func downloadMediaToDisk(ctx context.Context, key, rawURL string, onProgress fun
 	var written int64
 	buf := make([]byte, 64*1024)
 	lastPct := -1
+	lastMB := -1.0
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
@@ -224,15 +242,16 @@ func downloadMediaToDisk(ctx context.Context, key, rawURL string, onProgress fun
 				return wErr
 			}
 			written += int64(n)
-			if total > 0 && onProgress != nil {
-				pct := int(written * 100 / total)
-				if pct > 100 {
-					pct = 100
-				}
-				if pct != lastPct {
+			mb := float64(int(float64(written)/(1024*1024)*10)) / 10.0
+			if total > 0 {
+				pct := min(100, int(written*100/total))
+				if pct != lastPct && onProgress != nil {
 					lastPct = pct
-					onProgress(pct)
+					onProgress(pct, mb)
 				}
+			} else if mb != lastMB && onProgress != nil {
+				lastMB = mb
+				onProgress(-1, mb)
 			}
 		}
 		if readErr == io.EOF {
@@ -259,7 +278,7 @@ type hlsSegment struct {
 	seq    int
 }
 
-func downloadHLSPlaylist(ctx context.Context, client *http.Client, baseURL, text, finalPath string, onProgress func(int)) error {
+func downloadHLSPlaylist(ctx context.Context, client *http.Client, baseURL, text, finalPath string, onProgress func(int, float64)) error {
 	// Handle Master Playlist
 	if strings.Contains(text, "#EXT-X-STREAM-INF") {
 		var sub string
@@ -366,30 +385,61 @@ func downloadHLSPlaylist(ctx context.Context, client *http.Client, baseURL, text
 		}
 	}()
 
-	for i, seg := range segs {
-		if ctx.Err() != nil {
+	var totalBytes int64
+	// Concurrent 4-worker segment fetcher with ordered writer
+	const workers = 4
+	results := make([]chan []byte, len(segs))
+	errCh := make(chan error, len(segs))
+	jobCh := make(chan int, len(segs))
+	for i := range segs {
+		results[i] = make(chan []byte, 1)
+		jobCh <- i
+	}
+	close(jobCh)
+
+	for w := 0; w < workers; w++ {
+		go func() {
+			for idx := range jobCh {
+				if ctx.Err() != nil {
+					return
+				}
+				seg := segs[idx]
+				data, err := fetchSegmentWithRetry(ctx, client, seg.url, 2)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if seg.keyURL != "" {
+					k, kErr := fetchKey(seg.keyURL)
+					if kErr != nil {
+						errCh <- kErr
+						return
+					}
+					data = decryptAES128CBC(data, k, seg.iv, seg.seq)
+				}
+				results[idx] <- data
+			}
+		}()
+	}
+
+	for i := range segs {
+		select {
+		case <-ctx.Done():
 			_ = os.Remove(partPath)
 			return ctx.Err()
-		}
-		data, err := fetchSegmentWithRetry(ctx, client, seg.url, 2)
-		if err != nil {
+		case err := <-errCh:
 			_ = os.Remove(partPath)
 			return err
-		}
-		if seg.keyURL != "" {
-			k, kErr := fetchKey(seg.keyURL)
-			if kErr != nil {
+		case data := <-results[i]:
+			if _, err := fh.Write(data); err != nil {
 				_ = os.Remove(partPath)
-				return kErr
+				return err
 			}
-			data = decryptAES128CBC(data, k, seg.iv, seg.seq)
-		}
-		if _, err := fh.Write(data); err != nil {
-			_ = os.Remove(partPath)
-			return err
-		}
-		if onProgress != nil {
-			onProgress((i + 1) * 100 / len(segs))
+			totalBytes += int64(len(data))
+			if onProgress != nil {
+				mb := float64(int(float64(totalBytes)/(1024*1024)*10)) / 10.0
+				onProgress((i+1)*100/len(segs), mb)
+			}
 		}
 	}
 	if err := fh.Close(); err != nil {
@@ -404,18 +454,22 @@ func downloadHLSPlaylist(ctx context.Context, client *http.Client, baseURL, text
 func fetchSegmentWithRetry(ctx context.Context, client *http.Client, targetURL string, attempts int) ([]byte, error) {
 	var lastErr error
 	for i := 0; i < attempts; i++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+		segCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		req, err := http.NewRequestWithContext(segCtx, http.MethodGet, targetURL, nil)
 		if err != nil {
+			cancel()
 			return nil, err
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0")
 		resp, err := client.Do(req)
 		if err != nil {
+			cancel()
 			lastErr = err
 			continue
 		}
 		b, rErr := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		cancel()
 		if rErr == nil && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) && len(b) > 0 {
 			return b, nil
 		}

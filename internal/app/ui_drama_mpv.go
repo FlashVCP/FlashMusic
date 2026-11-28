@@ -435,11 +435,21 @@ func (a *app) mpvControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPVSnaps
 				}
 
 				if a.videoDownloads == nil {
-					a.videoDownloads = newVideoDownloadManager(func() {
-						if a.win != nil {
-							a.win.Update(func() { a.redraw() })
-						}
-					})
+					a.videoDownloads = newVideoDownloadManager(
+						func() {
+							if a.win != nil {
+								a.win.Update(func() { a.redraw() })
+							}
+						},
+						func(msg string) {
+							if a.win != nil {
+								a.win.Update(func() {
+									a.toast = "下载失败: " + msg
+									a.redraw()
+								})
+							}
+						},
+					)
 				}
 				dlStatus := a.videoDownloads.Status(snap.downloadKey)
 				dlLabel := "下载"
@@ -450,7 +460,11 @@ func (a *app) mpvControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPVSnaps
 					dlBg = ui.RGBA(34, 197, 94, 0.20)
 					dlColor = ui.Hex("#4ade80")
 				} else if dlStatus.Active {
-					dlLabel = fmt.Sprintf("%d%%", dlStatus.Progress)
+					if dlStatus.Progress >= 0 {
+						dlLabel = fmt.Sprintf("%d%%", dlStatus.Progress)
+					} else {
+						dlLabel = fmt.Sprintf("%.1fMB", dlStatus.MB)
+					}
 					dlBg = pal.accent.Alpha(0.24)
 					dlColor = pal.accent
 				}
