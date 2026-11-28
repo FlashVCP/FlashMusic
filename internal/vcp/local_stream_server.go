@@ -1655,8 +1655,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       <div class="loading-spinner"></div>
       <div id="load-text" class="loading-text"></div>
     </div>
-    <video id="v" autoplay playsinline preload="auto" crossorigin="anonymous" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;opacity:1;transition:opacity 0.15s ease;"></video>
-    <video id="v-prewarm" autoplay playsinline preload="auto" crossorigin="anonymous" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:1;opacity:0;display:none;transition:opacity 0.15s ease;"></video>
+    <video id="v" autoplay playsinline preload="auto" crossorigin="anonymous"></video>
     <canvas id="hevc-canvas"></canvas>
     <canvas id="snapshot-canvas" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:3;opacity:0;display:none;transition:opacity 0.24s cubic-bezier(0.16,1,0.3,1);"></canvas>
     <div id="player-controls" class="player-controls">
@@ -1739,26 +1738,21 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       }, 260);
     }
 
-    function stationStream(ticket) {
-      const targetTicket = ticket || stationPlaybackTicket;
-      if (!targetTicket) return Promise.resolve(null);
-      if (!ticket && stationPlayback) return stationPlayback;
-      const fetchPromise = fetch('/stream/station-playback?ticket=' + encodeURIComponent(targetTicket), {cache: 'no-store'})
-        .then(response => response.ok ? response.json() : null)
-        .then(result => (result && result.code === 0 && result.stationGateway) ? result : null)
-        .catch(() => null);
-      if (!ticket) stationPlayback = fetchPromise;
-      return fetchPromise;
+    function stationStream() {
+      if (!stationPlaybackTicket) return Promise.resolve(null);
+      if (!stationPlayback) {
+        stationPlayback = fetch('/stream/station-playback?ticket=' + encodeURIComponent(stationPlaybackTicket), {cache: 'no-store'})
+          .then(response => response.ok ? response.json() : null)
+          .then(result => result && result.code === 0 && result.stationGateway ? result : null)
+          .catch(() => null);
+      }
+      return stationPlayback;
     }
 
-    async function resolvePlaybackRoutes(targetEp, targetTicket) {
-      const epToResolve = (typeof targetEp === 'number' && targetEp > 0) ? targetEp : epNum;
-      const epTicket = targetTicket || stationPlaybackTicket;
-
-      // 阶段 1：优先检查本地 0ms 预热内存池 (cache_only=1)
-      // 若正常连播切集，预热缓存已落盘，0ms 立即就地返回，完全不碰外网与云端网关！
+    async function resolvePlaybackRoutes() {
+      // 1. 0ms 优先检查本地内存缓存 (已预热完成直接秒出，不碰外网和云端网关)
       try {
-        const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epToResolve + '&cache_only=1');
+        const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epNum + '&cache_only=1');
         if (cData && cData.code === 0 && cData.streams && Object.keys(cData.streams).length > 0) {
           const filtered = filterCompatibleStreams(cData);
           if (Object.keys(filtered.streams).length > 0) {
@@ -1767,16 +1761,13 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         }
       } catch (_) {}
 
-      // 阶段 2：未命中预热缓存（属于冷启动或跳集），启动完全对等的真双轨竞态 (Race)
-      // 本地四层原生引擎 vs 云端 Station 节点，谁先出流谁胜出！
-      const directPromise = resolveEpisodeStreams(epToResolve);
-      if (!targetEp || targetEp === epNum) {
-        directPlayback = directPromise.catch(() => null);
-      }
+      // 2. 本地未命中（冷启动或跳集）：启动本地与云端 Station 网关的真双轨竞态 (谁先出流谁胜出)
+      const directPromise = resolveEpisodeStreams();
+      directPlayback = directPromise.catch(() => null);
 
-      if (!epTicket) return directPromise;
+      if (!stationPlaybackTicket) return directPromise;
 
-      const remote = stationStream(epTicket).then(result => {
+      const remote = stationStream().then(result => {
         if (!result) throw new Error('Station 播放网关暂不可用');
         return result;
       });
@@ -1786,8 +1777,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       });
     }
     const stageEl = document.getElementById('stage');
-    let video = document.getElementById('v');
-    let videoPrewarm = document.getElementById('v-prewarm');
+    const video = document.getElementById('v');
     const canvas = document.getElementById('hevc-canvas');
     const loader = document.getElementById('loader');
     const loadText = document.getElementById('load-text');
@@ -1902,134 +1892,8 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         : 'mygo:play-' + direction + '-episode:' + Date.now();
     }
 
-    let prewarmTargetEp = 0;
-    let prewarmStreamRes = null;
-    let prewarmReady = false;
-
-    async function prepareNextPrewarmSlot(targetEp) {
-      if (!targetEp || targetEp <= 0 || targetEp === prewarmTargetEp) return;
-      prewarmTargetEp = targetEp;
-      prewarmStreamRes = null;
-      prewarmReady = false;
-      try {
-        if (videoPrewarm) {
-          videoPrewarm.pause();
-          videoPrewarm.removeAttribute('src');
-          videoPrewarm.load();
-        }
-        const res = await resolveEpisodeStreams(targetEp);
-        if (!res || !res.streams || Object.keys(res.streams).length === 0) return;
-        prewarmStreamRes = res;
-        const h264Key = hasH264Stream(res);
-        const canNative = (h264Key || supportsNativeHevc());
-        if (canNative && videoPrewarm) {
-          let preferredQ = '';
-          try { preferredQ = localStorage.getItem('fm_preferred_quality') || ''; } catch (_) {}
-          const picked = pickNativeStream(res, h264Key, [], preferredQ);
-          if (picked && picked.url) {
-            videoPrewarm.src = picked.url;
-            videoPrewarm.muted = true;
-            videoPrewarm.preload = 'auto';
-            const onCanPlay = () => {
-              videoPrewarm.removeEventListener('canplay', onCanPlay);
-              prewarmReady = true;
-            };
-            videoPrewarm.addEventListener('canplay', onCanPlay);
-          }
-        }
-      } catch (_) {}
-    }
-
-    function swapVideoSlots() {
-      if (!video || !videoPrewarm) return;
-      const oldActive = video;
-      const newActive = videoPrewarm;
-      oldActive.pause();
-      oldActive.style.opacity = '0';
-      oldActive.style.zIndex = '1';
-      oldActive.style.pointerEvents = 'none';
-      oldActive.style.display = 'none';
-
-      newActive.style.display = 'block';
-      newActive.style.opacity = '1';
-      newActive.style.zIndex = '2';
-      newActive.style.pointerEvents = 'auto';
-      newActive.muted = false;
-
-      video = newActive;
-      videoPrewarm = oldActive;
-      bindVideoEvents(video);
-    }
-
-    async function playNextSeamless(targetEp, newPlaybackToken, newTicket) {
-      const target = (typeof targetEp === 'number' && targetEp > 0) ? targetEp : epNum + 1;
-      if (target === epNum) return;
-      epNum = target;
-      if (newPlaybackToken) playbackToken = newPlaybackToken;
-      if (newTicket) stationPlaybackTicket = newTicket;
-
-      stopActivePipelines();
-      firstFrameDrawn = false;
-      showFeedback('第 ' + epNum + ' 集', true);
-      wakeControls(false);
-
-      let preferredQ = '';
-      try { preferredQ = localStorage.getItem('fm_preferred_quality') || ''; } catch (_) {}
-
-      if (prewarmReady && prewarmTargetEp === epNum && prewarmStreamRes && videoPrewarm && videoPrewarm.readyState >= 2) {
-        swapVideoSlots();
-        currentStreamResult = prewarmStreamRes;
-        const h264Key = hasH264Stream(currentStreamResult);
-        const prefKey = preferredQ ? findStreamKeyIgnoreCase(currentStreamResult.streams, preferredQ) : '';
-        activeQuality = (prefKey || h264Key || '1080P').toUpperCase();
-        renderQualityMenu(currentStreamResult);
-        firstFrameDrawn = true;
-        fadeOutSnapshot();
-        hideLoader();
-        startAudioPlaybackWithAutoplayFallback(true);
-        scheduleNextEpisodesPrefetch(true);
-        prewarmTargetEp = 0;
-        prewarmStreamRes = null;
-        prewarmReady = false;
-        prepareNextPrewarmSlot(epNum + 1);
-        return;
-      }
-
-      scheduleDelayedLoader();
-      prewarmTargetEp = 0;
-      prewarmStreamRes = null;
-      prewarmReady = false;
-
-      try {
-        const res = await resolvePlaybackRoutes(epNum, newTicket || stationPlaybackTicket);
-        launchResolvedStream(res, preferredQ, false, { autoResume: true });
-        prepareNextPrewarmSlot(epNum + 1);
-      } catch (err) {
-        console.warn('Seamless switch failed for ep ' + epNum + ':', err);
-        showFatalError('第 ' + epNum + ' 集加载失败: ' + (err && err.message ? err.message : String(err)));
-      }
-    }
-
-    window.__fmSeamlessSwitch = function(newUrl) {
-      if (!newUrl) return false;
-      try {
-        const parsed = new URL(newUrl, location.href);
-        const epParam = parseInt(parsed.searchParams.get('ep') || '0', 10);
-        const tokenParam = parsed.searchParams.get('playback_token') || '';
-        const ticketParam = parsed.searchParams.get('station_ticket') || '';
-        if (epParam > 0) {
-          playNextSeamless(epParam, tokenParam, ticketParam);
-          return true;
-        }
-      } catch (_) {}
-      return false;
-    };
-
     window.__fmSwitchEpisode = function(newUrl) {
       if (!newUrl) return false;
-      if (window.__fmSeamlessSwitch && window.__fmSeamlessSwitch(newUrl)) {
-        return true;
-      }
       scheduleDelayedLoader();
       location.replace(newUrl);
       return true;
@@ -2463,9 +2327,8 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       return { emptyResponse: false, res: null };
     }
 
-    async function resolveEpisodeStreams(targetEpisode) {
-      const ep = (typeof targetEpisode === 'number' && targetEpisode > 0) ? targetEpisode : epNum;
-      if (ep === epNum && initialPreloadedStream && initialPreloadedStream.code === 0 && initialPreloadedStream.streams && Object.keys(initialPreloadedStream.streams).length > 0) {
+    async function resolveEpisodeStreams() {
+      if (initialPreloadedStream && initialPreloadedStream.code === 0 && initialPreloadedStream.streams && Object.keys(initialPreloadedStream.streams).length > 0) {
         const filtered = filterCompatibleStreams(initialPreloadedStream);
         if (Object.keys(filtered.streams).length > 0) {
           return filtered;
@@ -2473,7 +2336,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       }
       // 1. Check in-memory TTL cache first (0ms)
       try {
-        const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + ep + '&cache_only=1');
+        const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epNum + '&cache_only=1');
         if (cData && cData.code === 0 && cData.streams && Object.keys(cData.streams).length > 0) {
           const filtered = filterCompatibleStreams(cData);
           if (Object.keys(filtered.streams).length > 0) {
@@ -2484,7 +2347,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
 
       // 1.1 Fast path: Go native waterfall engine resolve (Tier 1~3 with local CENC decrypt)
       try {
-        const nativeData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + ep);
+        const nativeData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epNum);
         if (nativeData && nativeData.code === 0 && nativeData.streams && Object.keys(nativeData.streams).length > 0) {
           const filtered = filterCompatibleStreams(nativeData);
           if (Object.keys(filtered.streams).length > 0) {
@@ -2523,7 +2386,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         }
 
         if (cachedAllVids.length === 0) {
-          if (ep === 1 && seriesInfo.firstEpVid && /^\d{5,30}$/.test(String(seriesInfo.firstEpVid))) {
+          if (epNum === 1 && seriesInfo.firstEpVid && /^\d{5,30}$/.test(String(seriesInfo.firstEpVid))) {
             cachedAllVids = await fetchEpisodeVids(officialSeriesId, seriesInfo.firstEpVid, true);
             if (cachedAllVids.length === 0) {
               // 第 1 集已拿到 firstEpVid，后台静默预拉全集索引，不阻塞首帧起播
@@ -2533,15 +2396,15 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
             cachedAllVids = await fetchEpisodeVids(officialSeriesId, seriesInfo.firstEpVid, false);
           }
         }
-        const targetVid = (cachedAllVids.length >= ep && cachedAllVids[ep - 1])
-          ? cachedAllVids[ep - 1]
-          : (ep === 1 && seriesInfo.firstEpVid ? seriesInfo.firstEpVid : officialSeriesId);
+        const targetVid = (cachedAllVids.length >= epNum && cachedAllVids[epNum - 1])
+          ? cachedAllVids[epNum - 1]
+          : (epNum === 1 && seriesInfo.firstEpVid ? seriesInfo.firstEpVid : officialSeriesId);
 
         const batchVids = [];
         const vidToEpMap = {};
-        if (cachedAllVids.length >= ep) {
-          const maxEp = Math.min(cachedAllVids.length, ep + 5);
-          for (let e = ep; e <= maxEp; e++) {
+        if (cachedAllVids.length >= epNum) {
+          const maxEp = Math.min(cachedAllVids.length, epNum + 5);
+          for (let e = epNum; e <= maxEp; e++) {
             const v = cachedAllVids[e - 1];
             if (v && !vidToEpMap[v]) {
               batchVids.push(v);
@@ -2551,30 +2414,30 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         }
         if (batchVids.length === 0) {
           batchVids.push(targetVid);
-          vidToEpMap[targetVid] = ep;
+          vidToEpMap[targetVid] = epNum;
         }
 
-        const reqData = JSON.parse(window.HongguoRuleEngine.buildPlayRequest(officialSeriesId, batchVids, ep, identity));
+        const reqData = JSON.parse(window.HongguoRuleEngine.buildPlayRequest(officialSeriesId, batchVids, epNum, identity));
 
         // 优先尝试 POST multi_video_model (批量拉多集且已配备真实 Argus/Ladon)，失败或空响应再回退 GET video_tab 与 shortplay_request
         const postOutcome = await tryFetchAndParsePlay(reqData, targetVid, vidToEpMap, officialSeriesId);
         if (postOutcome.res) {
-          cacheEpisodeResult(ep, postOutcome.res);
+          cacheEpisodeResult(epNum, postOutcome.res);
           return postOutcome.res;
         }
 
         if (reqData.tab_request) {
           const tabOutcome = await tryFetchAndParsePlay(reqData.tab_request, targetVid, vidToEpMap, officialSeriesId);
           if (tabOutcome.res) {
-            cacheEpisodeResult(ep, tabOutcome.res);
+            cacheEpisodeResult(epNum, tabOutcome.res);
             return tabOutcome.res;
           }
         }
 
         if (reqData.shortplay_request) {
-          const spOutcome = await tryFetchAndParsePlay(reqData.shortplay_request, targetVid, { [targetVid]: ep }, officialSeriesId);
+          const spOutcome = await tryFetchAndParsePlay(reqData.shortplay_request, targetVid, { [targetVid]: epNum }, officialSeriesId);
           if (spOutcome.res) {
-            cacheEpisodeResult(ep, spOutcome.res);
+            cacheEpisodeResult(epNum, spOutcome.res);
             return spOutcome.res;
           }
         }
@@ -2959,8 +2822,9 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       btnMute.textContent = '🔊';
     });
 
-    let currentBoundVideo = null;
-    function onVideoSeeking() {
+    let seekTimer = null;
+    let skipNextSeekingDispatch = false;
+    video.addEventListener('seeking', () => {
       if (!wasmActive || !activeWorker) return;
       if (skipNextSeekingDispatch) {
         skipNextSeekingDispatch = false;
@@ -2978,60 +2842,33 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           activeWorker.postMessage({ type: 'seek', timeSec: targetSec, seekSeq: mySeq });
         }
       }, 15);
-    }
-    function onVideoPlay() {
+    });
+
+    video.addEventListener('play', () => {
       try { video.playbackRate = currentPlaybackRate; } catch (_) {}
       syncControlsUI();
       wakeControls(false);
-    }
-    function onVideoPause() {
+    });
+    video.addEventListener('pause', () => {
       syncControlsUI();
       wakeControls(true);
       reportDramaProgress(true);
-    }
-    function onVideoTimeUpdate() {
+    });
+    video.addEventListener('timeupdate', () => {
       if (!wasmActive) syncControlsUI();
       if (!video.ended) reportDramaProgress(false);
-    }
-    function onVideoSeeked() {
-      reportDramaProgress(true);
-    }
-    function onVideoLoadedMetadata() {
+    });
+    video.addEventListener('seeked', () => reportDramaProgress(true));
+    video.addEventListener('loadedmetadata', () => {
       try { video.playbackRate = currentPlaybackRate; } catch (_) {}
       syncControlsUI();
-    }
-    function onVideoVolumeChange() {
-      syncControlsUI();
-    }
-    function onVideoEnded() {
+    });
+    video.addEventListener('volumechange', syncControlsUI);
+
+    video.addEventListener('ended', () => {
       if (playbackToken) reportDramaProgress(true);
       document.title = 'mygo:drama-ended:' + (playbackToken || '') + ':' + Date.now();
-      playNextSeamless(epNum + 1);
-    }
-
-    function bindVideoEvents(targetEl) {
-      if (!targetEl) return;
-      if (currentBoundVideo && currentBoundVideo !== targetEl) {
-        currentBoundVideo.removeEventListener('seeking', onVideoSeeking);
-        currentBoundVideo.removeEventListener('play', onVideoPlay);
-        currentBoundVideo.removeEventListener('pause', onVideoPause);
-        currentBoundVideo.removeEventListener('timeupdate', onVideoTimeUpdate);
-        currentBoundVideo.removeEventListener('seeked', onVideoSeeked);
-        currentBoundVideo.removeEventListener('loadedmetadata', onVideoLoadedMetadata);
-        currentBoundVideo.removeEventListener('volumechange', onVideoVolumeChange);
-        currentBoundVideo.removeEventListener('ended', onVideoEnded);
-      }
-      currentBoundVideo = targetEl;
-      targetEl.addEventListener('seeking', onVideoSeeking);
-      targetEl.addEventListener('play', onVideoPlay);
-      targetEl.addEventListener('pause', onVideoPause);
-      targetEl.addEventListener('timeupdate', onVideoTimeUpdate);
-      targetEl.addEventListener('seeked', onVideoSeeked);
-      targetEl.addEventListener('loadedmetadata', onVideoLoadedMetadata);
-      targetEl.addEventListener('volumechange', onVideoVolumeChange);
-      targetEl.addEventListener('ended', onVideoEnded);
-    }
-    bindVideoEvents(video);
+    });
 
     function stopActivePipelines() {
       wasmActive = false;
@@ -3395,14 +3232,10 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     btnPrev.addEventListener('click', (e) => {
       e.stopPropagation();
       sendEpisodeCommand('prev');
-      if (epNum > 1) {
-        playNextSeamless(epNum - 1);
-      }
     });
     btnNext.addEventListener('click', (e) => {
       e.stopPropagation();
       sendEpisodeCommand('next');
-      playNextSeamless(epNum + 1);
     });
     btnPlay.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -3493,13 +3326,9 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         if (wheelAccum > 0) {
           showFeedback('下一集 ⏭', true);
           sendEpisodeCommand('next');
-          playNextSeamless(epNum + 1);
         } else {
           showFeedback('上一集 ⏮', true);
           sendEpisodeCommand('prev');
-          if (epNum > 1) {
-            playNextSeamless(epNum - 1);
-          }
         }
         wheelAccum = 0;
       }
@@ -3624,14 +3453,10 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         e.preventDefault();
         showFeedback('上一集 ⏮', true);
         sendEpisodeCommand('prev');
-        if (epNum > 1) {
-          playNextSeamless(epNum - 1);
-        }
       } else if (e.code === 'ArrowDown') {
         e.preventDefault();
         showFeedback('下一集 ⏭', true);
         sendEpisodeCommand('next');
-        playNextSeamless(epNum + 1);
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         document.title = 'mygo:toggle-fullscreen:' + Date.now();
@@ -3696,7 +3521,6 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           const fastFiltered = filterCompatibleStreams(initialPreloadedStream);
           if (Object.keys(fastFiltered.streams).length > 0) {
             launchResolvedStream(fastFiltered, preferredQ, true, playbackOptions);
-            prepareNextPrewarmSlot(epNum + 1);
             return;
           }
         } catch (_) {}
@@ -3707,7 +3531,6 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         try {
           const res = await resolvePlaybackRoutes();
           launchResolvedStream(res, preferredQ, false, playbackOptions);
-          prepareNextPrewarmSlot(epNum + 1);
           if (res.stationGateway && directPlayback) {
             directPlayback.then(directRes => {
               if (directRes && directRes.streams && Object.keys(directRes.streams).length > 0 && !firstFrameDrawn) {
@@ -3827,7 +3650,7 @@ func (s *LocalStreamServer) PrewarmUpcomingEpisodes(ctx context.Context, dramaID
 	select {
 	case <-ctx.Done():
 		return
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(600 * time.Millisecond):
 	}
 
 	for offset := 1; offset <= lookahead; offset++ {
@@ -3991,9 +3814,9 @@ func (s *LocalStreamServer) handleTheaterPage(w http.ResponseWriter, r *http.Req
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write([]byte(page))
 
-	// ⚡ 启动向后滑动窗口静默预热：在后台自动预解析并预充下 3 集视频数据入内存 headCache
-	pwCtx := s.PrewarmContext()
-	go s.PrewarmUpcomingEpisodes(pwCtx, dramaID, sid, epNum, 3)
+	// ⚡ 启动向后滑动窗口静默预热：在后台自动预解析并预充下 2 集视频数据入内存 headCache
+	_, pbCtx := s.PlaybackContext()
+	go s.PrewarmUpcomingEpisodes(pbCtx, dramaID, sid, epNum, 2)
 }
 
 // UpstreamSearchItem models one normalized drama candidate returned by the client rule-engine search worker.
