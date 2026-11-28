@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"log"
 	"strings"
 
@@ -108,6 +109,20 @@ func (a *app) playVideo(url string) error {
 			}
 		})
 	} else {
+		// 若当前微短剧正在播放，且新目标仍然是同源影院播放页，优先尝试无刷新无缝切集 (SPA In-Page Seamless Switch)
+		if a.dramaPlaying && strings.Contains(url, "/player/theater?") && a.videoWeb.Page() != nil {
+			script := fmt.Sprintf(`(function(){
+				if (typeof window.__fmSeamlessSwitch === 'function') {
+					return window.__fmSeamlessSwitch(%q) ? 'ok' : 'fallback';
+				}
+				return 'fallback';
+			})()`, url)
+			if res, err := a.videoWeb.Page().Eval(script); err == nil && fmt.Sprint(res) == "ok" {
+				a.redraw()
+				return nil
+			}
+		}
+
 		if err := a.videoWeb.Page().LoadURL(url); err != nil {
 			log.Printf("FlashMusic: WebView LoadURL failed: %v", err)
 			return err

@@ -78,7 +78,7 @@ func getCandidateStationEndpoints() []string {
 }
 
 // FetchAudiobookFeed queries the Station Master /api/v1/station/audiobooks endpoint.
-func FetchAudiobookFeed(ctx context.Context, kind, board string, offset, limit int, query string) ([]AudiobookItem, bool, error) {
+func FetchAudiobookFeed(ctx context.Context, kind, board string, offset, limit int, query, category string) ([]AudiobookItem, bool, error) {
 	if kind != "novel" {
 		kind = "listen"
 	}
@@ -93,8 +93,11 @@ func FetchAudiobookFeed(ctx context.Context, kind, board string, offset, limit i
 	params.Set("kind", kind)
 	params.Set("offset", fmt.Sprintf("%d", offset))
 	params.Set("limit", fmt.Sprintf("%d", limit))
-	if kind == "novel" {
+	if board != "" {
 		params.Set("board", board)
+	}
+	if strings.TrimSpace(category) != "" && category != "全部" && !strings.HasPrefix(category, "📚") {
+		params.Set("category", strings.TrimSpace(category))
 	}
 	if strings.TrimSpace(query) != "" {
 		params.Set("q", strings.TrimSpace(query))

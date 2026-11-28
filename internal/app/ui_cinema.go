@@ -172,9 +172,9 @@ func (a *app) cinemaPage(c *ui.Context) {
 			})
 		}
 
-		// 5. 错误提示或加载中
-		if s.catalogErrorPage != 0 {
-			a.cinemaMessage(c.Key("cinema-catalog-error"), "连接站点片库失败", "重试", func() {
+		// 5. 错误提示或加载中 (只有在没有任何可用数据/缓存时才显示阻断式全屏报错)
+		if s.catalogErrorPage != 0 && len(s.list) == 0 && len(s.rawPool) == 0 && len(s.liveChannels) == 0 {
+			a.cinemaMessage(c.Key("cinema-catalog-error"), "连接站点片库遇到波动", "立即重试", func() {
 				a.loadCinema(s.catalogErrorPage, false)
 			})
 			return

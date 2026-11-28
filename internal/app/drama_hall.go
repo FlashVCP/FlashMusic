@@ -87,12 +87,23 @@ func (a *app) updateDramaHallQuery(q dramaHallQuery) {
 	if !load {
 		return
 	}
-	if q.search == "" && a.win != nil {
-		if snapshot, ok, _ := vcp.LoadDramaCatalogSnapshot(q.snapshotKey()); ok {
+	// 优先从纯 Go 嵌入式 SQLite 数据库瞬间取出微短剧目 (0ms 秒开)
+	if a.win != nil {
+		db := GetLocalMediaDB()
+		if cached := db.QueryDramas(q.category, q.tag, q.board, q.search, 30); len(cached) > 0 {
 			a.dramaMu.Lock()
-			a.dramaLoadedItems, a.dramaTotalCount = snapshot.Items, snapshot.Total
-			a.dramaRankingInfo = snapshot.Ranking
+			a.dramaLoadedItems = cached
+			if a.dramaTotalCount == 0 {
+				a.dramaTotalCount = len(cached)
+			}
 			a.dramaMu.Unlock()
+		} else if q.search == "" {
+			if snapshot, ok, _ := vcp.LoadDramaCatalogSnapshot(q.snapshotKey()); ok {
+				a.dramaMu.Lock()
+				a.dramaLoadedItems, a.dramaTotalCount = snapshot.Items, snapshot.Total
+				a.dramaRankingInfo = snapshot.Ranking
+				a.dramaMu.Unlock()
+			}
 		}
 	}
 
@@ -151,6 +162,10 @@ func (a *app) fetchDramaHallPage(ctx context.Context, seq uint64, q dramaHallQue
 				}
 			}
 		}
+		// 增量持久化至纯 Go 嵌入式 SQLite 数据库
+		go func(items []*vcp.DramaItem, board, category string) {
+			_ = GetLocalMediaDB().SaveDramasBatch(items, board, category)
+		}(result.Items, q.board, q.category)
 	}
 	a.dramaMu.Unlock()
 	a.redraw()

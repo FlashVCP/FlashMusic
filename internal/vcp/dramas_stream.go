@@ -97,6 +97,6 @@ func PrefetchDramaEpisodes(dramaID int64, epIndex, lookahead int) {
 	if srv == nil {
 		return
 	}
-	_, pbCtx := srv.PlaybackContext()
-	go srv.PrewarmUpcomingEpisodes(pbCtx, fmt.Sprintf("%d", dramaID), "", epIndex+1, lookahead)
+	pwCtx := srv.PrewarmContext()
+	go srv.PrewarmUpcomingEpisodes(pwCtx, fmt.Sprintf("%d", dramaID), "", epIndex+1, lookahead)
 }

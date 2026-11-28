@@ -1235,7 +1235,7 @@ func (a *app) startDramaEpisode(drama *vcp.DramaItem, epIndex int) {
 // playNextDramaEpisode advances playback to the next episode of the active drama and updates UI.
 func (a *app) playNextDramaEpisode() {
 	now := time.Now()
-	if !a.dramaLastAdvance.IsZero() && now.Sub(a.dramaLastAdvance) < 1200*time.Millisecond {
+	if !a.dramaLastAdvance.IsZero() && now.Sub(a.dramaLastAdvance) < 200*time.Millisecond {
 		return
 	}
 	a.dramaLastAdvance = now

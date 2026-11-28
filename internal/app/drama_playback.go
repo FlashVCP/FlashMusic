@@ -92,7 +92,7 @@ func (a *app) playDramaFrom(drama *vcp.DramaItem, index int, second float64) {
 
 	vcp.SaveDrama(drama)
 	vcp.PrewarmDramaPlayback(drama)
-	vcp.PrefetchDramaEpisodes(drama.ID, index, 2)
+	vcp.PrefetchDramaEpisodes(drama.ID, index, 3)
 	a.activeDramaID, a.activeEpisodeIndex = drama.ID, index
 	a.revealDramaEpisode()
 	a.activeDramaTab, a.dramaPlaying, a.dramaMiniPiP = 1, true, false

@@ -294,8 +294,12 @@ type app struct {
 
 		// 智能听书 (Audiobook)
 		audiobookCategory      string
+		audiobookRankBoard     string // "hot" | "top_rated" | "finished" | "master"
+		audiobookSubTag        string // "全部" | "穿越" | "系统" | "悬疑" ...
 		audiobookItems         []AudiobookItem
 		audiobookLoading       bool
+		audiobookHasMore       bool
+		audiobookOffset        int
 		audiobookActiveBook    *AudiobookItem
 		audiobookChapters      []AudiobookChapter
 		audiobookActiveChapter *AudiobookChapter
@@ -312,8 +316,12 @@ type app struct {
 
 		// 随心小说 (Novel)
 		novelCategory          string
+		novelRankBoard         string // "hot" | "top_rated" | "finished" | "speed"
+		novelSubTag            string // "全部" | "玄幻" | "都市" | "重生" ...
 		novelItems             []NovelItem
 		novelLoading           bool
+		novelHasMore           bool
+		novelOffset            int
 		novelActiveBook        *NovelItem
 		novelChapters          []AudiobookChapter
 		novelActiveChapter     *AudiobookChapter
@@ -560,7 +568,7 @@ func Run() error {
 				}
 
 				a.win = mygo.NewWindow(mygo.WindowOptions{
-					Title:         "闪影",
+					Title:         "闪播影音",
 					Width:         initW,
 					Height:        initH,
 					MinWidth:      1280,

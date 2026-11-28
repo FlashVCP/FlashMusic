@@ -11,20 +11,105 @@ import (
 	"netease-music-mygo/internal/vcp"
 )
 
+type novelRankBoardItem struct {
+	ID    string
+	Label string
+}
+
+func rankBoardsForNovel() []novelRankBoardItem {
+	return []novelRankBoardItem{
+		{"hot", "🔥 全网热搜榜"},
+		{"top_rated", "🏆 9.5+高分神作"},
+		{"finished", "⚡ 完结爽读榜"},
+		{"speed", "⚡ 百万大长篇"},
+	}
+}
+
+func subTagsForNovel(category string) []string {
+	switch category {
+	case "东方仙侠":
+		return []string{"全部", "长生修仙", "仗剑江湖", "剑道独尊", "掌门仙路", "魔道巨擘", "苟道长生"}
+	case "玄幻脑洞", "传统玄幻":
+		return []string{"全部", "吞噬升级", "签到万界", "不朽仙帝", "九转神功", "剑破苍穹", "掌门至尊"}
+	case "都市日常":
+		return []string{"全部", "神级打脸", "透视神眼", "隐士龙王", "都市无敌", "妙手仁医", "豪门继承"}
+	case "悬疑脑洞":
+		return []string{"全部", "守夜人", "诡秘纪元", "探险风水", "绝密档案", "民俗秘闻", "天师出山"}
+	case "科幻末世":
+		return []string{"全部", "庇护所", "丧尸围城", "机械飞升", "黑科技帝国", "废土拾荒", "群星浩劫"}
+	default:
+		return []string{"全部", "必读爆款", "口碑巅峰", "完结精选", "系统升级", "战神降临", "重生逆袭"}
+	}
+}
+
 // loadNovel fetches novel listings from the unified Station Audiobook Gateway.
 func (a *app) loadNovel() {
-	a.novelLoading = true
-	board := "recommend"
-	cat := a.novelCategory
-	query := a.novelQuery
+	a.novelOffset = 0
+	a.loadNovelPage(false)
+}
 
+func (a *app) loadNovelMore() {
+	if a.novelLoading {
+		return
+	}
+	a.novelOffset += 48
+	a.loadNovelPage(true)
+}
+
+func (a *app) loadNovelPage(isAppend bool) {
+	cat := a.novelCategory
+	subTag := a.novelSubTag
+	rankBoard := a.novelRankBoard
+	if rankBoard == "" {
+		rankBoard = "hot"
+	}
+	query := a.novelQuery
+	offset := a.novelOffset
+
+	db := GetLocalMediaDB()
+
+	// 首页优先从本地嵌入式 SQLite 数据库瞬间取出已有数据 (0ms 秒开)
+	if !isAppend {
+		cached := db.QueryNovels(cat, subTag, rankBoard, query, 48)
+		if len(cached) > 0 {
+			a.novelItems = cached
+			a.novelLoading = false
+			a.novelHasMore = true
+			a.redraw()
+		} else {
+			a.novelLoading = true
+		}
+	} else {
+		a.novelLoading = true
+		a.redraw()
+	}
+
+	board := "recommend"
+	switch rankBoard {
+	case "top_rated":
+		board = "high_score"
+	case "finished":
+		board = "finished"
+	case "speed":
+		board = "reputation"
+	}
+
+	searchCat := cat
+	if subTag != "" && subTag != "全部" {
+		searchCat = subTag
+	}
+
+	// 后台发起分页加载
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 
-		items, _, err := vcp.FetchAudiobookFeed(ctx, "novel", board, 0, 48, query)
+		items, hasMore, err := vcp.FetchAudiobookFeed(ctx, "novel", board, offset, 48, query, searchCat)
 		if err != nil {
-			a.post(func() { a.novelLoading = false })
+			a.post(func() {
+				a.novelLoading = false
+				a.redraw()
+			})
 			return
 		}
 
@@ -44,23 +129,18 @@ func (a *app) loadNovel() {
 			})
 		}
 
+		// 异步增量写入本地 SQLite 数据库
+		_ = db.SaveNovelsBatch(converted)
+
 		a.post(func() {
-			if cat != "" && cat != "全部" && !strings.HasPrefix(cat, "📚 我的书架") {
-				var filtered []NovelItem
-				for _, it := range converted {
-					if it.Category == cat {
-						filtered = append(filtered, it)
-					}
-				}
-				if len(filtered) > 0 {
-					a.novelItems = filtered
-				} else {
-					a.novelItems = converted
-				}
+			if isAppend {
+				a.novelItems = append(a.novelItems, converted...)
 			} else {
 				a.novelItems = converted
 			}
+			a.novelHasMore = hasMore && len(converted) > 0
 			a.novelLoading = false
+			a.redraw()
 		})
 	}()
 }
@@ -214,6 +294,7 @@ func (a *app) novelPage(c *ui.Context) {
 					}
 					if btn.Clicked() {
 						a.novelCategory = name
+						a.novelSubTag = "全部"
 						if !strings.HasPrefix(name, "📚 我的书架") {
 							a.loadNovel()
 						}
@@ -222,8 +303,76 @@ func (a *app) novelPage(c *ui.Context) {
 			})
 		})
 
-		// 3. Bookshelf View or Mall View
+		// 2.5 特色排行榜胶囊栏与三级题材细分流派
 		isShelfMode := strings.HasPrefix(a.novelCategory, "📚 我的书架")
+		if !isShelfMode {
+			rankBoards := rankBoardsForNovel()
+			ui.Row(c.Key("novel-rank-boards")).Gap(8).AlignItems(ui.Center).Margin(0, 0, 10, 0).Children(func() {
+				currentBoard := a.novelRankBoard
+				if currentBoard == "" {
+					currentBoard = "hot"
+				}
+				for _, board := range rankBoards {
+					b := board
+					isSel := currentBoard == b.ID
+					btn := ui.ButtonBase(c.Key("novel-board-"+b.ID)).Label(b.Label).Height(28).PaddingX(10).Radius(6).Center().FocusRing(false)
+					bg, fg := ui.Transparent, p.muted
+					borderCol := p.hairline
+					if isSel {
+						bg = navColorNovel.Alpha(0.14)
+						fg = navColorNovel
+						borderCol = navColorNovel.Alpha(0.4)
+					} else if btn.Hovered() {
+						bg = p.hover
+						fg = p.text
+					}
+					btn.Background(bg).Border(0.8, borderCol).TextColor(fg).Children(func() {
+						ui.Text(c, b.Label).FontSize(12).FontWeight(600)
+					})
+					if btn.Clicked() {
+						if a.novelRankBoard != b.ID {
+							a.novelRankBoard = b.ID
+							a.loadNovel()
+						}
+					}
+				}
+			})
+
+			subTags := subTagsForNovel(a.novelCategory)
+			if len(subTags) > 0 {
+				ui.Row(c.Key("novel-sub-tags")).Gap(6).AlignItems(ui.Center).Margin(0, 0, 14, 0).Children(func() {
+					ui.Text(c, "题材流派:").FontSize(12).TextColor(p.faint).Margin(0, 4, 0, 0)
+					currentSub := a.novelSubTag
+					if currentSub == "" {
+						currentSub = "全部"
+					}
+					for _, tag := range subTags {
+						tg := tag
+						isSel := currentSub == tg || (currentSub == "" && tg == "全部")
+						pill := ui.ButtonBase(c.Key("novel-sub-"+tg)).Label(tg).Height(26).PaddingX(9).Radius(5).Center().FocusRing(false)
+						bg, fg := p.card, p.muted
+						if isSel {
+							bg = navColorNovel
+							fg = p.onAccent
+						} else if pill.Hovered() {
+							bg = p.hover
+							fg = p.text
+						}
+						pill.Background(bg).TextColor(fg).Children(func() {
+							ui.Text(c, tg).FontSize(12)
+						})
+						if pill.Clicked() {
+							if a.novelSubTag != tg {
+								a.novelSubTag = tg
+								a.loadNovel()
+							}
+						}
+					}
+				})
+			}
+		}
+
+		// 3. Bookshelf View or Mall View
 		if isShelfMode {
 			var myNovels []BookshelfItem
 			for _, b := range a.bookshelfItems {
@@ -265,6 +414,28 @@ func (a *app) novelPage(c *ui.Context) {
 				a.novelCard(c, book)
 			}
 		})
+
+		// 6. 底部分页与“加载更多小说”控制器
+		if !isShelfMode && len(a.novelItems) > 0 {
+			ui.Row(c.Key("novel-pagination")).FillWidth().Center().Margin(24, 0, 16, 0).Children(func() {
+				if a.novelLoading {
+					ui.Text(c, "正在载入下一页小说…").FontSize(13).TextColor(p.muted)
+				} else if a.novelHasMore {
+					btn := ui.ButtonBase(c.Key("btn-more-novel")).Height(36).PaddingX(24).Radius(8).Center().FocusRing(false)
+					bg, fg := p.card, p.text
+					if btn.Hovered() {
+						bg = p.hover
+					}
+					btn.Background(bg).Border(1, p.hairline).TextColor(fg).Children(func() {
+						ui.Text(c, "📖 加载更多小说 (第 "+fmt.Sprint(a.novelOffset/48+2)+" 页)").FontSize(13).FontWeight(600)
+					}).OnClick(func() {
+						a.loadNovelMore()
+					})
+				} else {
+					ui.Text(c, "已显示全部小说作品").FontSize(12.5).TextColor(p.faint)
+				}
+			})
+		}
 	})
 }
 

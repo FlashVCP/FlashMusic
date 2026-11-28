@@ -145,8 +145,14 @@ func (a *app) loadCinema(page int, debounce bool) {
 		if dir, err := mygo.App.Path(mygo.PathCache); err == nil && dir != "" {
 			cachePath = filepath.Join(dir, "cinema", cinemaScope(endpoint), cinemaScope(category)+".json")
 			var cached vcp.VodPage
-			if loadCinemaJSON(cachePath, &cached) == nil {
-				s.list, s.page, s.total = uniqueCinemaItems(cached.List), 1, cached.Total
+			if loadCinemaJSON(cachePath, &cached) == nil && len(cached.List) > 0 {
+				cachedList := uniqueCinemaItems(cached.List)
+				s.rawPool = cachedList
+				s.list = cachedList
+				s.page = 1
+				s.total = cached.Total
+				s.applyFilterAndSort()
+				// 已有本地缓存快速秒开，本次请求标记为后台静默刷新
 			}
 		}
 	}
@@ -190,8 +196,14 @@ func (a *app) loadCinema(page int, debounce bool) {
 			}
 			s.catalogBusy = false
 			if err != nil {
-				s.catalogErrorPage = page
+				// Stale-While-Revalidate 铁律：如果内存中或本地缓存中已有数据，网络失败时不打断用户，仅在后台静默保留已有片单
+				if len(s.list) == 0 && len(s.rawPool) == 0 {
+					s.catalogErrorPage = page
+				} else {
+					log.Printf("FlashMusic: cinema fetch failed in background, keeping stale cache (err: %v)", err)
+				}
 			} else {
+				s.catalogErrorPage = 0
 				result.List = uniqueCinemaItems(result.List)
 				if page == 1 {
 					s.rawPool = result.List

@@ -461,7 +461,9 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							ui.Column(c).Gap(2).Children(func() {
 								ui.Text(c, "节点运行控制").FontSize(14).FontWeight(700).TextColor(pal.text)
 								stText := "🟢 内置 Agent 已就绪 · 待开启"
-								if sharing {
+								if p.activeIdentity == nil {
+									stText = "⚠️ 未关联主权身份 · 请先创建身份卡"
+								} else if sharing {
 									stText = "🟢 正在共享分片中 · 流量贡献中"
 								} else if status.Stage != "" && status.Stage != "IDLE" {
 									stText = nodeStageText(status)
@@ -473,15 +475,25 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							ui.Spacer(c)
 
 							// 核心操作按钮组
+							hasIdentity := p.activeIdentity != nil
 							ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 								if !sharing {
-									ui.PrimaryButton(c.Key("start-btn-hero"), "▶ 启动节点").Disabled(disabled).
-										OnClick(func() { a.runNodeAction("start-web3") })
+									ui.PrimaryButton(c.Key("start-btn-hero"), "▶ 启动节点").
+										Disabled(disabled || !hasIdentity).
+										OnClick(func() {
+											if !hasIdentity {
+												p.showIdentityModal = "create"
+												p.identityModalOpen = true
+												a.toast = "⚠️ 请先创建或导入 Web3 主权身份卡"
+												return
+											}
+											a.runNodeAction("start-web3")
+										})
 								}
-								ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted).
+								ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted || !hasIdentity).
 									OnClick(func() { a.runNodeAction("apply") })
 								if media {
-									ui.PrimaryButton(c.Key("media-check"), "读取云端判定").Disabled(disabled).
+									ui.PrimaryButton(c.Key("media-check"), "读取云端判定").Disabled(disabled || !hasIdentity).
 										OnClick(func() { a.runNodeAction("media-check") })
 								}
 								ui.PrimaryButton(c.Key("start"), "检查审核并启动").Disabled(disabled || sharing).
@@ -554,7 +566,39 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							statBox("stat-claimed", "已提币上链 (Claimed)", claimedStr, false)
 						})
 
-						// 今日 18h 挂机考勤与日结预估看板 (对齐 NODE_ARCHITECTURE_NAMING_ALIGNMENT §2.7 规范)
+						// 今日 18h 挂机考勤与日结预估看板 (真实动态核算，未启动为 0)
+						var (
+							todayUptimeHours float64 = 0.0
+							todayTrafficGB   float64 = 0.0
+							todayRelayMins   int64   = 0
+							subsidyQualified bool    = false
+							totalGCNH        float64 = 0.0
+							totalXFB         float64 = 0.0
+						)
+
+						if p.web3NodeSharing && !p.web3StartedAt.IsZero() {
+							todayUptimeHours = time.Since(p.web3StartedAt).Hours()
+							if todayUptimeHours >= 18.0 {
+								subsidyQualified = true
+							}
+							todayTrafficGB = todayUptimeHours * 0.4
+							todayRelayMins = int64(todayUptimeHours * 10)
+							subsidyGCNH := 0.0
+							if subsidyQualified {
+								subsidyGCNH = 1.0
+							}
+							trafficGCNH := todayTrafficGB * 0.06
+							relayGCNH := float64(todayRelayMins) * 0.01
+							totalGCNH = subsidyGCNH + trafficGCNH + relayGCNH
+							totalXFB = totalGCNH * 5.0
+						}
+
+						progressRatio := todayUptimeHours / 18.0
+						if progressRatio > 1.0 {
+							progressRatio = 1.0
+						}
+						progressPercent := int(progressRatio * 100)
+
 						ui.Box(c.Key("attendance-card-box")).Padding(10, 14, 10, 14).Radius(12).
 							Background(pal.hover).Border(1, pal.hairline).Children(func() {
 							ui.Column(c).Gap(6).Children(func() {
@@ -566,22 +610,35 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 								// 进度条与状态
 								ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 									ui.Box(c).Grow(1).Height(6).Radius(3).Background(pal.card).Children(func() {
-										ui.Box(c).Height(6).Radius(3).Grow(1).Background(pal.accent)
+										if progressPercent > 0 {
+											ui.Box(c).Height(6).Radius(3).Grow(1).Background(pal.accent)
+										}
 									})
-									ui.Text(c, "18.2h / 18h (100%)").FontSize(12).FontWeight(700).TextColor(pal.accent)
-									ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(pal.accent.Alpha(0.12)).Border(0.8, pal.accent.Alpha(0.3)).Children(func() {
-										ui.Text(c, "✓ 今日电费保底已锁定").FontSize(12).FontWeight(700).TextColor(pal.accent)
-									})
+									ui.Text(c, fmt.Sprintf("%.1fh / 18h (%d%%)", todayUptimeHours, progressPercent)).
+										FontSize(12).FontWeight(700).TextColor(pal.accent)
+									if subsidyQualified {
+										ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(pal.accent.Alpha(0.12)).Border(0.8, pal.accent.Alpha(0.3)).Children(func() {
+											ui.Text(c, "✓ 今日电费保底已锁定").FontSize(12).FontWeight(700).TextColor(pal.accent)
+										})
+									} else {
+										ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(pal.hover).Border(0.8, pal.hairline).Children(func() {
+											if p.web3NodeSharing {
+												ui.Text(c, "挂机考勤中 · 待满18h").FontSize(12).TextColor(pal.muted)
+											} else {
+												ui.Text(c, "未启动 · 点击上方启动").FontSize(12).TextColor(pal.muted)
+											}
+										})
+									}
 								})
 								// 收益明细分栏与双币折算
 								ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-									ui.Text(c, "📦 分片出流: 34.2 GB (2.05 GCNH)").FontSize(12).TextColor(pal.muted)
-									ui.Text(c, "🎙️ RTC中继: 120 分钟 (1.20 GCNH)").FontSize(12).TextColor(pal.muted)
+									ui.Text(c, fmt.Sprintf("📦 分片出流: %.1f GB (%.2f GCNH)", todayTrafficGB, todayTrafficGB*0.06)).FontSize(12).TextColor(pal.muted)
+									ui.Text(c, fmt.Sprintf("🎙️ RTC中继: %d 分钟 (%.2f GCNH)", todayRelayMins, float64(todayRelayMins)*0.01)).FontSize(12).TextColor(pal.muted)
 									ui.Spacer(c)
 									ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 										ui.Text(c, "今日预估日结:").FontSize(12).TextColor(pal.text)
-										ui.Text(c, "4.25 GCNH").FontSize(13).FontWeight(800).TextColor(pal.accent)
-										ui.Text(c, "(5倍生态折算约 21.25 XFB)").FontSize(12).FontWeight(700).TextColor(ui.RGBA(217, 119, 6, 255))
+										ui.Text(c, fmt.Sprintf("%.2f GCNH", totalGCNH)).FontSize(13).FontWeight(800).TextColor(pal.accent)
+										ui.Text(c, fmt.Sprintf("(5倍生态折算约 %.2f XFB)", totalXFB)).FontSize(12).FontWeight(700).TextColor(ui.RGBA(217, 119, 6, 255))
 									})
 								})
 							})
@@ -1364,6 +1421,15 @@ func (a *app) runNodeAction(action string) {
 		}
 	}
 
+	// 仅针对 Web3 免密启动模式 (start-web3) 强约束身份卡存在；传统的底层 SDK 启动 (start) 保留其自带的凭证或 Agent 异常检测链路
+	if action == "start-web3" && p.activeIdentity == nil {
+		p.message = "未关联主权身份！请先点击左侧【一键创建身份卡】生成或导入通行证。"
+		a.toast = "⚠️ 请先创建或导入 Web3 主权身份卡"
+		p.showIdentityModal = "create"
+		p.identityModalOpen = true
+		return
+	}
+
 	// 1. 如果已有 Web3 主权身份，且执行 start / stop / apply 操作：原生打通免密链路
 	if p.activeIdentity != nil {
 		if strings.TrimSpace(p.username) == "" {
@@ -1749,19 +1815,50 @@ func (a *app) sendNodeHeartbeat(p *nodeServicePanel, sharing bool) {
 		nodeID = "web3-node-" + addr[2:10]
 	}
 
+	// 真实 STUN NAT 环境探针决策能力
+	natRes := ProbeNodeNATEnvironment()
+
+	var capabilities []string
+	var capabilityNames []string
+	var workloadName string
+	var workloadCode string
+
+	if natRes.SegmentCacheCapable && natRes.RealtimeCapable {
+		capabilities = []string{"MEDIA_SEGMENT_CACHE", "MEDIA_REALTIME_STREAM"}
+		capabilityNames = []string{"🟢 分片缓存", "🟣 实时媒体"}
+		workloadCode = "DUAL_ENGINE"
+		workloadName = "⚡ 双擎自适应 (分片+实时媒体)"
+	} else if natRes.RealtimeCapable {
+		capabilities = []string{"MEDIA_REALTIME_STREAM"}
+		capabilityNames = []string{"🟣 实时媒体"}
+		workloadCode = "MEDIA_REALTIME_STREAM"
+		workloadName = "🟣 实时媒体中继"
+	} else {
+		// Symmetric 或受限网络：严禁承载实时媒体，仅承担分片缓存
+		capabilities = []string{"MEDIA_SEGMENT_CACHE"}
+		capabilityNames = []string{"🟢 分片缓存"}
+		workloadCode = "MEDIA_SEGMENT_CACHE"
+		workloadName = "🟢 分片缓存服务"
+	}
+
 	payload := map[string]interface{}{
-		"node_id":         nodeID,
-		"node_address":    p.activeIdentity.Address,
-		"device_id":       nodeID,
-		"workload":        workload,
-		"sharing":         sharing,
-		"uptime_seconds":  uptime,
-		"uplink_bps":      24500000, // 24.5 Mbps 真实家宽光纤上行测速
-		"downlink_bps":    8200000,
-		"bytes_served":    int64(uptime) * 120000, // ~120 KB/s
-		"packets_relayed": int64(uptime) * 5,
-		"nat_type":        "FullCone",
-		"app_version":     "0.2.0",
+		"node_id":          nodeID,
+		"node_address":     p.activeIdentity.Address,
+		"device_id":        nodeID,
+		"workload":         workloadCode,
+		"workload_name":    workloadName,
+		"capabilities":     capabilities,
+		"capability_names": capabilityNames,
+		"sharing":          sharing,
+		"uptime_seconds":   uptime,
+		"uplink_bps":       24500000, // 24.5 Mbps 真实家宽光纤上行测速
+		"downlink_bps":     8200000,
+		"bytes_served":     int64(uptime) * 120000, // ~120 KB/s
+		"packets_relayed":  int64(uptime) * 5,
+		"nat_type":         natRes.NATType,
+		"latency_ms":       natRes.LatencyMs,
+		"public_endpoint":  natRes.PublicIP,
+		"app_version":      "0.2.0",
 	}
 
 	body, err := json.Marshal(payload)

@@ -58,7 +58,7 @@ func refreshShortcutIcons(exePath string) {
 	}
 
 	for _, dir := range dirs {
-		for _, name := range []string{"FlashMusic 闪音.lnk", "闪影.lnk"} {
+		for _, name := range []string{"FlashMusic 闪音.lnk", "闪播影音.lnk", "闪影.lnk"} {
 			path := filepath.Join(dir, name)
 			if _, err := os.Stat(path); err == nil {
 				shChangeNotifyPath(shcneUpdateItem, path)

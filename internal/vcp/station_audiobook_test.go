@@ -10,7 +10,7 @@ func TestAudiobookGatewayReal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	items, _, err := FetchAudiobookFeed(ctx, "listen", "recommend", 0, 5, "")
+	items, _, err := FetchAudiobookFeed(ctx, "listen", "recommend", 0, 5, "", "")
 	if err != nil {
 		t.Fatalf("FetchAudiobookFeed error: %v", err)
 	}

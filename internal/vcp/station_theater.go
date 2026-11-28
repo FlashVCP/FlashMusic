@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -90,9 +91,21 @@ func FetchStationTheaterPage(ctx context.Context, endpoint, operatorID string, q
 		if !IsTheaterRankingBoard(board, category) {
 			return nil, stationError("invalid ranking board or category")
 		}
-		q.Page, q.PageSize = 1, stationTheaterPageSize
+		if q.Page <= 0 {
+			q.Page = 1
+		}
+		if q.PageSize <= 0 {
+			q.PageSize = stationTheaterPageSize
+		}
 		path += "/rankings"
-		query = url.Values{"operatorId": {operator}, "board": {board}, "category": {category}, "source": {"hongguo"}}
+		query = url.Values{
+			"operatorId": {operator},
+			"board":      {board},
+			"category":   {category},
+			"source":     {"hongguo"},
+			"page":       {strconv.Itoa(q.Page)},
+			"pageSize":   {strconv.Itoa(q.PageSize)},
+		}
 	}
 
 	// Mobile discovery can add presentation fields independently of the desktop
@@ -143,8 +156,19 @@ func FetchStationTheaterPage(ctx context.Context, endpoint, operatorID string, q
 		Items:      make([]*DramaItem, 0, len(response.List)),
 	}
 	if board != "" {
-		result.PageSize, result.TotalPages = total, 1
 		result.Ranking = &response.TheaterRankingInfo
+		if response.Total != nil && *response.Total > 0 {
+			result.Total = *response.Total
+			if response.Page > 0 {
+				result.Page = response.Page
+			}
+			if response.PageSize > 0 {
+				result.PageSize = response.PageSize
+			}
+			result.TotalPages = max(1, (max(1, result.Total)-1)/result.PageSize+1)
+		} else {
+			result.PageSize, result.TotalPages = total, 1
+		}
 	}
 	seen := make(map[string]bool, len(response.List))
 	for index, row := range response.List {
@@ -163,7 +187,11 @@ func FetchStationTheaterPage(ctx context.Context, endpoint, operatorID string, q
 		title := strings.Trim(row.Title, "[]")
 		rank, awaitingRelease := 0, false
 		if board != "" {
-			if row.Rank != index+1 || row.Title == "" {
+			expectedRank := (q.Page-1)*q.PageSize + index + 1
+			if row.Rank <= 0 {
+				row.Rank = expectedRank
+			}
+			if row.Title == "" {
 				return nil, stationError("invalid official ranking position or title")
 			}
 			title, rank = row.Title, row.Rank

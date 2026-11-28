@@ -106,7 +106,10 @@ func (a *app) view(c *ui.Context) {
 			if !c.Vibrancy() {
 				side.Background(p.sidebar)
 			}
-			side.Children(func() { a.sidebar(c) })
+			side.Children(func() {
+				ui.Box(c.Key("sidebar-top-drag-layer")).Absolute().Top(0).Left(0).Right(0).Height(topBar(c)).DragWindow()
+				a.sidebar(c)
+			})
 			// Keyed, so that a popover of the sidebar opening or closing
 			// keeps what the page and its bars hold, their edges' fades.
 			ui.Box(c.Key("main")).Grow(1).Shrink(1).MinWidth(0).MinHeight(0).FillWidth().Clip().Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Children(func() {
@@ -340,15 +343,17 @@ var (
 )
 
 func (a *app) sidebar(c *ui.Context) {
-	// Under the window buttons where they sit over the sidebar, as the
-	// traffic lights do; elsewhere, as close to the top as to the sides.
-	top := float32(14)
+	// 侧边栏顶部高度与主界面顶栏高度对齐，为左上角提供舒适的窗口拖拽手柄
+	top := topBar(c)
 	if c.TitleBar().Left > 0 {
 		top = topBar(c) + 4
 	}
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
 	ui.Column(c).Fill().Padding(top, 14, 14, 14).Gap(4).DragWindow().Children(func() {
+		// 侧边栏顶部拖拽手柄
+		ui.Box(c.Key("sidebar-top-drag-spacer")).Height(4).FillWidth().DragWindow()
+
 		// 用户头像与登录入口
 		a.sidebarUserHeader(c)
 
@@ -720,12 +725,21 @@ func edgeShown(el ui.Element, under bool) float32 {
 func (a *app) pageTop(c *ui.Context) {
 	top := topBar(c)
 	p := a.pal
+
+	// 1. 全局窗口全宽底层拖拽把手 (无论页面滚动状态如何，顶层整条始终具备稳固的拖拽移动能力)
+	ui.Box(c.Key("top-window-drag-layer")).Absolute().Top(0).Left(0).Right(0).Height(top).DragWindow()
+
+	// 2. 内容上滚时的毛玻璃半透明层
 	edge := ui.Box(c.Key("top-edge")).Absolute().Top(0).Left(0).Right(0).Height(top).DragWindow().
 		Material(glass.ScrollEdge{Hard: true, Background: p.bg})
 	edge.Opacity(edgeShown(edge, a.underTop))
 
-	// 顶栏操作区：左侧前进后退 + 居中精致搜索小胶囊 (彻底消灭独立搜索条与页面大空白)
-	ui.Row(c.Key("top-bar-row")).Absolute().Top(0).Left(16).Right(16).Height(top).AlignItems(ui.Center).Gap(14).Children(func() {
+	// 3. 顶栏操作区：左侧前进后退 + 居中精致搜索小胶囊 + 搜索框右侧全域拖拽把手
+	rightPad := float32(16)
+	if c.TitleBar().Right > rightPad {
+		rightPad = c.TitleBar().Right
+	}
+	ui.Row(c.Key("top-bar-row")).Absolute().Top(0).Left(16).Right(rightPad).Height(top).AlignItems(ui.Center).Gap(14).DragWindow().Children(func() {
 		// 返回与前进按钮
 		ui.Row(c.Key("top-nav-btns")).AlignItems(ui.Center).Gap(4).Children(func() {
 			back := iconButton(c.Key("back"), iconBack, 17, a.pal.muted, "返回").Disabled(len(a.history) == 0)
@@ -744,6 +758,7 @@ func (a *app) pageTop(c *ui.Context) {
 
 		// 沉浸小说阅读模式或全屏歌词模式下不展示搜索胶囊
 		if a.novelReaderOpen || a.nowPlaying {
+			ui.Box(c.Key("top-drag-filler")).Grow(1).Height(top).DragWindow()
 			return
 		}
 
@@ -793,6 +808,9 @@ func (a *app) pageTop(c *ui.Context) {
 				}
 			}
 		})
+
+		// 4. 关键：搜索框右侧直到系统窗口控制按钮的所有宽广空白区域（全域拖拽手柄）
+		ui.Box(c.Key("top-bar-drag-spacer")).Grow(1).Height(top).DragWindow()
 	})
 }
 

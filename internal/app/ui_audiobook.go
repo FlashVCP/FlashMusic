@@ -11,21 +11,106 @@ import (
 	"netease-music-mygo/internal/vcp"
 )
 
+type audiobookRankBoardItem struct {
+	ID    string
+	Label string
+}
+
+func rankBoardsForAudiobook() []audiobookRankBoardItem {
+	return []audiobookRankBoardItem{
+		{"hot", "🔥 全网热播榜"},
+		{"top_rated", "🏆 9.5+高分口碑榜"},
+		{"finished", "⚡ 完结畅读榜"},
+		{"master", "🎙️ 名家演播榜"},
+	}
+}
+
+func subTagsForAudiobook(category string) []string {
+	switch category {
+	case "玄幻修真":
+		return []string{"全部", "系统流", "仙侠修真", "异界穿越", "无敌宗门", "逆天吞噬", "神魔争霸"}
+	case "都市日常":
+		return []string{"全部", "赘婿战神", "神医下山", "都市打脸", "神豪首富", "鉴宝风云", "透视保镖"}
+	case "悬疑脑洞":
+		return []string{"全部", "盗墓探险", "民间异事", "法医密室", "灵异复苏", "刑侦破案", "无限惊悚"}
+	case "豪门言情":
+		return []string{"全部", "甜宠爽文", "豪门婚恋", "穿越嫡女", "重返青葱", "双向奔赴", "萌宝助攻"}
+	case "东方仙侠":
+		return []string{"全部", "剑道无敌", "长生久视", "洪荒封神", "凡人逆袭", "上古神话", "掌门宗师"}
+	case "科幻末世":
+		return []string{"全部", "末日天灾", "星际文明", "赛博朋克", "机甲星海", "时空穿梭", "全球进化"}
+	default:
+		return []string{"全部", "热播推荐", "高分精选", "百万完结", "系统爽文", "悬疑惊悚", "历史架空", "名著传记"}
+	}
+}
+
 // loadAudiobook fetches audiobook listings from the unified Station Audiobook Gateway.
 func (a *app) loadAudiobook() {
-	a.audiobookLoading = true
-	board := "recommend"
-	cat := a.audiobookCategory
-	query := a.audiobookQuery
+	a.audiobookOffset = 0
+	a.loadAudiobookPage(false)
+}
 
+func (a *app) loadAudiobookMore() {
+	if a.audiobookLoading {
+		return
+	}
+	a.audiobookOffset += 48
+	a.loadAudiobookPage(true)
+}
+
+func (a *app) loadAudiobookPage(isAppend bool) {
+	cat := a.audiobookCategory
+	subTag := a.audiobookSubTag
+	rankBoard := a.audiobookRankBoard
+	if rankBoard == "" {
+		rankBoard = "hot"
+	}
+	query := a.audiobookQuery
+	offset := a.audiobookOffset
+
+	db := GetLocalMediaDB()
+
+	// 首页优先从本地嵌入式 SQLite 数据库瞬间取出已有数据 (0ms 秒开)
+	if !isAppend {
+		cached := db.QueryAudiobooks(cat, subTag, rankBoard, query, 48)
+		if len(cached) > 0 {
+			a.audiobookItems = cached
+			a.audiobookLoading = false
+			a.audiobookHasMore = true
+			a.redraw()
+		} else {
+			a.audiobookLoading = true
+		}
+	} else {
+		a.audiobookLoading = true
+		a.redraw()
+	}
+
+	board := "recommend"
+	switch rankBoard {
+	case "top_rated":
+		board = "high_score"
+	case "finished":
+		board = "finished"
+	case "master":
+		board = "reputation"
+	}
+
+	searchCat := cat
+	if subTag != "" && subTag != "全部" {
+		searchCat = subTag
+	}
+
+	// 后台发起分页加载
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 
-		items, _, err := vcp.FetchAudiobookFeed(ctx, "listen", board, 0, 48, query)
+		items, hasMore, err := vcp.FetchAudiobookFeed(ctx, "listen", board, offset, 48, query, searchCat)
 		if err != nil {
 			a.post(func() {
 				a.audiobookLoading = false
+				a.redraw()
 			})
 			return
 		}
@@ -49,23 +134,19 @@ func (a *app) loadAudiobook() {
 			})
 		}
 
+		// 异步增量写入本地 SQLite 数据库
+		_ = db.SaveAudiobooksBatch(converted)
+
 		a.post(func() {
-			if query == "" && cat != "" && cat != "全部" && !strings.HasPrefix(cat, "📚 我的书架") {
-				var filtered []AudiobookItem
-				for _, it := range converted {
-					if it.Category == cat || (len(it.Tags) > 0 && strings.Contains(strings.Join(it.Tags, ","), cat)) {
-						filtered = append(filtered, it)
-					}
-				}
-				if len(filtered) > 0 {
-					a.audiobookItems = filtered
-				} else {
-					a.audiobookItems = converted
-				}
+			if isAppend {
+				// 追加翻页
+				a.audiobookItems = append(a.audiobookItems, converted...)
 			} else {
 				a.audiobookItems = converted
 			}
+			a.audiobookHasMore = hasMore && len(converted) > 0
 			a.audiobookLoading = false
+			a.redraw()
 		})
 	}()
 }
@@ -242,6 +323,7 @@ func (a *app) audiobookPage(c *ui.Context) {
 						}
 						if btn.Clicked() {
 							a.audiobookCategory = name
+							a.audiobookSubTag = "全部"
 							if !strings.HasPrefix(name, "📚 我的书架") {
 								a.loadAudiobook()
 							}
@@ -250,8 +332,74 @@ func (a *app) audiobookPage(c *ui.Context) {
 				})
 			})
 
-			// 3. Bookshelf View or Mall View
+			// 2.5 特色排行榜胶囊栏与三级题材细分流派
 			isShelfMode := strings.HasPrefix(a.audiobookCategory, "📚 我的书架")
+			if !isShelfMode {
+				rankBoards := rankBoardsForAudiobook()
+				ui.Row(c.Key("ab-rank-boards")).Gap(8).AlignItems(ui.Center).Margin(0, 0, 10, 0).Children(func() {
+					currentBoard := a.audiobookRankBoard
+					if currentBoard == "" {
+						currentBoard = "hot"
+					}
+					for _, board := range rankBoards {
+						b := board
+						isSel := currentBoard == b.ID
+						btn := ui.ButtonBase(c.Key("ab-board-"+b.ID)).Label(b.Label).Height(28).PaddingX(10).Radius(6).Center().FocusRing(false)
+						bg, fg := ui.Transparent, p.muted
+						borderCol := p.hairline
+						if isSel {
+							bg = navColorAudio.Alpha(0.14)
+							fg = navColorAudio
+							borderCol = navColorAudio.Alpha(0.4)
+						} else if btn.Hovered() {
+							bg = p.hover
+							fg = p.text
+						}
+						btn.Background(bg).Border(0.8, borderCol).TextColor(fg).Children(func() {
+							ui.Text(c, b.Label).FontSize(12).FontWeight(600)
+						})
+						if btn.Clicked() {
+							if a.audiobookRankBoard != b.ID {
+								a.audiobookRankBoard = b.ID
+								a.loadAudiobook()
+							}
+						}
+					}
+				})
+
+				subTags := subTagsForAudiobook(a.audiobookCategory)
+				if len(subTags) > 0 {
+					ui.Row(c.Key("ab-sub-tags")).Gap(6).AlignItems(ui.Center).Margin(0, 0, 14, 0).Children(func() {
+						ui.Text(c, "题材流派:").FontSize(12).TextColor(p.faint).Margin(0, 4, 0, 0)
+						currentSub := a.audiobookSubTag
+						if currentSub == "" {
+							currentSub = "全部"
+						}
+						for _, tag := range subTags {
+							tg := tag
+							isSel := currentSub == tg || (currentSub == "" && tg == "全部")
+							pill := ui.ButtonBase(c.Key("ab-sub-"+tg)).Label(tg).Height(26).PaddingX(9).Radius(5).Center().FocusRing(false)
+							bg, fg := p.card, p.muted
+							if isSel {
+								bg = navColorAudio
+								fg = p.onAccent
+							} else if pill.Hovered() {
+								bg = p.hover
+								fg = p.text
+							}
+							pill.Background(bg).TextColor(fg).Children(func() {
+								ui.Text(c, tg).FontSize(12)
+							})
+							if pill.Clicked() {
+								if a.audiobookSubTag != tg {
+									a.audiobookSubTag = tg
+									a.loadAudiobook()
+								}
+							}
+						}
+					})
+				}
+			}
 			if isShelfMode {
 				var myBooks []BookshelfItem
 				for _, b := range a.bookshelfItems {
@@ -293,6 +441,28 @@ func (a *app) audiobookPage(c *ui.Context) {
 					a.audiobookCard(c, book)
 				}
 			})
+
+			// 6. 底部分页与“加载更多有声书”控制器
+			if !isShelfMode && len(a.audiobookItems) > 0 {
+				ui.Row(c.Key("ab-pagination")).FillWidth().Center().Margin(24, 0, 16, 0).Children(func() {
+					if a.audiobookLoading {
+						ui.Text(c, "正在载入下一页有声书…").FontSize(13).TextColor(p.muted)
+					} else if a.audiobookHasMore {
+						btn := ui.ButtonBase(c.Key("btn-more-ab")).Height(36).PaddingX(24).Radius(8).Center().FocusRing(false)
+						bg, fg := p.card, p.text
+						if btn.Hovered() {
+							bg = p.hover
+						}
+						btn.Background(bg).Border(1, p.hairline).TextColor(fg).Children(func() {
+							ui.Text(c, "📖 加载更多有声书 (第 "+fmt.Sprint(a.audiobookOffset/48+2)+" 页)").FontSize(13).FontWeight(600)
+						}).OnClick(func() {
+							a.loadAudiobookMore()
+						})
+					} else {
+						ui.Text(c, "已显示全部有声书目").FontSize(12.5).TextColor(p.faint)
+					}
+				})
+			}
 		})
 
 		// 右侧选集演播抽屉 (宽度 330px)
