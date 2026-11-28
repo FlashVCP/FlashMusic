@@ -242,3 +242,41 @@ func (s *LocalStreamServer) handleTheaterGatewayMedia(w http.ResponseWriter, r *
 	}
 	http.Error(w, "station media unavailable", http.StatusBadGateway)
 }
+
+func (s *LocalStreamServer) issueTheaterTicket(drama string, number int) string {
+	if !stationIdentity(drama) || !strings.HasPrefix(drama, "drama-") || number < 1 {
+		return ""
+	}
+	sequence, ctx := s.PlaybackContext()
+	endpoint := GetStationEndpoint()
+	if endpoint != OriginStationOrigin {
+		return ""
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return ""
+	}
+	attempt := &theaterGatewayAttempt{
+		sequence: sequence, ctx: ctx, ticket: hex.EncodeToString(id[:]),
+		endpoint: endpoint, operator: StationOperatorID(), drama: drama, number: number, done: make(chan struct{}),
+	}
+	s.playbackMu.Lock()
+	if s.playbackSeq != sequence || ctx.Err() != nil {
+		s.playbackMu.Unlock()
+		return ""
+	}
+	s.theaterGateway = attempt
+	s.playbackMu.Unlock()
+	return attempt.ticket
+}
+
+func (s *LocalStreamServer) handleTheaterGatewayTicket(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	dramaID := strings.TrimSpace(r.URL.Query().Get("drama_id"))
+	ep, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("ep")))
+	ticket := s.issueTheaterTicket(dramaID, ep)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"code":   0,
+		"ticket": ticket,
+	})
+}

@@ -385,6 +385,7 @@ func GetLocalStreamServer() *LocalStreamServer {
 		mux.HandleFunc("/stream/preload", s.handleStreamPreload)
 		mux.HandleFunc("/stream/cenc", s.handleCencStream)
 		mux.HandleFunc("/stream/station-playback", s.handleTheaterGatewayPlayback)
+		mux.HandleFunc("/stream/station-ticket", s.handleTheaterGatewayTicket)
 		mux.HandleFunc("/stream/station-media", s.handleTheaterGatewayMedia)
 		mux.HandleFunc("/player/theater", s.handleTheaterPage)
 		mux.HandleFunc("/player/mtv", s.handleMtvPlayerPage)
@@ -1590,7 +1591,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     .ambient-backdrop { position: absolute; inset: -15%; width: 130%; height: 130%; object-fit: cover; filter: blur(52px) saturate(1.8) brightness(0.62); transform: translateZ(0); opacity: 0; transition: opacity 0.8s ease; pointer-events: none; z-index: 0; }
     .ambient-backdrop.active { opacity: 0.88; }
     video { position: relative; width: 100%; height: 100%; object-fit: contain; outline: none; z-index: 1; }
-    #hevc-canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; z-index: 2; display: none; }
+    #hevc-canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; z-index: 3; display: none; }
     .unmute-chip { position: absolute; top: 12px; right: 14px; background: rgba(234,179,8,0.92); color: #111; font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 999px; z-index: 15; cursor: pointer; display: none; border: none; box-shadow: 0 4px 14px rgba(234,179,8,0.35); }
     .loading-overlay { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: rgba(7,7,9,0.45); color: #cbd5e1; font-size: 13px; z-index: 20; opacity: 0; transition: opacity 0.2s; padding: 24px; text-align: center; pointer-events: none; }
     .loading-spinner { width: 28px; height: 28px; border: 2.5px solid rgba(255,255,255,0.16); border-top-color: #22c55e; border-radius: 50%; animation: spin 0.75s linear infinite; }
@@ -1655,9 +1656,10 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       <div class="loading-spinner"></div>
       <div id="load-text" class="loading-text"></div>
     </div>
-    <video id="v" autoplay playsinline preload="auto" crossorigin="anonymous"></video>
+    <video id="v0" autoplay playsinline preload="auto" crossorigin="anonymous" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;opacity:1;transition:opacity 0.14s ease-out;"></video>
+    <video id="v1" playsinline preload="auto" crossorigin="anonymous" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:1;opacity:0;pointer-events:none;transition:opacity 0.14s ease-out;"></video>
     <canvas id="hevc-canvas"></canvas>
-    <canvas id="snapshot-canvas" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:3;opacity:0;display:none;transition:opacity 0.24s cubic-bezier(0.16,1,0.3,1);"></canvas>
+    <canvas id="snapshot-canvas" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:10;opacity:0;display:none;transition:opacity 0.2s cubic-bezier(0.16,1,0.3,1);"></canvas>
     <div id="player-controls" class="player-controls">
       <div class="progress-row">
         <div class="progress-bar-wrapper" id="progress-wrapper">
@@ -1707,25 +1709,25 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     // 最后一帧画面防闪烁定格层逻辑 (消除黑屏与白屏)
     const snapshotCanvas = document.getElementById('snapshot-canvas');
     function captureCurrentFrameToSnapshot() {
-      if (!snapshotCanvas) return;
-      let srcEl = null;
-      if (wasmActive && hevcCanvas && hevcCanvas.width > 0) {
-        srcEl = hevcCanvas;
-      } else if (video && video.videoWidth > 0) {
-        srcEl = video;
-      }
-      if (srcEl) {
-        snapshotCanvas.width = srcEl.videoWidth || srcEl.width || 720;
-        snapshotCanvas.height = srcEl.videoHeight || srcEl.height || 1280;
-        const sctx = snapshotCanvas.getContext('2d');
-        if (sctx) {
-          try {
+      try {
+        if (!snapshotCanvas) return;
+        let srcEl = null;
+        if (typeof wasmActive !== 'undefined' && wasmActive && typeof canvas !== 'undefined' && canvas && canvas.width > 0) {
+          srcEl = canvas;
+        } else if (typeof video !== 'undefined' && video && video.videoWidth > 0) {
+          srcEl = video;
+        }
+        if (srcEl) {
+          snapshotCanvas.width = srcEl.videoWidth || srcEl.width || 720;
+          snapshotCanvas.height = srcEl.videoHeight || srcEl.height || 1280;
+          const sctx = snapshotCanvas.getContext('2d');
+          if (sctx) {
             sctx.drawImage(srcEl, 0, 0, snapshotCanvas.width, snapshotCanvas.height);
             snapshotCanvas.style.opacity = '1';
             snapshotCanvas.style.display = 'block';
-          } catch (_) {}
+          }
         }
-      }
+      } catch (_) {}
     }
 
     function fadeOutSnapshot() {
@@ -1765,19 +1767,33 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       const directPromise = resolveEpisodeStreams();
       directPlayback = directPromise.catch(() => null);
 
-      if (!stationPlaybackTicket) return directPromise;
+      const isStationDrama = String(dramaId || '').startsWith('drama-');
+      if (!stationPlaybackTicket && !isStationDrama) return directPromise;
 
-      const remote = stationStream().then(result => {
+      const remote = (async () => {
+        if (!stationPlaybackTicket && isStationDrama) {
+          try {
+            const tData = await fetchJsonSafe('/stream/station-ticket?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + epNum);
+            if (tData && tData.ticket) {
+              stationPlaybackTicket = tData.ticket;
+            }
+          } catch (_) {}
+        }
+        if (!stationPlaybackTicket) throw new Error('Station 播放网关暂不可用');
+        const result = await stationStream();
         if (!result) throw new Error('Station 播放网关暂不可用');
         return result;
-      });
+      })();
 
       return Promise.any([directPromise, remote]).catch(error => {
         throw error.errors && error.errors[0] ? error.errors[0] : error;
       });
     }
     const stageEl = document.getElementById('stage');
-    const video = document.getElementById('v');
+    const videoSlots = [document.getElementById('v0'), document.getElementById('v1')];
+    let activeSlotIdx = 0;
+    let video = videoSlots[0];
+    function getBgSlot() { return videoSlots[1 - activeSlotIdx]; }
     const canvas = document.getElementById('hevc-canvas');
     const loader = document.getElementById('loader');
     const loadText = document.getElementById('load-text');
@@ -1885,11 +1901,286 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       }
     }
 
+    let prewarmSlotState = { ep: 0, slotIdx: -1, res: null, pickedQuality: '', ready: false, loading: false, timer: null, onCanPlay: null, slotEl: null };
+
+    function resetPrewarmSlot() {
+      if (prewarmSlotState.timer) {
+        clearTimeout(prewarmSlotState.timer);
+        prewarmSlotState.timer = null;
+      }
+      if (prewarmSlotState.slotEl && prewarmSlotState.onCanPlay) {
+        try { prewarmSlotState.slotEl.removeEventListener('canplay', prewarmSlotState.onCanPlay); } catch (_) {}
+      }
+      prewarmSlotState.ep = 0;
+      prewarmSlotState.slotIdx = -1;
+      prewarmSlotState.res = null;
+      prewarmSlotState.pickedQuality = '';
+      prewarmSlotState.ready = false;
+      prewarmSlotState.loading = false;
+      prewarmSlotState.onCanPlay = null;
+      prewarmSlotState.slotEl = null;
+    }
+
+    function scheduleNextEpisodePredecode(targetEp) {
+      if (wasmActive || !targetEp || targetEp <= 0) return;
+      if (prewarmSlotState.ep === targetEp && (prewarmSlotState.ready || prewarmSlotState.loading)) return;
+      resetPrewarmSlot();
+      const scheduledEp = targetEp;
+      prewarmSlotState.timer = setTimeout(async () => {
+        prewarmSlotState.timer = null;
+        if (wasmActive || epNum + 1 !== scheduledEp) return;
+        const bgSlotIdx = 1 - activeSlotIdx;
+        const bgSlot = videoSlots[bgSlotIdx];
+        if (!bgSlot) return;
+
+        prewarmSlotState.ep = scheduledEp;
+        prewarmSlotState.slotIdx = bgSlotIdx;
+        prewarmSlotState.loading = true;
+        prewarmSlotState.ready = false;
+
+        try {
+          let res = null;
+          try {
+            const cData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + scheduledEp + '&cache_only=1');
+            if (cData && cData.code === 0 && cData.streams && Object.keys(cData.streams).length > 0) {
+              const filtered = filterCompatibleStreams(cData);
+              if (Object.keys(filtered.streams).length > 0) res = filtered;
+            }
+          } catch (_) {}
+
+          if (!res) {
+            try {
+              const nData = await fetchJsonSafe('/stream/resolve?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + scheduledEp);
+              if (nData && nData.code === 0 && nData.streams && Object.keys(nData.streams).length > 0) {
+                const filtered = filterCompatibleStreams(nData);
+                if (Object.keys(filtered.streams).length > 0) res = filtered;
+              }
+            } catch (_) {}
+          }
+
+          if (!res && String(dramaId || '').startsWith('drama-')) {
+            try {
+              const tData = await fetchJsonSafe('/stream/station-ticket?drama_id=' + encodeURIComponent(dramaId) + '&ep=' + scheduledEp);
+              if (tData && tData.ticket) {
+                const sData = await fetch('/stream/station-playback?ticket=' + encodeURIComponent(tData.ticket), { cache: 'no-store' })
+                  .then(r => r.ok ? r.json() : null).catch(() => null);
+                if (sData && sData.code === 0 && sData.stationGateway) res = sData;
+              }
+            } catch (_) {}
+          }
+
+          if (epNum + 1 !== scheduledEp || prewarmSlotState.ep !== scheduledEp || bgSlot === video) {
+            prewarmSlotState.loading = false;
+            return;
+          }
+          if (!res || !res.streams || Object.keys(res.streams).length === 0) {
+            prewarmSlotState.loading = false;
+            return;
+          }
+
+          const h264Key = hasH264Stream(res);
+          const canNative = !!(h264Key || supportsNativeHevc());
+          if (!canNative) {
+            prewarmSlotState.loading = false;
+            return;
+          }
+          let preferredQ = '';
+          try { preferredQ = localStorage.getItem('fm_preferred_quality') || ''; } catch (_) {}
+          const picked = pickNativeStream(res, h264Key, [], preferredQ);
+          if (!picked || !picked.url) {
+            prewarmSlotState.loading = false;
+            return;
+          }
+
+          prewarmSlotState.res = res;
+          prewarmSlotState.pickedQuality = picked.quality;
+
+          const onPreCanPlay = () => {
+            bgSlot.removeEventListener('canplay', onPreCanPlay);
+            if (bgSlot === video || prewarmSlotState.ep !== scheduledEp || prewarmSlotState.slotIdx !== bgSlotIdx) return;
+            if (bgSlot.videoWidth > 0) {
+              bgSlot.pause();
+              if (bgSlot.currentTime > 0.05) {
+                try { bgSlot.currentTime = 0; } catch (_) {}
+              }
+              prewarmSlotState.ready = true;
+              prewarmSlotState.loading = false;
+            }
+          };
+          prewarmSlotState.slotEl = bgSlot;
+          prewarmSlotState.onCanPlay = onPreCanPlay;
+          bgSlot.addEventListener('canplay', onPreCanPlay);
+          bgSlot.muted = true;
+          bgSlot.autoplay = false;
+          bgSlot.preload = 'auto';
+          bgSlot.src = picked.url;
+          bgSlot.load();
+        } catch (_) {
+          prewarmSlotState.loading = false;
+        }
+      }, 800);
+    }
+
+    let switchGen = 0;
+    async function playEpisodeSeamless(targetEp, newToken, newTicket) {
+      if (!targetEp || targetEp <= 0 || targetEp === epNum) return;
+      const mySwitchGen = ++switchGen;
+      episodeEndTriggered = true;
+      initialPreloadedStream = null;
+
+      hideLoader();
+      if (loaderRevealTimer) {
+        clearTimeout(loaderRevealTimer);
+        loaderRevealTimer = null;
+      }
+      loader.style.opacity = '0';
+      loader.style.display = 'none';
+
+      // 检查是否命中后台预解码好的就绪槽位 (<16ms 零黑屏瞬间切换)
+      const bgIdx = 1 - activeSlotIdx;
+      const bgSlot = videoSlots[bgIdx];
+      const hitPrewarm = !wasmActive && prewarmSlotState.ready && prewarmSlotState.ep === targetEp &&
+        prewarmSlotState.slotIdx === bgIdx && bgSlot && bgSlot.readyState >= 2 && bgSlot.videoWidth > 0;
+
+      if (hitPrewarm) {
+        const oldVideo = video;
+        const prevMuted = oldVideo.muted;
+        const prevVolume = oldVideo.volume;
+
+        epNum = targetEp;
+        if (newToken) playbackToken = newToken;
+        stationPlaybackTicket = newTicket || '';
+        stationPlayback = null;
+        directPlayback = null;
+        alternateRouteTried = false;
+        currentStreamResult = prewarmSlotState.res;
+        activeQuality = prewarmSlotState.pickedQuality;
+
+        stopActivePipelines();
+        pipelineGen++;
+
+        activeSlotIdx = bgIdx;
+        video = bgSlot;
+
+        bgSlot.muted = prevMuted;
+        bgSlot.volume = prevVolume;
+        try { bgSlot.playbackRate = currentPlaybackRate; } catch (_) {}
+        oldVideo.pause();
+        oldVideo.muted = true;
+        oldVideo.style.pointerEvents = 'none';
+
+        firstFrameDrawn = true;
+        episodeEndTriggered = false;
+        currentRenderedPts = 0;
+        frameDrawCount = 0;
+        if (snapshotCanvas) {
+          snapshotCanvas.style.opacity = '0';
+          snapshotCanvas.style.display = 'none';
+        }
+
+        renderQualityMenu(currentStreamResult);
+        syncControlsUI();
+        document.title = 'mygo:drama-switched:' + epNum + ':' + Date.now();
+        startAudioPlaybackWithAutoplayFallback(true);
+
+        requestAnimationFrame(() => {
+          if (video === bgSlot) {
+            bgSlot.style.zIndex = '2';
+            bgSlot.style.opacity = '1';
+            bgSlot.style.pointerEvents = 'auto';
+            oldVideo.style.zIndex = '1';
+          }
+        });
+        setTimeout(() => {
+          if (oldVideo !== video && !prewarmSlotState.loading && !prewarmSlotState.ready) {
+            oldVideo.style.opacity = '0';
+            oldVideo.removeAttribute('src');
+            oldVideo.load();
+          } else if (oldVideo !== video) {
+            oldVideo.style.opacity = '0';
+          }
+        }, 160);
+
+        const activeGen = pipelineGen;
+        nativeUiTimer = setInterval(() => {
+          if (activeGen === pipelineGen && !wasmActive) syncControlsUI();
+        }, 250);
+
+        resetPrewarmSlot();
+        scheduleNextEpisodesPrefetch(true);
+        scheduleNextEpisodePredecode(epNum + 1);
+        return;
+      }
+
+      // 未命中预解码（如跨集跳选），走 snapshot-canvas 定格上一帧 + 进度条瞬间归零 + 异步出流兜底
+      resetPrewarmSlot();
+      captureCurrentFrameToSnapshot();
+      if (seekBar) seekBar.value = 0;
+      if (progressPlayed) progressPlayed.style.width = '0%';
+      if (progressBuffer) progressBuffer.style.width = '0%';
+      if (timeLabel) timeLabel.textContent = '00:00 / 00:00';
+
+      epNum = targetEp;
+      if (newToken) playbackToken = newToken;
+      stationPlaybackTicket = newTicket || '';
+      stationPlayback = null;
+      directPlayback = null;
+      alternateRouteTried = false;
+      firstFrameDrawn = false;
+      currentRenderedPts = 0;
+      frameDrawCount = 0;
+
+      document.title = 'mygo:drama-switched:' + epNum + ':' + Date.now();
+
+      if (video) {
+        video.pause();
+      }
+      stopActivePipelines();
+
+      let preferredQ = '';
+      try { preferredQ = localStorage.getItem('fm_preferred_quality') || ''; } catch (_) {}
+      const playbackOptions = { resumeTimeSec: 0, autoResume: true };
+
+      try {
+        const res = await resolvePlaybackRoutes();
+        if (mySwitchGen !== switchGen) return;
+        if (!res || !res.streams || Object.keys(res.streams).length === 0) {
+          throw new Error('未获取到有效播放流');
+        }
+        launchResolvedStream(res, preferredQ, false, playbackOptions);
+        if (res.stationGateway && directPlayback) {
+          directPlayback.then(directRes => {
+            if (mySwitchGen !== switchGen) return;
+            if (directRes && directRes.streams && Object.keys(directRes.streams).length > 0 && !firstFrameDrawn) {
+              launchResolvedStream(directRes, preferredQ, false, playbackOptions);
+            }
+          }).catch(() => {});
+        }
+      } catch (err) {
+        if (mySwitchGen !== switchGen) return;
+        console.warn('Seamless switch error for ep ' + epNum + ':', err);
+        showFatalError('第 ' + epNum + ' 集加载失败: ' + (err && err.message ? err.message : String(err)));
+      }
+    }
+
+    window.__fmPlayEpisode = function(ep, newToken, newTicket) {
+      if (typeof ep === 'number' && ep > 0) {
+        playEpisodeSeamless(ep, newToken, newTicket);
+        return true;
+      }
+      return false;
+    };
+
     function sendEpisodeCommand(direction) {
-      scheduleDelayedLoader();
-      document.title = playbackToken
-        ? 'mygo:drama-' + direction + ':' + playbackToken
-        : 'mygo:play-' + direction + '-episode:' + Date.now();
+      if (direction === 'next') {
+        playEpisodeSeamless(epNum + 1);
+      } else if (direction === 'prev' && epNum > 1) {
+        playEpisodeSeamless(epNum - 1);
+      } else {
+        document.title = playbackToken
+          ? 'mygo:drama-' + direction + ':' + playbackToken
+          : 'mygo:play-' + direction + '-episode:' + Date.now();
+      }
     }
 
     window.__fmSwitchEpisode = function(newUrl) {
@@ -2052,8 +2343,10 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     }
 
     let loaderRevealTimer = null;
-    function scheduleDelayedLoader() {
+    function scheduleDelayedLoader(delayMs) {
       if (loaderRevealTimer) clearTimeout(loaderRevealTimer);
+      const snapshotCovering = snapshotCanvas && snapshotCanvas.style.display === 'block' && snapshotCanvas.style.opacity !== '0';
+      const timeout = typeof delayMs === 'number' ? delayMs : (snapshotCovering ? 3500 : 1500);
       loaderRevealTimer = setTimeout(() => {
         loaderRevealTimer = null;
         if (!firstFrameDrawn && (wasmActive || video.readyState < 2 || video.videoWidth === 0)) {
@@ -2061,7 +2354,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           loader.style.display = 'flex';
           loader.style.opacity = '1';
         }
-      }, 550);
+      }, timeout);
     }
 
     function hideLoader() {
@@ -2330,6 +2623,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     async function resolveEpisodeStreams() {
       if (initialPreloadedStream && initialPreloadedStream.code === 0 && initialPreloadedStream.streams && Object.keys(initialPreloadedStream.streams).length > 0) {
         const filtered = filterCompatibleStreams(initialPreloadedStream);
+        initialPreloadedStream = null;
         if (Object.keys(filtered.streams).length > 0) {
           return filtered;
         }
@@ -2447,8 +2741,8 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     }
 
     function createWebGLYuvRenderer(canvasEl) {
-      const gl = canvasEl.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: false })
-              || canvasEl.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: false });
+      const gl = canvasEl.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true })
+              || canvasEl.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: true });
       if (!gl) return null;
 
       const vsSrc = [
@@ -2824,50 +3118,103 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
 
     let seekTimer = null;
     let skipNextSeekingDispatch = false;
-    video.addEventListener('seeking', () => {
-      if (!wasmActive || !activeWorker) return;
-      if (skipNextSeekingDispatch) {
-        skipNextSeekingDispatch = false;
-        return;
+    let episodeEndTriggered = false;
+    function checkEpisodeEnding() {
+      if (episodeEndTriggered || !firstFrameDrawn) return;
+      const dur = video.duration;
+      const cur = video.currentTime;
+      if (isFinite(dur) && dur > 2 && cur >= Math.max(1, dur - 0.18)) {
+        episodeEndTriggered = true;
+        handleEpisodeEndAutoNext();
       }
-      wasmFrameQueue = [];
-      currentRenderedPts = -1;
-      activeSeekSeq++;
-      needSeekSnapFrame = true;
-      const mySeq = activeSeekSeq;
-      const targetSec = video.currentTime || 0;
-      clearTimeout(seekTimer);
-      seekTimer = setTimeout(() => {
-        if (activeWorker) {
-          activeWorker.postMessage({ type: 'seek', timeSec: targetSec, seekSeq: mySeq });
-        }
-      }, 15);
-    });
+    }
 
-    video.addEventListener('play', () => {
-      try { video.playbackRate = currentPlaybackRate; } catch (_) {}
-      syncControlsUI();
-      wakeControls(false);
-    });
-    video.addEventListener('pause', () => {
-      syncControlsUI();
-      wakeControls(true);
-      reportDramaProgress(true);
-    });
-    video.addEventListener('timeupdate', () => {
-      if (!wasmActive) syncControlsUI();
-      if (!video.ended) reportDramaProgress(false);
-    });
-    video.addEventListener('seeked', () => reportDramaProgress(true));
-    video.addEventListener('loadedmetadata', () => {
-      try { video.playbackRate = currentPlaybackRate; } catch (_) {}
-      syncControlsUI();
-    });
-    video.addEventListener('volumechange', syncControlsUI);
-
-    video.addEventListener('ended', () => {
+    function handleEpisodeEndAutoNext() {
       if (playbackToken) reportDramaProgress(true);
-      document.title = 'mygo:drama-ended:' + (playbackToken || '') + ':' + Date.now();
+      playEpisodeSeamless(epNum + 1);
+    }
+
+    videoSlots.forEach((slotEl) => {
+      if (!slotEl) return;
+      slotEl.addEventListener('seeking', () => {
+        if (slotEl !== video) return;
+        if (!wasmActive || !activeWorker) return;
+        if (skipNextSeekingDispatch) {
+          skipNextSeekingDispatch = false;
+          return;
+        }
+        wasmFrameQueue = [];
+        currentRenderedPts = -1;
+        activeSeekSeq++;
+        needSeekSnapFrame = true;
+        const mySeq = activeSeekSeq;
+        const targetSec = video.currentTime || 0;
+        clearTimeout(seekTimer);
+        seekTimer = setTimeout(() => {
+          if (activeWorker) {
+            activeWorker.postMessage({ type: 'seek', timeSec: targetSec, seekSeq: mySeq });
+          }
+        }, 15);
+      });
+
+      slotEl.addEventListener('play', () => {
+        if (slotEl !== video) return;
+        if (isFinite(video.duration) && (video.duration <= 2 || video.currentTime < video.duration - 1)) {
+          episodeEndTriggered = false;
+        }
+        try { video.playbackRate = currentPlaybackRate; } catch (_) {}
+        syncControlsUI();
+        wakeControls(false);
+      });
+      slotEl.addEventListener('pause', () => {
+        if (slotEl !== video) return;
+        syncControlsUI();
+        wakeControls(true);
+        reportDramaProgress(true);
+      });
+      slotEl.addEventListener('timeupdate', () => {
+        if (slotEl !== video) return;
+        if (!wasmActive) syncControlsUI();
+        if (!video.ended) reportDramaProgress(false);
+        checkEpisodeEnding();
+      });
+      slotEl.addEventListener('waiting', () => {
+        if (slotEl !== video) return;
+        if (firstFrameDrawn) {
+          scheduleDelayedLoader(800);
+        }
+      });
+      slotEl.addEventListener('playing', () => {
+        if (slotEl !== video) return;
+        if (isFinite(video.duration) && (video.duration <= 2 || video.currentTime < video.duration - 1)) {
+          episodeEndTriggered = false;
+        }
+        hideLoader();
+      });
+      slotEl.addEventListener('seeked', () => {
+        if (slotEl !== video) return;
+        reportDramaProgress(true);
+        if (video.readyState >= 2) hideLoader();
+      });
+      slotEl.addEventListener('loadedmetadata', () => {
+        if (slotEl !== video) return;
+        if (isFinite(video.duration) && (video.duration <= 2 || video.currentTime < video.duration - 1)) {
+          episodeEndTriggered = false;
+        }
+        try { video.playbackRate = currentPlaybackRate; } catch (_) {}
+        syncControlsUI();
+      });
+      slotEl.addEventListener('volumechange', () => {
+        if (slotEl !== video) return;
+        syncControlsUI();
+      });
+      slotEl.addEventListener('ended', () => {
+        if (slotEl !== video) return;
+        if (!episodeEndTriggered && firstFrameDrawn) {
+          episodeEndTriggered = true;
+          handleEpisodeEndAutoNext();
+        }
+      });
     });
 
     function stopActivePipelines() {
@@ -2894,6 +3241,9 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     }
 
     function showFatalError(message) {
+      if (firstFrameDrawn && video && !video.paused && video.readyState >= 2) {
+        return;
+      }
       if (stationPlaybackTicket && currentStreamResult && !alternateRouteTried) {
         alternateRouteTried = true;
         const generation = pipelineGen;
@@ -2913,6 +3263,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         }
       }
       stopActivePipelines();
+      videoSlots.forEach(s => { try { if (s) s.pause(); } catch (_) {} });
       if (loaderRevealTimer) {
         clearTimeout(loaderRevealTimer);
         loaderRevealTimer = null;
@@ -3141,40 +3492,80 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         }, 420);
       };
 
+      const targetVideo = video;
       const onMeta = () => {
-        video.removeEventListener('loadedmetadata', onMeta);
-        if (myGen !== pipelineGen || wasmActive || handled) return;
-        if (video.videoWidth === 0) {
+        targetVideo.removeEventListener('loadedmetadata', onMeta);
+        if (myGen !== pipelineGen || wasmActive || handled || targetVideo !== video) return;
+        if (targetVideo.videoWidth === 0) {
           verifyFrameWatchdog();
         } else if (!pickedIsH264) {
           try { localStorage.setItem('fm_native_hevc_ok', '1'); } catch (_) {}
         }
-        if (resumeTimeSec > 0.25 && isFinite(video.duration) && resumeTimeSec < video.duration) {
-          video.currentTime = resumeTimeSec;
+        if (resumeTimeSec > 0.25 && isFinite(targetVideo.duration) && resumeTimeSec < targetVideo.duration) {
+          targetVideo.currentTime = resumeTimeSec;
         }
-        try { video.playbackRate = currentPlaybackRate; } catch (_) {}
+        try { targetVideo.playbackRate = currentPlaybackRate; } catch (_) {}
         if (resumeTimeSec > 0.25) startAudioPlaybackWithAutoplayFallback(autoResume);
       };
-      const onCanPlay = () => {
-        if (myGen !== pipelineGen || wasmActive || handled) return;
-        if (video.videoWidth > 0) {
-          video.removeEventListener('loadeddata', onCanPlay);
-          video.removeEventListener('canplay', onCanPlay);
-          handled = true;
+      let revealed = false;
+      const revealAfterRealFrame = () => {
+        if (revealed || myGen !== pipelineGen || wasmActive || targetVideo !== video) return;
+        revealed = true;
+        const doFade = () => {
+          if (myGen !== pipelineGen || wasmActive || targetVideo !== video) return;
           firstFrameDrawn = true;
           fadeOutSnapshot();
+        };
+        if (typeof targetVideo.requestVideoFrameCallback === 'function') {
+          let settled = false;
+          targetVideo.requestVideoFrameCallback(() => {
+            if (!settled) {
+              settled = true;
+              doFade();
+            }
+          });
+          setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              requestAnimationFrame(doFade);
+            }
+          }, 180);
+        } else {
+          requestAnimationFrame(() => requestAnimationFrame(doFade));
+        }
+      };
+      const onPlayingReveal = () => {
+        targetVideo.removeEventListener('playing', onPlayingReveal);
+        revealAfterRealFrame();
+      };
+      const onCanPlay = () => {
+        if (myGen !== pipelineGen || wasmActive || handled || targetVideo !== video) return;
+        if (targetVideo.videoWidth > 0) {
+          targetVideo.removeEventListener('loadeddata', onCanPlay);
+          targetVideo.removeEventListener('canplay', onCanPlay);
+          handled = true;
           if (!pickedIsH264) {
             try { localStorage.setItem('fm_native_hevc_ok', '1'); } catch (_) {}
           }
           hideLoader();
+          if (autoResume && targetVideo.paused) {
+            startAudioPlaybackWithAutoplayFallback(true);
+          }
+          if (!targetVideo.paused && targetVideo.readyState >= 2) {
+            revealAfterRealFrame();
+          } else {
+            targetVideo.addEventListener('playing', onPlayingReveal);
+            setTimeout(onPlayingReveal, 160);
+          }
           scheduleNextEpisodesPrefetch(true);
+          scheduleNextEpisodePredecode(epNum + 1);
         } else {
           verifyFrameWatchdog();
         }
       };
       const onError = () => {
-        video.removeEventListener('error', onError);
-        if (myGen !== pipelineGen || wasmActive) return;
+        targetVideo.removeEventListener('error', onError);
+        if (myGen !== pipelineGen || wasmActive || targetVideo !== video) return;
         if (handled && stationPlaybackTicket) {
           showFatalError('当前播放线路中断');
           return;
@@ -3182,11 +3573,11 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         if (!handled) switchToWasmFromNative();
       };
 
-      video.addEventListener('loadedmetadata', onMeta);
-      video.addEventListener('loadeddata', onCanPlay);
-      video.addEventListener('canplay', onCanPlay);
-      video.addEventListener('playing', verifyFrameWatchdog, { once: true });
-      video.addEventListener('error', onError);
+      targetVideo.addEventListener('loadedmetadata', onMeta);
+      targetVideo.addEventListener('loadeddata', onCanPlay);
+      targetVideo.addEventListener('canplay', onCanPlay);
+      targetVideo.addEventListener('playing', verifyFrameWatchdog, { once: true });
+      targetVideo.addEventListener('error', onError);
 
       nativeUiTimer = setInterval(() => {
         if (myGen === pipelineGen && !wasmActive) {
@@ -3194,8 +3585,9 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         }
       }, 250);
 
-      video.autoplay = autoResume && resumeTimeSec <= 0.25;
-      video.src = picked.url;
+      targetVideo.autoplay = autoResume && resumeTimeSec <= 0.25;
+      targetVideo.src = picked.url;
+      targetVideo.load();
       if (resumeTimeSec <= 0.25) startAudioPlaybackWithAutoplayFallback(autoResume);
     }
 
@@ -3289,6 +3681,9 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       const target = parseFloat(seekBar.value) || 0;
       isSeekingSlider = false;
       video.currentTime = target;
+      if (video.paused) {
+        video.play().catch(() => {});
+      }
       wakeControls(false);
     });
 
@@ -3314,25 +3709,24 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     let wheelAccum = 0;
     let lastWheelNavAt = 0;
     let wheelResetTimer = null;
-    stageEl.addEventListener('wheel', (e) => {
+    window.addEventListener('wheel', (e) => {
       if (isAnyMenuOpen()) return;
-      e.preventDefault();
-      wheelAccum += e.deltaY;
+      const rawDelta = e.deltaY;
+      const normalized = e.deltaMode === 1 ? rawDelta * 30 : rawDelta;
+      wheelAccum += normalized;
       clearTimeout(wheelResetTimer);
-      wheelResetTimer = setTimeout(() => { wheelAccum = 0; }, 220);
+      wheelResetTimer = setTimeout(() => { wheelAccum = 0; }, 300);
       const now = Date.now();
-      if (Math.abs(wheelAccum) >= 48 && (now - lastWheelNavAt > 450)) {
+      if (Math.abs(wheelAccum) >= 20 && (now - lastWheelNavAt > 380)) {
         lastWheelNavAt = now;
         if (wheelAccum > 0) {
-          showFeedback('下一集 ⏭', true);
           sendEpisodeCommand('next');
-        } else {
-          showFeedback('上一集 ⏮', true);
+        } else if (epNum > 1) {
           sendEpisodeCommand('prev');
         }
         wheelAccum = 0;
       }
-    }, { passive: false });
+    }, { passive: false, capture: true });
 
     let longPressTimer = null;
     let isBoosting = false;
@@ -3508,9 +3902,6 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     async function initPlayer() {
       renderSpeedMenu();
       scheduleDelayedLoader();
-      if (epNum > 0) {
-        showFeedback('第 ' + epNum + ' 集', true);
-      }
       let preferredQ = '';
       try { preferredQ = localStorage.getItem('fm_preferred_quality') || ''; } catch (_) {}
       const playbackOptions = { resumeTimeSec: initialResumeSecond };
@@ -3650,7 +4041,7 @@ func (s *LocalStreamServer) PrewarmUpcomingEpisodes(ctx context.Context, dramaID
 	select {
 	case <-ctx.Done():
 		return
-	case <-time.After(600 * time.Millisecond):
+	case <-time.After(150 * time.Millisecond):
 	}
 
 	for offset := 1; offset <= lookahead; offset++ {
