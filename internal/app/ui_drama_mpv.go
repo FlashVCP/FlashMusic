@@ -421,7 +421,7 @@ func (a *app) mpvControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPVSnaps
 					p.requestRedraw()
 				}
 
-				muteBtn := ui.ButtonBase(c.Key("mpv-mute-btn")).Size(28, 26).Radius(6).
+				muteBtn := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-mute-btn")).Size(28, 26).Radius(6).
 					Background(ui.RGBA(255, 255, 255, 0.08)).Center().FocusRing(false)
 				muteBtn.Children(func() {
 					ic := iconVolume
@@ -432,6 +432,38 @@ func (a *app) mpvControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPVSnaps
 				})
 				if muteBtn.Clicked() {
 					p.ToggleMute()
+				}
+
+				if a.videoDownloads == nil {
+					a.videoDownloads = newVideoDownloadManager(func() {
+						if a.win != nil {
+							a.win.Update(func() { a.redraw() })
+						}
+					})
+				}
+				dlStatus := a.videoDownloads.Status(snap.downloadKey)
+				dlLabel := "下载"
+				dlBg := ui.RGBA(255, 255, 255, 0.08)
+				dlColor := white
+				if dlStatus.Done || snap.isLocal {
+					dlLabel = "本地✓"
+					dlBg = ui.RGBA(34, 197, 94, 0.20)
+					dlColor = ui.Hex("#4ade80")
+				} else if dlStatus.Active {
+					dlLabel = fmt.Sprintf("%d%%", dlStatus.Progress)
+					dlBg = pal.accent.Alpha(0.24)
+					dlColor = pal.accent
+				}
+				dlBtn := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-dl-btn")).Height(26).PaddingX(8).Radius(6).
+					Background(dlBg).Center().FocusRing(false)
+				dlBtn.Children(func() { ui.Text(c, dlLabel).FontSize(11.5).TextColor(dlColor) })
+				if dlBtn.Clicked() {
+					if dlStatus.Done || snap.isLocal {
+						a.toast = "已离线缓存到本地，下次播放直接秒开"
+						a.redraw()
+					} else if snap.streamURL != "" && snap.downloadKey != "" {
+						a.videoDownloads.Toggle(snap.downloadKey, snap.streamURL)
+					}
 				}
 
 				if opts.allowPiP {

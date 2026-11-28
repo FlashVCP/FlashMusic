@@ -86,6 +86,7 @@ func (a *app) playCinemaLine(line int) {
 		epNum := s.episode
 		endpoint := s.endpoint
 		a.cinemaMPV.PlayDirectStream(
+			s.selected.ID,
 			stream,
 			epNum,
 			s.position,

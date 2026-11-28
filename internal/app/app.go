@@ -257,6 +257,7 @@ type app struct {
 			dramaScrub           scrubState
 			cinemaMPV            *dramaMPVPlayer
 			cinemaScrub          scrubState
+			videoDownloads       *videoDownloadManager
 			dramaWheelAt         time.Time
 			dramaClickAt         time.Time
 			searchWeb            *mygo.WebView // 隐藏的全网规则检索 / 预热 WebView2 通道
