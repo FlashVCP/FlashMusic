@@ -9,12 +9,14 @@ import (
 	"log"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -497,6 +499,9 @@ func (a *app) selectCinema(item vcp.VodItem) {
 	}
 	go func() {
 		detail, err := vcp.FetchVodDetail(ctx, endpoint, item.ID)
+		if err == nil && detail != nil {
+			probeCinemaSources(ctx, detail)
+		}
 		win.Update(func() {
 			if ctx.Err() != nil || a.route.page != pageCinema || endpoint != vcp.GetStationEndpoint() {
 				return
@@ -723,4 +728,87 @@ func (a *app) leaveCinema() {
 		s.cancelCatalog = nil
 	}
 	s.catalogBusy = false
+}
+
+// probeCinemaSources probes all candidate lines concurrently from the user's own network
+// (capped at 1.2s total) and sorts them by local latency without removing any line.
+func probeCinemaSources(ctx context.Context, detail *vcp.VodItem) {
+	if detail == nil || len(detail.Sources) <= 1 {
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+	defer cancel()
+
+	type probeRes struct {
+		idx     int
+		ok      bool
+		latency int
+	}
+	results := make([]probeRes, len(detail.Sources))
+	client := &http.Client{Timeout: 1200 * time.Millisecond}
+	var wg sync.WaitGroup
+	for i, src := range detail.Sources {
+		results[i] = probeRes{idx: i, latency: 99999}
+		var u string
+		if len(src.Episodes) > 0 {
+			u = strings.TrimSpace(src.Episodes[0].URL)
+		}
+		if u == "" || (!strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://")) {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, targetURL string) {
+			defer wg.Done()
+			start := time.Now()
+			req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, targetURL, nil)
+			if err != nil {
+				return
+			}
+			req.Header.Set("User-Agent", "Mozilla/5.0")
+			resp, err := client.Do(req)
+			if err != nil {
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+				return
+			}
+			buf := make([]byte, 512)
+			n, _ := io.ReadAtLeast(resp.Body, buf, 8)
+			ms := int(time.Since(start).Milliseconds())
+			if n >= 7 {
+				results[idx] = probeRes{idx: idx, ok: true, latency: max(1, ms)}
+			}
+		}(i, u)
+	}
+	wg.Wait()
+
+	// Strip any server-side speed suffix so we display clean client-measured latency
+	cleanName := func(s string) string {
+		if idx := strings.Index(s, " ("); idx > 0 {
+			return s[:idx]
+		}
+		return s
+	}
+	sort.SliceStable(results, func(i, j int) bool {
+		if results[i].ok != results[j].ok {
+			return results[i].ok
+		}
+		if results[i].ok && results[i].latency != results[j].latency {
+			return results[i].latency < results[j].latency
+		}
+		return results[i].idx < results[j].idx
+	})
+	sorted := make([]vcp.VodLine, len(detail.Sources))
+	for i, r := range results {
+		line := detail.Sources[r.idx]
+		base := cleanName(line.Name)
+		if r.ok {
+			line.Name = fmt.Sprintf("%s (%dms)", base, r.latency)
+		} else {
+			line.Name = base
+		}
+		sorted[i] = line
+	}
+	detail.Sources = sorted
 }
