@@ -82,19 +82,24 @@ func (a *app) mpvStage(c *ui.Context, p *dramaMPVPlayer, scrub *scrubState, opts
 	snap := p.snapshot()
 	pal := a.pal
 
-	ui.Column(c.Key(opts.keyPrefix+"-mpv-stage-root")).Fill().Background(ui.Hex("#000")).Children(func() {
-		// 1. Native Texture Video Viewport (zero flicker, zero cross-thread HWND deadlocks)
-		videoHost := ui.Box(c.Key(opts.keyPrefix+"-mpv-video-host")).Grow(1).Background(ui.Hex("#000")).Clip()
+	ui.Box(c.Key(opts.keyPrefix+"-mpv-stage-root")).Fill().Background(ui.Hex("#000")).Clip().Children(func() {
+		// 1. Native Texture Video Viewport (100% full area, overlay controls float on top)
+		videoHost := ui.Box(c.Key(opts.keyPrefix+"-mpv-video-host")).Absolute().Fill().Background(ui.Hex("#000")).Clip()
 		videoHost.HandleInput(func(ev ui.InputEvent) bool {
-			if !opts.mini && ev.Kind == ui.InputScroll && ev.DY != 0 {
-				if time.Since(a.dramaWheelAt) >= 260*time.Millisecond {
-					a.dramaWheelAt = time.Now()
-					if ev.DY < 0 && opts.onPrev != nil {
-						opts.onPrev()
-					} else if ev.DY > 0 && opts.onNext != nil {
-						opts.onNext()
+			switch ev.Kind {
+			case ui.InputPointerMove:
+				p.WakeControls()
+			case ui.InputScroll:
+				if !opts.mini && ev.DY != 0 {
+					if time.Since(a.dramaWheelAt) >= 260*time.Millisecond {
+						a.dramaWheelAt = time.Now()
+						if ev.DY < 0 && opts.onPrev != nil {
+							opts.onPrev()
+						} else if ev.DY > 0 && opts.onNext != nil {
+							opts.onNext()
+						}
+						return true
 					}
-					return true
 				}
 			}
 			return false
@@ -167,8 +172,9 @@ func (a *app) mpvStage(c *ui.Context, p *dramaMPVPlayer, scrub *scrubState, opts
 			}
 		})
 
-		// 2. Native Bottom Control Bar
-		if !opts.mini {
+		// 2. Floating Overlay Control Bar (auto-hides when idle in playback, wakes on mouse move)
+		showControls := !opts.mini && (snap.controlsVisible || snap.paused || snap.openMenu != "" || scrub.held)
+		if showControls {
 			a.mpvControlBar(c, p, snap, scrub, opts)
 		}
 	})
@@ -177,8 +183,23 @@ func (a *app) mpvStage(c *ui.Context, p *dramaMPVPlayer, scrub *scrubState, opts
 func (a *app) mpvControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPVSnapshot, st *scrubState, opts mpvStageOpts) {
 	pal := a.pal
 
-	ui.Box(c.Key(opts.keyPrefix+"-mpv-bottom-controls")).Padding(6, 14, 10, 14).
-		Background(ui.Hex("#0a0c12")).Border(1, ui.RGBA(255, 255, 255, 0.06)).Children(func() {
+	bar := ui.Box(c.Key(opts.keyPrefix+"-mpv-bottom-controls")).Absolute().Left(0).Right(0).Bottom(0).
+		Padding(26, 14, 10, 14).
+		LinearGradient(ui.LinearGradient{
+			Angle: 180,
+			Stops: []ui.GradientStop{
+				{Color: ui.RGBA(0, 0, 0, 0), At: 0},
+				{Color: ui.RGBA(0, 0, 0, 0.85), At: 1},
+			},
+		})
+	p.SetControlsHover(bar.Hovered())
+	bar.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputPointerMove {
+			p.SetControlsHover(true)
+		}
+		return false
+	})
+	bar.Children(func() {
 		ui.Column(c).Gap(6).Children(func() {
 			// Inline submenu strip (opens cleanly above toolbar row, never occluded by HWND)
 			if snap.openMenu != "" {

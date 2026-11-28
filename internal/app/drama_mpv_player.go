@@ -88,10 +88,13 @@ type dramaMPVPlayer struct {
 	onDirectEvent   func(event string, token string, pos float64, ready bool, paused bool)
 
 	// UI state
-	openMenu      string
-	lastUITickAt  time.Time
-	lastReportSec float64
-	lastReportAt  time.Time
+	controlsVisible bool
+	controlsHover   bool
+	lastMoveAt      time.Time
+	openMenu        string
+	lastUITickAt    time.Time
+	lastReportSec   float64
+	lastReportAt    time.Time
 }
 
 func newDramaMPVPlayer(a *app) (*dramaMPVPlayer, error) {
@@ -99,9 +102,11 @@ func newDramaMPVPlayer(a *app) (*dramaMPVPlayer, error) {
 		return nil, fmt.Errorf("libmpv unavailable")
 	}
 	p := &dramaMPVPlayer{
-		app:    a,
-		volume: 100,
-		speed:  1.0,
+		app:             a,
+		volume:          100,
+		speed:           1.0,
+		controlsVisible: true,
+		lastMoveAt:      time.Now(),
 	}
 	for i := 0; i < 2; i++ {
 		slot, err := p.initSlot(i)
@@ -1054,37 +1059,72 @@ func (p *dramaMPVPlayer) SetSleepMode(minutes int, endOfEpisode bool) {
 	p.requestRedraw()
 }
 
+func (p *dramaMPVPlayer) WakeControls() {
+	p.mu.Lock()
+	needRedraw := !p.controlsVisible
+	p.controlsVisible = true
+	p.lastMoveAt = time.Now()
+	p.mu.Unlock()
+	if needRedraw {
+		p.requestRedraw()
+	}
+}
+
+func (p *dramaMPVPlayer) SetControlsHover(hover bool) {
+	p.mu.Lock()
+	p.controlsHover = hover
+	if hover {
+		p.controlsVisible = true
+		p.lastMoveAt = time.Now()
+	}
+	p.mu.Unlock()
+}
+
 type dramaMPVSnapshot struct {
-	loading    bool
-	loadingMsg string
-	stalled    bool
-	errorMsg   string
-	paused     bool
-	position   float64
-	duration   float64
-	speed      float64
-	muted      bool
-	quality    string
-	qualities  []string
-	coverFill  bool
-	sleepLabel string
-	openMenu   string
+	loading         bool
+	loadingMsg      string
+	stalled         bool
+	errorMsg        string
+	paused          bool
+	position        float64
+	duration        float64
+	speed           float64
+	muted           bool
+	quality         string
+	qualities       []string
+	coverFill       bool
+	sleepLabel      string
+	controlsVisible bool
+	openMenu        string
 }
 
 func (p *dramaMPVPlayer) snapshot() dramaMPVSnapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	if p.controlsVisible && !p.controlsHover && p.openMenu == "" && time.Since(p.lastMoveAt) > 2500*time.Millisecond {
+		active := p.slots[p.activeIdx]
+		if active != nil {
+			active.mu.Lock()
+			isPlaying := !active.paused
+			active.mu.Unlock()
+			if isPlaying && !p.loading && !p.stalled {
+				p.controlsVisible = false
+			}
+		}
+	}
+
 	snap := dramaMPVSnapshot{
-		loading:    p.loading,
-		loadingMsg: p.loadingMsg,
-		stalled:    p.stalled,
-		errorMsg:   p.errorMsg,
-		speed:      p.speed,
-		muted:      p.muted,
-		coverFill:  p.coverFill,
-		sleepLabel: p.sleepLabel,
-		openMenu:   p.openMenu,
+		loading:         p.loading,
+		loadingMsg:      p.loadingMsg,
+		stalled:         p.stalled,
+		errorMsg:        p.errorMsg,
+		speed:           p.speed,
+		muted:           p.muted,
+		coverFill:       p.coverFill,
+		sleepLabel:      p.sleepLabel,
+		controlsVisible: p.controlsVisible,
+		openMenu:        p.openMenu,
 	}
 	if active := p.slots[p.activeIdx]; active != nil {
 		active.mu.Lock()
