@@ -1657,7 +1657,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       <div id="load-text" class="loading-text"></div>
     </div>
     <video id="v0" autoplay playsinline preload="auto" crossorigin="anonymous" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;opacity:1;transition:opacity 0.14s ease-out;"></video>
-    <video id="v1" playsinline preload="auto" crossorigin="anonymous" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:1;opacity:0;pointer-events:none;transition:opacity 0.14s ease-out;"></video>
+    <video id="v1" playsinline preload="auto" crossorigin="anonymous" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:1;opacity:0.001;pointer-events:none;transition:opacity 0.14s ease-out;"></video>
     <canvas id="hevc-canvas"></canvas>
     <canvas id="snapshot-canvas" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:10;opacity:0;display:none;filter:brightness(1) blur(0px);transition:opacity 0.2s cubic-bezier(0.16,1,0.3,1),filter 0.16s ease-out;"></canvas>
     <div id="player-controls" class="player-controls">
@@ -1916,7 +1916,10 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         prewarmSlotState.timer = null;
       }
       if (prewarmSlotState.slotEl && prewarmSlotState.onCanPlay) {
-        try { prewarmSlotState.slotEl.removeEventListener('canplay', prewarmSlotState.onCanPlay); } catch (_) {}
+        try {
+          prewarmSlotState.slotEl.removeEventListener('loadeddata', prewarmSlotState.onCanPlay);
+          prewarmSlotState.slotEl.removeEventListener('canplay', prewarmSlotState.onCanPlay);
+        } catch (_) {}
       }
       prewarmSlotState.ep = 0;
       prewarmSlotState.slotIdx = -1;
@@ -2002,21 +2005,46 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           prewarmSlotState.res = res;
           prewarmSlotState.pickedQuality = picked.quality;
 
+          let preWakeTried = false;
           const onPreCanPlay = () => {
-            bgSlot.removeEventListener('canplay', onPreCanPlay);
-            if (bgSlot === video || prewarmSlotState.ep !== scheduledEp || prewarmSlotState.slotIdx !== bgSlotIdx) return;
-            if (bgSlot.videoWidth > 0) {
+            if (bgSlot === video || prewarmSlotState.ep !== scheduledEp || prewarmSlotState.slotIdx !== bgSlotIdx) {
+              bgSlot.removeEventListener('loadeddata', onPreCanPlay);
+              bgSlot.removeEventListener('canplay', onPreCanPlay);
+              return;
+            }
+            if (bgSlot.videoWidth > 0 && bgSlot.readyState >= 2) {
+              bgSlot.removeEventListener('loadeddata', onPreCanPlay);
+              bgSlot.removeEventListener('canplay', onPreCanPlay);
               bgSlot.pause();
               if (bgSlot.currentTime > 0.05) {
                 try { bgSlot.currentTime = 0; } catch (_) {}
               }
               prewarmSlotState.ready = true;
               prewarmSlotState.loading = false;
+            } else if (!preWakeTried && bgSlot.readyState >= 2) {
+              preWakeTried = true;
+              // 静音唤醒一次解码器以出第一帧宽高等纹理信息
+              bgSlot.play().then(() => {
+                if (bgSlot !== video && prewarmSlotState.ep === scheduledEp) {
+                  bgSlot.pause();
+                  if (bgSlot.currentTime > 0.05) {
+                    try { bgSlot.currentTime = 0; } catch (_) {}
+                  }
+                  if (bgSlot.videoWidth > 0) {
+                    bgSlot.removeEventListener('loadeddata', onPreCanPlay);
+                    bgSlot.removeEventListener('canplay', onPreCanPlay);
+                    prewarmSlotState.ready = true;
+                    prewarmSlotState.loading = false;
+                  }
+                }
+              }).catch(() => {});
             }
           };
           prewarmSlotState.slotEl = bgSlot;
           prewarmSlotState.onCanPlay = onPreCanPlay;
+          bgSlot.addEventListener('loadeddata', onPreCanPlay);
           bgSlot.addEventListener('canplay', onPreCanPlay);
+          bgSlot.style.opacity = '0.001';
           bgSlot.muted = true;
           bgSlot.autoplay = false;
           bgSlot.preload = 'auto';
@@ -2100,11 +2128,11 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
         });
         setTimeout(() => {
           if (oldVideo !== video && !prewarmSlotState.loading && !prewarmSlotState.ready) {
-            oldVideo.style.opacity = '0';
+            oldVideo.style.opacity = '0.001';
             oldVideo.removeAttribute('src');
             oldVideo.load();
           } else if (oldVideo !== video) {
-            oldVideo.style.opacity = '0';
+            oldVideo.style.opacity = '0.001';
           }
         }, 160);
 
