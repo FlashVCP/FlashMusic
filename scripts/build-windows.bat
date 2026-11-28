@@ -43,6 +43,9 @@ if %errorlevel% neq 0 (
 if exist "resources\windows-amd64\node-agent" (
     xcopy /E /I /Y "resources\windows-amd64\node-agent" "build\windows-amd64\node-agent" >nul
 )
+if exist "resources\windows-amd64\libmpv-2.dll" (
+    copy /Y "resources\windows-amd64\libmpv-2.dll" "build\windows-amd64\libmpv-2.dll" >nul
+)
 if exist "build\windows-amd64\FlashMusic.exe" (
     echo.
     echo ===================================================

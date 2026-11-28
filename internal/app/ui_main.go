@@ -48,7 +48,15 @@ func (a *app) view(c *ui.Context) {
 		winFull := a.win != nil && a.win.IsFullScreen()
 		isCinemaFullscreen := a.route.page == pageCinema && a.cinema.selected != nil && a.cinema.web != nil && !a.cinema.web.IsDestroyed() && (a.cinema.fullscreen || winFull)
 		isStationFullscreen := winFull && a.stationCatalog != nil && a.stationCatalog.playbackReady && a.stationWeb != nil && !a.stationWeb.IsDestroyed()
+		isDramaMPVFullscreen := winFull && a.dramaPlaying && a.dramaMPV != nil
 		isVideoFullscreen := winFull && (a.dramaPlaying || a.svPlaying || a.mtvPlaying) && a.videoWeb != nil && !a.videoWeb.IsDestroyed()
+
+		if isDramaMPVFullscreen {
+			ui.Box(c.Key("fullscreen-mpv-container")).Fill().Background(ui.Hex("#000")).Children(func() {
+				a.dramaMPVStage(c, false)
+			})
+			return
+		}
 
 		if isCinemaFullscreen || isStationFullscreen || isVideoFullscreen {
 			var activeWeb *mygo.WebView

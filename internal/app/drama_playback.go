@@ -103,6 +103,23 @@ func (a *app) playDramaFrom(drama *vcp.DramaItem, index int, second float64) {
 	}
 	token := hex.EncodeToString(nonce[:])
 	a.dramaPlayback = dramaPlaybackSession{token: token, scope: currentDramaScope(), drama: drama, episode: index, resume: second}
+
+	if a.dramaMPV == nil {
+		if p, err := newDramaMPVPlayer(a); err == nil {
+			a.dramaMPV = p
+		} else {
+			log.Printf("FlashMusic: init libmpv failed, falling back to WebView2: %v", err)
+		}
+	}
+	if a.dramaMPV != nil {
+		if a.pl != nil && a.pl.Playing() {
+			a.pl.TogglePlay()
+		}
+		a.dramaMPV.PlayEpisode(drama, index, second, token)
+		a.redraw()
+		return
+	}
+
 	embedURL := vcp.AttachTheaterGateway(vcp.GetDramaEpisodeEmbedURL(drama, index), drama, index)
 	a.dramaPlayback.url = dramaPlaybackURL(embedURL, token, second)
 
@@ -165,7 +182,22 @@ func (a *app) failDramaPlayback(token string) {
 }
 
 func (a *app) captureDramaProgress() {
-	if a.dramaPlayback.token == "" || a.dramaPlayback.finished || a.videoWeb == nil || a.videoWeb.IsDestroyed() {
+	if a.dramaPlayback.token == "" || a.dramaPlayback.finished {
+		return
+	}
+	if a.dramaMPV != nil {
+		snap := a.dramaMPV.snapshot()
+		if snap.position > 0 {
+			a.consumeDramaProgress(dramaPlaybackReport{
+				Token:    a.dramaPlayback.token,
+				Sequence: uint64(time.Now().UnixNano()),
+				Second:   snap.position,
+				Ended:    false,
+			})
+		}
+		return
+	}
+	if a.videoWeb == nil || a.videoWeb.IsDestroyed() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)

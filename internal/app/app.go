@@ -250,9 +250,13 @@ type app struct {
 			svPlaying    bool   // 是否正在全屏/弹窗播放短视频
 			svPresetOpen bool   // 是否展开预设组面板
 
-			// 全局视频播放 WebView 组件
+			// 全局视频播放 WebView 组件与原生 libmpv 双播放器
 			videoWeb             *mygo.WebView // 内嵌 WebView2 播放器视口
 			videoWebURL          string        // 当前 WebView 加载的 URL
+			dramaMPV             *dramaMPVPlayer
+			dramaScrub           scrubState
+			dramaWheelAt         time.Time
+			dramaClickAt         time.Time
 			searchWeb            *mygo.WebView // 隐藏的全网规则检索 / 预热 WebView2 通道
 			searchWebMu          sync.Mutex
 			dramaPrewarmStarted  atomic.Bool

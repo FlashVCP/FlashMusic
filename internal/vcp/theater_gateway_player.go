@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -301,4 +302,151 @@ func (s *LocalStreamServer) handleTheaterGatewayTicket(w http.ResponseWriter, r 
 		"code":   0,
 		"ticket": ticket,
 	})
+}
+
+// TheaterStreamPlan holds resolved absolute stream URLs keyed by quality for native libmpv playback.
+type TheaterStreamPlan struct {
+	Streams        map[string]string
+	DefaultQuality string
+	URL            string
+}
+
+// ResolveTheaterEpisodeStream resolves playable absolute stream URLs for a drama episode,
+// racing local cache/direct resolver against the Station gateway just like the theater web player,
+// without filtering out HEVC streams (since libmpv decodes all codecs natively).
+func ResolveTheaterEpisodeStream(ctx context.Context, drama *DramaItem, episodeIndex int) (*TheaterStreamPlan, error) {
+	if drama == nil || episodeIndex < 0 {
+		return nil, stationError("invalid drama episode")
+	}
+	srv := GetLocalStreamServer()
+	if srv == nil || srv.GetBaseURL() == "" {
+		return nil, stationError("local stream server is not running")
+	}
+	baseURL := srv.GetBaseURL()
+	targetID := resolveDramaEmbedID(drama)
+	epNum := episodeIndex + 1
+
+	fetchPlan := func(reqCtx context.Context, rawURL string) (*TheaterStreamPlan, error) {
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, stationError("stream endpoint status " + strconv.Itoa(resp.StatusCode))
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+		if err != nil {
+			return nil, err
+		}
+		var payload struct {
+			Code    int               `json:"code"`
+			Streams map[string]string `json:"streams"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil || payload.Code != 0 || len(payload.Streams) == 0 {
+			return nil, stationError("no playable streams returned")
+		}
+		abs := make(map[string]string, len(payload.Streams))
+		for q, u := range payload.Streams {
+			u = strings.TrimSpace(u)
+			if u == "" {
+				continue
+			}
+			if strings.HasPrefix(u, "/") {
+				u = baseURL + u
+			}
+			abs[q] = u
+		}
+		if len(abs) == 0 {
+			return nil, stationError("empty stream urls")
+		}
+		bestQ := pickBestTheaterQuality(abs)
+		return &TheaterStreamPlan{
+			Streams:        abs,
+			DefaultQuality: bestQ,
+			URL:            abs[bestQ],
+		}, nil
+	}
+
+	if targetID == "" {
+		if episodeIndex < len(drama.Episodes) && strings.TrimSpace(drama.Episodes[episodeIndex].VideoURL) != "" {
+			u := strings.TrimSpace(drama.Episodes[episodeIndex].VideoURL)
+			return &TheaterStreamPlan{
+				Streams:        map[string]string{"自动": u},
+				DefaultQuality: "自动",
+				URL:            u,
+			}, nil
+		}
+		return nil, stationError("no playable episode url")
+	}
+
+	// 1. Fast path: local memory cache hit
+	cacheURL := fmt.Sprintf("%s/stream/resolve?drama_id=%s&ep=%d&cache_only=1", baseURL, url.QueryEscape(targetID), epNum)
+	if plan, err := fetchPlan(ctx, cacheURL); err == nil {
+		return plan, nil
+	}
+
+	// 2. Race direct resolver and station gateway
+	raceCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type res struct {
+		plan *TheaterStreamPlan
+		err  error
+	}
+	ch := make(chan res, 2)
+	workers := 1
+	go func() {
+		resolveURL := fmt.Sprintf("%s/stream/resolve?drama_id=%s&ep=%d", baseURL, url.QueryEscape(targetID), epNum)
+		p, err := fetchPlan(raceCtx, resolveURL)
+		ch <- res{p, err}
+	}()
+
+	if strings.HasPrefix(targetID, "drama-") {
+		workers = 2
+		go func() {
+			ticket := srv.issueTheaterTicket(targetID, epNum)
+			if ticket == "" {
+				ch <- res{nil, stationError("theater ticket unavailable")}
+				return
+			}
+			gwURL := fmt.Sprintf("%s/stream/station-playback?ticket=%s", baseURL, url.QueryEscape(ticket))
+			p, err := fetchPlan(raceCtx, gwURL)
+			ch <- res{p, err}
+		}()
+	}
+
+	var lastErr error
+	for i := 0; i < workers; i++ {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case r := <-ch:
+			if r.err == nil && r.plan != nil {
+				cancel()
+				return r.plan, nil
+			}
+			lastErr = r.err
+		}
+	}
+	if lastErr == nil {
+		lastErr = stationError("stream resolution failed")
+	}
+	return nil, lastErr
+}
+
+func pickBestTheaterQuality(streams map[string]string) string {
+	for _, pref := range []string{"1080p", "1080P", "720p", "720P", "540p", "480p", "360p", "auto", "自动"} {
+		if _, ok := streams[pref]; ok {
+			return pref
+		}
+	}
+	for k := range streams {
+		return k
+	}
+	return ""
 }

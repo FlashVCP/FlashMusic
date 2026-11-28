@@ -175,6 +175,9 @@ func (a *app) stopVideo() {
 	a.svPlaying = false
 	a.dramaPlaying = false
 	a.videoWebURL = ""
+	if a.dramaMPV != nil {
+		a.dramaMPV.Stop()
+	}
 	vcp.GetLocalStreamServer().CancelPlaybackSession()
 	if a.videoWeb != nil && !a.videoWeb.IsDestroyed() {
 		_ = a.videoWeb.Page().LoadURL("about:blank")

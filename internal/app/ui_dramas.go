@@ -781,14 +781,14 @@ func (a *app) dramaWidescreenTheater(c *ui.Context, drama *vcp.DramaItem, curren
 	ui.Row(c.Key("widescreen-body")).Fill().AlignItems(ui.Start).Gap(18).Children(func() {
 		// Left: 16:9 Stage Area (fills available width, or 100% full-width when expanded)
 		ui.Column(c.Key("ws-left-stage")).Grow(1).Gap(12).Children(func() {
-			// 16:9 Screen Box (严格锁定 16:9 物理黄金比例，带 Cinema Glow 氛围灯光晕)
-			screen := ui.Box(c.Key("screen-16-9")).AspectRatio(16.0/9.0).Radius(12).Clip().
-				Background(ui.Hex("#000")).Border(1, p.hairline).
-				Shadow(0, 0, 72, 16, p.accent.Alpha(0.24)).
-				Shadow(0, 8, 36, 0, p.cardShade)
+			// 16:9 Screen Box (纯净黑底影院舞台，对齐 guoapp 无多余阴影特效)
+			screen := ui.Box(c.Key("screen-16-9")).AspectRatio(16.0/9.0).Radius(8).Clip().
+				Background(ui.Hex("#000")).Border(1, p.hairline)
 
 			screen.Children(func() {
-				if a.dramaPlaying && a.videoWeb != nil {
+				if a.dramaPlaying && a.dramaMPV != nil {
+					a.dramaMPVStage(c, false)
+				} else if a.dramaPlaying && a.videoWeb != nil {
 					ui.WebView(c, a.videoWeb).Fill()
 				} else {
 					// 1. Standby full-bleed cover backdrop (100% 铺满整个 16:9 舞台) - 优先官方封面
@@ -858,14 +858,14 @@ func (a *app) dramaPortraitTheater(c *ui.Context, drama *vcp.DramaItem, currentE
 	ui.Row(c.Key("portrait-body")).Fill().AlignItems(ui.Start).Gap(24).Children(func() {
 		// Left: Centered Phone Stage (Grow(1) 占满剩余舞台，正中呈现精美 9:16 手机画框)
 		ui.Column(c.Key("p-left-stage")).Grow(1).AlignItems(ui.Center).Gap(14).Children(func() {
-			// 9:16 Cinema Glow Phone Frame (暗黑影院竖屏环绕氛围灯光底座)
-			phone := ui.Box(c.Key("phone-frame")).Width(315).Height(560).Radius(18).Clip().
-				Background(ui.Hex("#000")).Border(2, p.accent.Alpha(0.6)).
-				Shadow(0, 0, 80, 20, p.accent.Alpha(0.25)).
-				Shadow(0, 10, 36, 0, p.cardShade)
+			// 9:16 竖屏影院画框 (纯净黑底，对齐 guoapp 无多余光晕阴影)
+			phone := ui.Box(c.Key("phone-frame")).Width(315).Height(560).Radius(12).Clip().
+				Background(ui.Hex("#000")).Border(1, p.hairline)
 
 			phone.Children(func() {
-				if a.dramaPlaying && a.videoWeb != nil {
+				if a.dramaPlaying && a.dramaMPV != nil {
+					a.dramaMPVStage(c, false)
+				} else if a.dramaPlaying && a.videoWeb != nil {
 					ui.WebView(c, a.videoWeb).Fill()
 				} else {
 					coverURL := resolveDramaCoverURL(drama)
@@ -1255,6 +1255,10 @@ func (a *app) playNextDramaEpisode() {
 
 // toggleDramaPlay toggles video play/pause for the active short drama.
 func (a *app) toggleDramaPlay() {
+	if a.dramaPlaying && a.dramaMPV != nil {
+		a.dramaMPV.TogglePause()
+		return
+	}
 	if a.dramaPlaying && a.videoWeb != nil && !a.videoWeb.IsDestroyed() && a.videoWeb.Page() != nil {
 		_, _ = a.videoWeb.Page().Eval(`window.togglePlay && window.togglePlay()`)
 		return
@@ -1312,6 +1316,16 @@ func (a *app) dramaNextEpisode() {
 
 // dramaSeekRel seeks relative seconds forward (+) or backward (-) in the current short drama.
 func (a *app) dramaSeekRel(deltaSec float64) {
+	if a.dramaPlaying && a.dramaMPV != nil {
+		a.dramaMPV.SeekRelative(deltaSec)
+		if deltaSec > 0 {
+			a.toast = fmt.Sprintf("快进 +%d 秒", int(deltaSec))
+		} else {
+			a.toast = fmt.Sprintf("快退 %d 秒", int(-deltaSec))
+		}
+		a.redraw()
+		return
+	}
 	if a.videoWeb != nil && a.videoWeb.Page() != nil {
 		script := fmt.Sprintf(`(function(){
 			var v = document.querySelector('video');
