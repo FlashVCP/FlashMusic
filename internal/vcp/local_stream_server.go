@@ -1659,7 +1659,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
     <video id="v0" autoplay playsinline preload="auto" crossorigin="anonymous" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;opacity:1;transition:opacity 0.14s ease-out;"></video>
     <video id="v1" playsinline preload="auto" crossorigin="anonymous" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:1;opacity:0;pointer-events:none;transition:opacity 0.14s ease-out;"></video>
     <canvas id="hevc-canvas"></canvas>
-    <canvas id="snapshot-canvas" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:10;opacity:0;display:none;transition:opacity 0.2s cubic-bezier(0.16,1,0.3,1);"></canvas>
+    <canvas id="snapshot-canvas" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:10;opacity:0;display:none;filter:brightness(1) blur(0px);transition:opacity 0.2s cubic-bezier(0.16,1,0.3,1),filter 0.16s ease-out;"></canvas>
     <div id="player-controls" class="player-controls">
       <div class="progress-row">
         <div class="progress-bar-wrapper" id="progress-wrapper">
@@ -1723,8 +1723,14 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
           const sctx = snapshotCanvas.getContext('2d');
           if (sctx) {
             sctx.drawImage(srcEl, 0, 0, snapshotCanvas.width, snapshotCanvas.height);
+            snapshotCanvas.style.filter = 'brightness(1) blur(0px)';
             snapshotCanvas.style.opacity = '1';
             snapshotCanvas.style.display = 'block';
+            requestAnimationFrame(() => {
+              if (snapshotCanvas.style.display === 'block' && snapshotCanvas.style.opacity === '1') {
+                snapshotCanvas.style.filter = 'brightness(0.55) blur(6px)';
+              }
+            });
           }
         }
       } catch (_) {}
@@ -1736,8 +1742,9 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
       setTimeout(() => {
         if (snapshotCanvas.style.opacity === '0') {
           snapshotCanvas.style.display = 'none';
+          snapshotCanvas.style.filter = 'brightness(1) blur(0px)';
         }
-      }, 260);
+      }, 220);
     }
 
     function stationStream() {
