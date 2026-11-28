@@ -6,6 +6,7 @@ import (
 	"image"
 	"log"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,10 +18,10 @@ import (
 )
 
 const (
-	mpvMainCacheBytes    int64 = 32 * 1024 * 1024
-	mpvStandbyCacheBytes int64 = 4 * 1024 * 1024
+	mpvMainCacheBytes    int64 = 128 * 1024 * 1024
+	mpvStandbyCacheBytes int64 = 8 * 1024 * 1024
 	mpvMaxRenderDim            = 1920
-	mpvStallDebounce           = 500 * time.Millisecond
+	mpvStallDebounce           = 1000 * time.Millisecond
 )
 
 type mpvSlot struct {
@@ -83,6 +84,7 @@ type dramaMPVPlayer struct {
 	standbyLoading bool
 	standbyFailed  bool
 	standbyCancel  context.CancelFunc
+	hlsProxy       *hlsStreamProxy
 
 	// Direct stream mode callbacks (for cinema long-form / HLS playback)
 	directMode     bool
@@ -110,6 +112,9 @@ func newDramaMPVPlayer(a *app) (*dramaMPVPlayer, error) {
 		speed:           1.0,
 		controlsVisible: true,
 		lastMoveAt:      time.Now(),
+	}
+	if proxy, err := newHLSStreamProxy(); err == nil {
+		p.hlsProxy = proxy
 	}
 	for i := 0; i < 2; i++ {
 		slot, err := p.initSlot(i)
@@ -664,12 +669,27 @@ func (p *dramaMPVPlayer) PlayDirectStream(
 	active.bufMu.Unlock()
 
 	vol, muted, spd := p.volume, p.muted, p.speed
+	hlsProxy := p.hlsProxy
 	p.mu.Unlock()
 
 	p.requestRedraw()
 	go func() {
 		p.mu.Lock()
 		stillValid := !p.closed && p.generation == gen && p.slots[p.activeIdx] == active
+		p.mu.Unlock()
+		if !stillValid {
+			return
+		}
+		finalTarget := playTarget
+		if !isLocal && hlsProxy != nil && strings.Contains(strings.ToLower(playTarget), ".m3u8") {
+			pctx, pcancel := context.WithTimeout(context.Background(), 12*time.Second)
+			if proxied, pErr := hlsProxy.Prepare(pctx, playTarget); pErr == nil && proxied != "" {
+				finalTarget = proxied
+			}
+			pcancel()
+		}
+		p.mu.Lock()
+		stillValid = !p.closed && p.generation == gen && p.slots[p.activeIdx] == active
 		p.mu.Unlock()
 		if !stillValid {
 			return
@@ -684,7 +704,7 @@ func (p *dramaMPVPlayer) PlayDirectStream(
 		} else {
 			_ = active.client.SetPropertyString("start", "none")
 		}
-		if err := active.client.Command("loadfile", playTarget, "replace"); err != nil {
+		if err := active.client.Command("loadfile", finalTarget, "replace"); err != nil {
 			p.mu.Lock()
 			if p.generation == gen {
 				p.loading = false
@@ -1202,6 +1222,10 @@ func (p *dramaMPVPlayer) Close() {
 	}
 	if p.sleepTimer != nil {
 		p.sleepTimer.Stop()
+	}
+	if p.hlsProxy != nil {
+		p.hlsProxy.Close()
+		p.hlsProxy = nil
 	}
 	slots := p.slots
 	p.slots = [2]*mpvSlot{}
