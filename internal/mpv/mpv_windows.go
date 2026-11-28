@@ -295,6 +295,8 @@ func newClient(wid uintptr) (*Client, error) {
 		defaults = append(defaults,
 			[2]string{"vo", "libmpv"},
 			[2]string{"hwdec", "auto-copy"},
+			[2]string{"sws-scaler", "lanczos"},
+			[2]string{"sws-fast", "no"},
 		)
 	}
 	for _, kv := range defaults {

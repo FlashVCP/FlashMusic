@@ -19,7 +19,7 @@ import (
 const (
 	mpvMainCacheBytes    int64 = 32 * 1024 * 1024
 	mpvStandbyCacheBytes int64 = 4 * 1024 * 1024
-	mpvMaxRenderDim            = 1080
+	mpvMaxRenderDim            = 1920
 	mpvStallDebounce           = 500 * time.Millisecond
 )
 
