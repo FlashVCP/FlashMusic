@@ -282,6 +282,8 @@ func newClient(wid uintptr) (*Client, error) {
 		{"demuxer-readahead-secs", "30"},
 		{"network-timeout", "20"},
 		{"hr-seek", "yes"},
+		{"tls-verify", "no"},
+		{"user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"},
 		{"audio-client-name", "FlashMusic"},
 	}
 	if wid != 0 {
