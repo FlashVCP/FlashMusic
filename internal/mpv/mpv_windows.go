@@ -283,6 +283,7 @@ func newClient(wid uintptr) (*Client, error) {
 		{"network-timeout", "20"},
 		{"hr-seek", "yes"},
 		{"tls-verify", "no"},
+		{"demuxer-lavf-o", "seg_max_retry=3,strict=experimental,allowed_extensions=ALL,protocol_whitelist=[http,https,tcp,tls,crypto,data,file]"},
 		{"user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"},
 		{"audio-client-name", "FlashMusic"},
 	}
