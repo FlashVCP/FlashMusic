@@ -131,6 +131,8 @@ func (p *hlsStreamProxy) Prepare(ctx context.Context, rawURL string) (string, er
 		}
 	}
 
+	text = cleanM3U8Ads(baseURL, text)
+
 	var segs []hlsSegment
 	var localM3U8 strings.Builder
 	var curKeyURL string
@@ -370,4 +372,107 @@ func (p *hlsStreamProxy) handleSegment(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "video/mp2t")
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
 	_, _ = w.Write(data)
+}
+
+// cleanM3U8Ads strips short isolated #EXT-X-DISCONTINUITY ad blocks whose host/path or keywords
+// differ from the main movie stream (equivalent to server-side vod_purifier cleanM3u8Content).
+func cleanM3U8Ads(baseURL, text string) string {
+	if !strings.Contains(text, "#EXT-X-DISCONTINUITY") {
+		return text
+	}
+	type chunk struct {
+		lines    []string
+		segCount int
+		duration float64
+		dirKey   string
+		hasAdKW  bool
+	}
+	var chunks []chunk
+	cur := chunk{}
+	flush := func() {
+		if len(cur.lines) > 0 {
+			chunks = append(chunks, cur)
+			cur = chunk{}
+		}
+	}
+	var nextDur float64
+	sc := bufio.NewScanner(strings.NewReader(text))
+	for sc.Scan() {
+		ln := strings.TrimSpace(sc.Text())
+		if ln == "" {
+			continue
+		}
+		if ln == "#EXT-X-DISCONTINUITY" {
+			flush()
+			continue
+		}
+		if strings.HasPrefix(ln, "#EXTINF:") {
+			fmt.Sscanf(strings.TrimPrefix(ln, "#EXTINF:"), "%f", &nextDur)
+			cur.lines = append(cur.lines, ln)
+			continue
+		}
+		if strings.HasPrefix(ln, "#") {
+			cur.lines = append(cur.lines, ln)
+			continue
+		}
+		abs := resolveRelativeURL(baseURL, ln)
+		cur.lines = append(cur.lines, ln)
+		cur.segCount++
+		cur.duration += nextDur
+		nextDur = 0
+		if cur.dirKey == "" {
+			if idx := strings.LastIndex(abs, "/"); idx > 0 {
+				cur.dirKey = abs[:idx]
+			}
+		}
+		low := strings.ToLower(abs)
+		if strings.Contains(low, "/ad/") || strings.Contains(low, "guanggao") ||
+			strings.Contains(low, "casino") || strings.Contains(low, "promo") {
+			cur.hasAdKW = true
+		}
+	}
+	flush()
+
+	if len(chunks) <= 1 {
+		return text
+	}
+
+	// Find dominant directory prefix (the real movie)
+	dirCount := map[string]int{}
+	totalSegs := 0
+	for _, ch := range chunks {
+		totalSegs += ch.segCount
+		if ch.dirKey != "" {
+			dirCount[ch.dirKey] += ch.segCount
+		}
+	}
+	mainDir := ""
+	maxCnt := 0
+	for d, c := range dirCount {
+		if c > maxCnt {
+			maxCnt = c
+			mainDir = d
+		}
+	}
+
+	var out strings.Builder
+	for i, ch := range chunks {
+		isAd := false
+		if ch.segCount > 0 && ch.segCount <= 15 && ch.duration <= 45.0 {
+			if ch.hasAdKW || (ch.segCount*4 < totalSegs && mainDir != "" && ch.dirKey != "" && ch.dirKey != mainDir) {
+				isAd = true
+			}
+		}
+		if isAd {
+			continue
+		}
+		if i > 0 && ch.segCount > 0 {
+			// Keep playlist clean without extra discontinuity markers around stripped ads
+		}
+		for _, l := range ch.lines {
+			out.WriteString(l)
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
 }

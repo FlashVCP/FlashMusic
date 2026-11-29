@@ -69,6 +69,8 @@ type dramaMPVPlayer struct {
 	loadingMsg   string
 	stalled      bool
 	stallTimer   *time.Timer
+	loadWatchdog *time.Timer
+	stallHits    []time.Time
 	errorMsg     string
 	drama        *vcp.DramaItem
 	episodeIndex int
@@ -253,6 +255,7 @@ func (p *dramaMPVPlayer) onSlotLoaded(s *mpvSlot) {
 		p.loading = false
 		p.loadingMsg = ""
 		p.errorMsg = ""
+		p.cancelWatchdogLocked()
 		p.cancelStallLocked()
 		directCb := p.onDirectEvent
 		paused := s.paused
@@ -431,6 +434,27 @@ func (p *dramaMPVPlayer) onSlotProperty(s *mpvSlot, ev mpv.Event) {
 	}
 }
 
+func (p *dramaMPVPlayer) cancelWatchdogLocked() {
+	if p.loadWatchdog != nil {
+		p.loadWatchdog.Stop()
+		p.loadWatchdog = nil
+	}
+}
+
+func (p *dramaMPVPlayer) armLoadWatchdogLocked(gen uint64, tok string, resumeSec float64) {
+	p.cancelWatchdogLocked()
+	p.loadWatchdog = time.AfterFunc(4500*time.Millisecond, func() {
+		p.mu.Lock()
+		if p.closed || p.generation != gen || !p.loading || !p.directMode || p.onDirectEvent == nil {
+			p.mu.Unlock()
+			return
+		}
+		cb := p.onDirectEvent
+		p.mu.Unlock()
+		cb("slow", tok, resumeSec, false, false)
+	})
+}
+
 func (p *dramaMPVPlayer) handleBufferingLocked(buffering bool) {
 	if buffering {
 		if p.stallTimer != nil {
@@ -438,18 +462,45 @@ func (p *dramaMPVPlayer) handleBufferingLocked(buffering bool) {
 		}
 		p.stallTimer = time.AfterFunc(mpvStallDebounce, func() {
 			p.mu.Lock()
-			defer p.mu.Unlock()
 			if p.closed {
+				p.mu.Unlock()
 				return
 			}
 			active := p.slots[p.activeIdx]
 			active.mu.Lock()
 			stillCaching := active.caching
+			isLocal := active.isLocal
+			pos := active.position
+			tok := active.token
 			active.mu.Unlock()
 			if stillCaching && !p.loading {
 				p.stalled = true
+				var triggerSlow bool
+				var cb func(string, string, float64, bool, bool)
+				if p.directMode && !isLocal && p.onDirectEvent != nil && tok != "" {
+					now := time.Now()
+					kept := p.stallHits[:0]
+					for _, t := range p.stallHits {
+						if now.Sub(t) <= 15*time.Second {
+							kept = append(kept, t)
+						}
+					}
+					kept = append(kept, now)
+					p.stallHits = kept
+					if len(p.stallHits) >= 2 {
+						p.stallHits = nil
+						triggerSlow = true
+						cb = p.onDirectEvent
+					}
+				}
+				p.mu.Unlock()
 				p.requestRedraw()
+				if triggerSlow && cb != nil {
+					cb("slow", tok, pos, false, false)
+				}
+				return
 			}
+			p.mu.Unlock()
 		})
 		return
 	}
@@ -647,7 +698,13 @@ func (p *dramaMPVPlayer) PlayDirectStream(
 	p.loading = true
 	p.loadingMsg = "正在缓存"
 	p.errorMsg = ""
+	p.stallHits = nil
 	p.cancelStallLocked()
+	if !paused && !isLocal {
+		p.armLoadWatchdogLocked(gen, token, resumeSec)
+	} else {
+		p.cancelWatchdogLocked()
+	}
 
 	active := p.slots[p.activeIdx]
 	active.mu.Lock()
@@ -757,7 +814,9 @@ func (p *dramaMPVPlayer) PlayEpisode(drama *vcp.DramaItem, epIndex int, resumeSe
 	p.loading = true
 	p.loadingMsg = "正在缓存"
 	p.errorMsg = ""
+	p.stallHits = nil
 	p.cancelStallLocked()
+	p.cancelWatchdogLocked()
 
 	dlKey := fmt.Sprintf("drama_%d_ep%d", drama.ID, epIndex+1)
 	localPath := FindLocalVideo(dlKey)
@@ -926,6 +985,8 @@ func (p *dramaMPVPlayer) Stop() {
 	p.standbyLoading = false
 	p.loading = false
 	p.errorMsg = ""
+	p.stallHits = nil
+	p.cancelWatchdogLocked()
 	p.cancelStallLocked()
 	p.dropStandbyLocked()
 	active := p.slots[p.activeIdx]
@@ -1220,6 +1281,7 @@ func (p *dramaMPVPlayer) Close() {
 	if p.stallTimer != nil {
 		p.stallTimer.Stop()
 	}
+	p.cancelWatchdogLocked()
 	if p.sleepTimer != nil {
 		p.sleepTimer.Stop()
 	}

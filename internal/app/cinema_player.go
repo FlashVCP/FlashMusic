@@ -127,6 +127,24 @@ func (a *app) playCinemaLine(line int) {
 						cs.endpoint != vcp.GetStationEndpoint() || cs.line != line {
 						return
 					}
+					if ev == "slow" {
+						if cs.failed == nil {
+							cs.failed = make(map[int]bool)
+						}
+						cs.failed[cs.line] = true
+						if next := cs.nextLine(); next >= 0 && cs.detail != nil && next < len(cs.detail.Sources) {
+							if pos > 0 {
+								cs.updatePosition(pos)
+							}
+							name := cs.detail.Sources[next].Name
+							if name == "" {
+								name = fmt.Sprintf("线路 %d", next+1)
+							}
+							a.toast = "当前线路较慢，已无缝切换至 " + name
+							a.playCinemaLine(next)
+						}
+						return
+					}
 					report := cinemaReport{Event: ev, Seconds: pos, Ready: ready, Playing: !isPaused}
 					if cs.playback.acceptReport(tok, cs.episode, cs.line, report) {
 						a.handleCinemaReport(report)

@@ -21,25 +21,58 @@ func formatClockSec(sec float64) string {
 	return fmt.Sprintf("%02d:%02d", m, s)
 }
 
+type mpvLineOption struct {
+	Index  int
+	Name   string
+	Active bool
+}
+
+type mpvEpisodeOption struct {
+	Number int
+	Title  string
+	Active bool
+}
+
 type mpvStageOpts struct {
-	keyPrefix    string
-	mini         bool
-	allowPiP     bool
-	isFullscreen bool
-	onPrev       func()
-	onNext       func()
-	onRetry      func(pos float64)
-	onToggleFS   func()
+	keyPrefix       string
+	mini            bool
+	allowPiP        bool
+	isFullscreen    bool
+	lines           []mpvLineOption
+	episodes        []mpvEpisodeOption
+	onSelectLine    func(int)
+	onSelectEpisode func(int)
+	onPrev          func()
+	onNext          func()
+	onRetry         func(pos float64)
+	onToggleFS      func()
 }
 
 func (a *app) dramaMPVStage(c *ui.Context, mini bool) {
+	var eps []mpvEpisodeOption
+	if drama := a.getActiveDrama(); drama != nil {
+		total := dramaEpisodeCount(drama)
+		for i := 0; i < total; i++ {
+			eps = append(eps, mpvEpisodeOption{
+				Number: i,
+				Title:  fmt.Sprintf("第%d集", i+1),
+				Active: i == a.activeEpisodeIndex,
+			})
+		}
+	}
 	a.mpvStage(c, a.dramaMPV, &a.dramaScrub, mpvStageOpts{
 		keyPrefix:    "drama",
 		mini:         mini,
 		allowPiP:     true,
 		isFullscreen: a.win != nil && a.win.IsFullScreen(),
-		onPrev:       a.dramaPrevEpisode,
-		onNext:       a.dramaNextEpisode,
+		episodes:     eps,
+		onSelectEpisode: func(epIdx int) {
+			if drama := a.getActiveDrama(); drama != nil {
+				a.startDramaEpisode(drama, epIdx)
+			}
+		},
+		onPrev: a.dramaPrevEpisode,
+		onNext: a.dramaNextEpisode,
 		onRetry: func(pos float64) {
 			if drama := a.getActiveDrama(); drama != nil {
 				a.playDramaFrom(drama, a.activeEpisodeIndex, pos)
@@ -55,13 +88,43 @@ func (a *app) dramaMPVStage(c *ui.Context, mini bool) {
 }
 
 func (a *app) cinemaMPVStage(c *ui.Context) {
+	s := &a.cinema
+	var lines []mpvLineOption
+	if s.detail != nil {
+		for i, src := range s.detail.Sources {
+			name := src.Name
+			if name == "" {
+				name = fmt.Sprintf("线路 %d", i+1)
+			}
+			lines = append(lines, mpvLineOption{Index: i, Name: name, Active: i == s.line})
+		}
+	}
+	var eps []mpvEpisodeOption
+	for _, ep := range s.episodes() {
+		title := ep.Title
+		if title == "" {
+			title = fmt.Sprintf("第%d集", ep.Number)
+		}
+		eps = append(eps, mpvEpisodeOption{Number: ep.Number, Title: title, Active: ep.Number == s.episode})
+	}
 	a.mpvStage(c, a.cinemaMPV, &a.cinemaScrub, mpvStageOpts{
 		keyPrefix:    "cinema",
 		mini:         false,
 		allowPiP:     false,
-		isFullscreen: a.cinema.fullscreen || (a.win != nil && a.win.IsFullScreen()),
-		onPrev:       func() { a.stepCinemaEpisode(-1) },
-		onNext:       func() { a.stepCinemaEpisode(1) },
+		isFullscreen: s.fullscreen || (a.win != nil && a.win.IsFullScreen()),
+		lines:        lines,
+		episodes:     eps,
+		onSelectLine: func(idx int) {
+			if idx != s.line && s.stream(idx, s.episode) != "" {
+				s.failed = make(map[int]bool)
+				a.playCinemaLine(idx)
+			}
+		},
+		onSelectEpisode: func(epNum int) {
+			a.selectCinemaEpisode(epNum, 0)
+		},
+		onPrev: func() { a.stepCinemaEpisode(-1) },
+		onNext: func() { a.stepCinemaEpisode(1) },
 		onRetry: func(_ float64) {
 			if a.cinema.line >= 0 {
 				a.cinema.failed = make(map[int]bool)
@@ -172,7 +235,69 @@ func (a *app) mpvStage(c *ui.Context, p *dramaMPVPlayer, scrub *scrubState, opts
 			}
 		})
 
-		// 2. Floating Overlay Control Bar (auto-hides when idle in playback, wakes on mouse move)
+		// 2. Floating Overlay Drawer for Lines / Episodes (keeps user in fullscreen seamlessly)
+		if !opts.mini && (snap.openMenu == "lines" || snap.openMenu == "episodes") {
+			drawer := ui.Box(c.Key(opts.keyPrefix+"-mpv-float-drawer")).Absolute().Right(14).Bottom(72).
+				Width(300).MaxHeight(340).Radius(10).Padding(10, 12, 10, 12).
+				Background(ui.RGBA(14, 16, 24, 0.94)).Border(1, ui.RGBA(255, 255, 255, 0.14))
+			drawer.Children(func() {
+				ui.Scroll(c.Key(opts.keyPrefix+"-mpv-float-scroll")).Fill().Children(func() {
+					if snap.openMenu == "lines" {
+						ui.Column(c).Gap(6).Children(func() {
+							ui.Text(c, "切换专线").FontSize(12.5).FontWeight(700).TextColor(white)
+							for _, ln := range opts.lines {
+								line := ln
+								btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-fl-line-%d", opts.keyPrefix, line.Index))).
+									Height(30).PaddingX(10).Radius(6).
+									Background(ternaryColor(line.Active, pal.accent, ui.RGBA(255, 255, 255, 0.08))).
+									AlignItems(ui.Center).FocusRing(false)
+								btn.Children(func() {
+									ui.Text(c, line.Name).FontSize(11.5).MaxLines(1).
+										FontWeight(ternaryWeight(line.Active, 700, 500)).
+										TextColor(ternaryColor(line.Active, pal.onAccent, white))
+								})
+								if btn.Clicked() {
+									p.mu.Lock()
+									p.openMenu = ""
+									p.mu.Unlock()
+									if opts.onSelectLine != nil {
+										opts.onSelectLine(line.Index)
+									}
+								}
+							}
+						})
+					} else {
+						ui.Column(c).Gap(8).Children(func() {
+							ui.Text(c, "快速选集").FontSize(12.5).FontWeight(700).TextColor(white)
+							ui.Grid(c.Key(opts.keyPrefix+"-fl-ep-grid")).Columns(4).GapX(6).GapY(6).Children(func() {
+								for _, ep := range opts.episodes {
+									item := ep
+									btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-fl-ep-%d", opts.keyPrefix, item.Number))).
+										Height(28).Radius(6).
+										Background(ternaryColor(item.Active, pal.accent, ui.RGBA(255, 255, 255, 0.08))).
+										Center().FocusRing(false)
+									btn.Children(func() {
+										ui.Text(c, item.Title).FontSize(11).MaxLines(1).
+											FontWeight(ternaryWeight(item.Active, 700, 500)).
+											TextColor(ternaryColor(item.Active, pal.onAccent, white))
+									})
+									if btn.Clicked() {
+										p.mu.Lock()
+										p.openMenu = ""
+										p.mu.Unlock()
+										if opts.onSelectEpisode != nil {
+											opts.onSelectEpisode(item.Number)
+										}
+									}
+								}
+							})
+						})
+					}
+				})
+			})
+		}
+
+		// 3. Floating Overlay Control Bar (auto-hides when idle in playback, wakes on mouse move)
 		showControls := !opts.mini && (snap.controlsVisible || snap.paused || snap.openMenu != "" || scrub.held)
 		if showControls {
 			a.mpvControlBar(c, p, snap, scrub, opts)
@@ -201,8 +326,8 @@ func (a *app) mpvControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPVSnaps
 	})
 	bar.Children(func() {
 		ui.Column(c).Gap(6).Children(func() {
-			// Inline submenu strip (opens cleanly above toolbar row, never occluded by HWND)
-			if snap.openMenu != "" {
+			// Inline submenu strip (opens cleanly above toolbar row)
+			if snap.openMenu == "speed" || snap.openMenu == "quality" || snap.openMenu == "sleep" {
 				ui.Row(c.Key("mpv-inline-menu")).AlignItems(ui.Center).Justify(ui.End).Gap(6).
 					Padding(2, 0, 4, 0).Children(func() {
 					switch snap.openMenu {
@@ -356,6 +481,40 @@ func (a *app) mpvControlBar(c *ui.Context, p *dramaMPVPlayer, snap dramaMPVSnaps
 				}
 
 				ui.Spacer(c)
+
+				if len(opts.lines) > 1 {
+					lineBtn := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-lines-btn")).Height(26).PaddingX(8).Radius(6).
+						Background(ternaryColor(snap.openMenu == "lines", pal.accent.Alpha(0.24), ui.RGBA(255, 255, 255, 0.08))).
+						Center().FocusRing(false)
+					lineBtn.Children(func() { ui.Text(c, "线路").FontSize(11.5).TextColor(white) })
+					if lineBtn.Clicked() {
+						p.mu.Lock()
+						if p.openMenu == "lines" {
+							p.openMenu = ""
+						} else {
+							p.openMenu = "lines"
+						}
+						p.mu.Unlock()
+						p.requestRedraw()
+					}
+				}
+
+				if len(opts.episodes) > 1 {
+					epBtn := ui.ButtonBase(c.Key(opts.keyPrefix+"-mpv-eps-btn")).Height(26).PaddingX(8).Radius(6).
+						Background(ternaryColor(snap.openMenu == "episodes", pal.accent.Alpha(0.24), ui.RGBA(255, 255, 255, 0.08))).
+						Center().FocusRing(false)
+					epBtn.Children(func() { ui.Text(c, "选集").FontSize(11.5).TextColor(white) })
+					if epBtn.Clicked() {
+						p.mu.Lock()
+						if p.openMenu == "episodes" {
+							p.openMenu = ""
+						} else {
+							p.openMenu = "episodes"
+						}
+						p.mu.Unlock()
+						p.requestRedraw()
+					}
+				}
 
 				qLabel := snap.quality
 				if qLabel == "" {
