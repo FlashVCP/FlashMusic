@@ -783,7 +783,7 @@ func resolveTier3SDKVideoModel(ctx context.Context, client *http.Client, device 
 	return nil, fmt.Errorf("sdk video_model no streams")
 }
 
-// Tier 4: 云端 Station / 边缘节点预热回退 (DePIN / Hong Kong / Cloud Gateway)
+// Tier 4: 云端 Station / 边缘节点预热回退 (调用网关 play-intent，调度内部 Mac1/NK28/Mac2 算力网格)
 func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaID int64, epNum int, vid string) (*StreamResult, error) {
 	metaHost := resolveMetadataHost()
 	if metaHost == "" {
@@ -794,12 +794,32 @@ func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaI
 	}
 	metaHost = strings.TrimRight(metaHost, "/")
 
-	reqURL := fmt.Sprintf("%s/api/v1/scheme-a/resolve?drama_id=%d&ep=%d&vid=%s", metaHost, dramaID, epNum, url.QueryEscape(vid))
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	cloudDramaID := fmt.Sprintf("drama-%d", dramaID)
+	epID := fmt.Sprintf("ep-%d", epNum)
+	if vid != "" {
+		epID = "ep-" + vid
+	}
+	reqURL := fmt.Sprintf("%s/api/v1/station/dramas/%s/episodes/%s/play-intent", metaHost, url.PathEscape(cloudDramaID), url.PathEscape(epID))
+
+	payload := map[string]interface{}{
+		"episodeNumber": epNum,
+		"sourceVideoId": vid,
+		"clientDevice": map[string]interface{}{
+			"platform":      "windows_desktop",
+			"supportsHevc":  true,
+			"preferredCodec": "h264",
+			"supportsCenc":  true,
+		},
+	}
+	payloadBytes, _ := json.Marshal(payload)
+
+	req, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-VCP-Operator-ID", StationOperatorID())
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -811,23 +831,55 @@ func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaI
 		return nil, fmt.Errorf("station gateway HTTP %d", resp.StatusCode)
 	}
 
-	var res SchemeAResolveResponse
-	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+	var envelope struct {
+		Code int `json:"code"`
+		Data struct {
+			PlayURL      string            `json:"playUrl"`
+			L1StreamURL  string            `json:"l1StreamUrl"`
+			TTLSeconds   int64             `json:"ttlSeconds"`
+			ContentKey   string            `json:"contentKeyHex"`
+			SelectedCode string            `json:"selectedCodec"`
+			Quality      string            `json:"quality"`
+			CandidateURLs []string         `json:"candidateUrls"`
+			L1Crypto     *struct {
+				KeyHex string `json:"keyHex"`
+			} `json:"l1Crypto"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 		return nil, err
 	}
-	if res.Code != 0 || (res.PlayURL == "" && len(res.Streams) == 0) {
-		return nil, fmt.Errorf("empty streams from station gateway")
+	if envelope.Code != 0 {
+		return nil, fmt.Errorf("station gateway rejected with code %d", envelope.Code)
 	}
 
-	streams := res.Streams
-	if streams == nil {
-		streams = make(map[string]string)
+	playURL := envelope.Data.PlayURL
+	if playURL == "" {
+		playURL = envelope.Data.L1StreamURL
 	}
-	if streams["1080P"] == "" && res.PlayURL != "" {
-		streams["1080P"] = res.PlayURL
+	if playURL == "" {
+		return nil, fmt.Errorf("empty playable stream url from station gateway")
 	}
 
-	ttl := time.Duration(res.TTLSeconds) * time.Second
+	keyHex := envelope.Data.ContentKey
+	if keyHex == "" && envelope.Data.L1Crypto != nil {
+		keyHex = envelope.Data.L1Crypto.KeyHex
+	}
+
+	quality := envelope.Data.Quality
+	if quality == "" {
+		quality = "1080P"
+	}
+
+	streams := map[string]string{
+		quality: playURL,
+	}
+	backupURLs := make(map[string][]string)
+	if len(envelope.Data.CandidateURLs) > 1 {
+		backupURLs[quality] = envelope.Data.CandidateURLs[1:]
+	}
+
+	ttl := time.Duration(envelope.Data.TTLSeconds) * time.Second
 	if ttl <= 0 {
 		ttl = 2 * time.Hour
 	}
@@ -836,11 +888,12 @@ func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaI
 	return &StreamResult{
 		SeriesID:       seriesIDStr,
 		Episode:        epNum,
-		DefaultQuality: "1080P",
+		DefaultQuality: quality,
 		Streams:        streams,
-		ContentKeyHex:  res.ContentKeyHex,
+		BackupURLs:     backupURLs,
+		ContentKeyHex:  keyHex,
 		ExpireAt:       time.Now().Add(ttl),
-		Source:         "Tier4-StationGateway",
+		Source:         "Tier4-ComputeGridGateway",
 	}, nil
 }
 

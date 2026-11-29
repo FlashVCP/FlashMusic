@@ -1011,6 +1011,27 @@ func (s *LocalStreamServer) handleResolveStream(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// ⚡ 核心解密对齐 (client-tv MediaCrypto)：若流存在 CENC/SpadeA 内容密钥，自动转换为本地 /stream/cenc 透明解密流
+	if streamRes.ContentKeyHex != "" && len(streamRes.Streams) > 0 {
+		wrapped := make(map[string]string, len(streamRes.Streams))
+		for q, rawU := range streamRes.Streams {
+			if strings.HasPrefix(rawU, "http://") || strings.HasPrefix(rawU, "https://") {
+				cencU := fmt.Sprintf("/stream/cenc?url=%s&key=%s", url.QueryEscape(rawU), url.QueryEscape(streamRes.ContentKeyHex))
+				if bus, ok := streamRes.BackupURLs[q]; ok {
+					for _, b := range bus {
+						if b != "" && b != rawU {
+							cencU += "&bu=" + url.QueryEscape(b)
+						}
+					}
+				}
+				wrapped[q] = cencU
+			} else {
+				wrapped[q] = rawU
+			}
+		}
+		streamRes.Streams = wrapped
+	}
+
 	playURL := streamRes.Streams["1080P"]
 	if playURL == "" {
 		playURL = streamRes.Streams["1080p"]

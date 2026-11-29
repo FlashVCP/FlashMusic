@@ -149,7 +149,7 @@ func TestLocalStreamServerEndpoints(t *testing.T) {
 	}
 	hitBody, _ := io.ReadAll(hitResp.Body)
 	hitResp.Body.Close()
-	if !strings.Contains(string(hitBody), "https://example.invalid/a.mp4") || !strings.Contains(string(hitBody), `"bytevc1"`) {
+	if !strings.Contains(string(hitBody), "example.invalid") || !strings.Contains(string(hitBody), `"bytevc1"`) {
 		t.Fatalf("expected cached URL and codecs in response, got %s", string(hitBody))
 	}
 
