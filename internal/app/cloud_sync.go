@@ -91,6 +91,9 @@ func (a *app) ensureLocalIdentityCard() *identity.Identity {
 	a.cloudIdentityMu.Lock()
 	defer a.cloudIdentityMu.Unlock()
 
+	if a.cloudDeviceID == "" {
+		a.cloudDeviceID = resolveDesktopDeviceID()
+	}
 	if a.cloudIdentity != nil {
 		return a.cloudIdentity
 	}
@@ -158,7 +161,14 @@ func (a *app) startEngagementTicker() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
-			cat, mediaID, playing := a.detectActivePlayback()
+			var cat, mediaID string
+			var playing bool
+			done := make(chan struct{})
+			a.post(func() {
+				cat, mediaID, playing = a.detectActivePlayback()
+				close(done)
+			})
+			<-done
 			if !playing {
 				continue
 			}
@@ -487,7 +497,8 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 			}
 		})
 
-		// 身份卡地址卡片
+		ui.Scroll(c.Key("id-modal-scroll")).MaxHeight(560).FillWidth().Gap(12).Children(func() {
+			// 身份卡地址卡片
 		ui.Column(c.Key("id-address-box")).Padding(14, 16, 14, 16).Radius(12).Gap(8).
 			Background(p.bg).Border(1, p.hairline).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
@@ -650,6 +661,11 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 						}
 						a.cloudImportErr = ""
 						a.cloudImportInput = ""
+						a.cloudDevices = nil
+						a.cloudDeviceLimitHit = false
+						a.cloudReferral = cloudReferralDashboard{}
+						a.cloudEngagement = cloudEngagementSummary{}
+						a.cloudInviterStatus = ""
 						a.cloudSyncStatus = "已切换新身份卡，正在拉取云端记录..."
 						a.syncCloudProgressAsync()
 					}
@@ -680,6 +696,7 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 					a.accountOpen = true
 				}
 			}
+		})
 		})
 	})
 }

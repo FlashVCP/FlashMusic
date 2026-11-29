@@ -30,7 +30,7 @@ func (a *app) sidebarUserHeader(c *ui.Context) {
 				a.cover(c, avatarURL, 80, 32, 16)
 				ui.Column(c).Grow(1).Gap(1).Children(func() {
 					ui.Text(c, a.profile.Nickname).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(1)
-					ui.Text(c, "会员特权生效中").FontSize(12).TextColor(ui.Hex("#10b981"))
+					ui.Text(c, "身份卡 · "+a.shortIdentityAddress()).FontSize(11.5).TextColor(ui.Hex("#10b981")).MaxLines(1)
 				})
 				ui.Icon(c, iconDown).Size(12, 12).TextColor(p.faint)
 			} else {
@@ -49,6 +49,12 @@ func (a *app) sidebarUserHeader(c *ui.Context) {
 		a.cloudIdentityOpen = true
 		if a.cloudEngagement.TargetSeconds == 0 {
 			go a.fetchEngagementStatus()
+		}
+		if len(a.cloudDevices) == 0 {
+			go a.registerCurrentDevice()
+		}
+		if a.cloudReferral.ShareCode == "" {
+			go a.fetchReferralDashboard()
 		}
 	}
 }
