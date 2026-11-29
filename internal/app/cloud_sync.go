@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"rsc.io/qr"
 
@@ -743,19 +745,43 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 			ui.TextInputBase(c.Key("id-import-input"), &a.cloudImportInput).
 				Placeholder("粘贴 FVCP-ID1:...、12 词助记词或私钥 Hex").
 				Grow(1).Height(34).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline)
-			if a.cinemaButton(c.Key("id-import-btn"), "导入切换", false).Clicked() {
-				cleanInput := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(a.cloudImportInput), "FVCP-ID1:"))
+			importClicked := a.cinemaButton(c.Key("id-import-btn"), "导入切换", false).Clicked()
+			imageClicked := a.cinemaButton(c.Key("id-import-image-btn"), "导入二维码图片", false).Clicked()
+			if importClicked || imageClicked {
 				var imported *identity.Identity
 				var err error
-				if compactImp, cErr := identity.ImportFromCompactBase64(cleanInput, "FlashVcpCardKey2026"); cErr == nil && compactImp != nil {
-					imported = compactImp
-				} else if len(strings.Fields(cleanInput)) == 1 {
-					imported, err = identity.ImportFromPrivateKeyHex(cleanInput)
+				if imageClicked {
+					home, _ := os.UserHomeDir()
+					paths, dErr := mygo.Dialog.Open(mygo.OpenDialogOptions{
+						Title:       "选择身份卡 PNG 或身份二维码图片",
+						DefaultPath: filepath.Join(home, "Desktop"),
+						ButtonLabel: "打开",
+						Filters: []mygo.FileFilter{
+							{Name: "身份卡/二维码图片", Extensions: []string{"png", "jpg", "jpeg"}},
+						},
+					})
+					if dErr == nil && len(paths) > 0 {
+						rawImg, rErr := os.ReadFile(paths[0])
+						if rErr != nil {
+							a.cloudImportErr = "读取图片失败: " + rErr.Error()
+						} else if imported, err = importIdentityFromImageBytes(rawImg); err != nil {
+							a.cloudImportErr = err.Error()
+						}
+					}
+					if imported == nil {
+						if err == nil {
+							err = errors.New("cancelled")
+						}
+					}
 				} else {
-					imported, err = identity.ImportFromMnemonic(cleanInput, "")
+					imported, err = parseIdentityPayload(a.cloudImportInput)
 				}
 				if err != nil {
-					a.cloudImportErr = "助记词或身份卡格式无效，请检查空格与拼写"
+					if imageClicked {
+						// 取消选择或已写入具体错误，无需覆盖
+					} else {
+						a.cloudImportErr = "助记词或身份卡格式无效，请检查空格与拼写"
+					}
 				} else {
 					_ = identity.SaveToLocalStore(identityStateRoot(), imported)
 					a.cloudIdentity = imported
