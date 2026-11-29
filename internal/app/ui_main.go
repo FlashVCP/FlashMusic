@@ -143,6 +143,7 @@ func (a *app) view(c *ui.Context) {
 		a.dramaFloatingMiniPlayer(c)
 	})
 	a.unifiedLoginModal(c)
+	a.unifiedIdentityModal(c)
 	a.closeAppConfirmModal(c)
 	a.playlistNameDialog(c)
 	a.deletePlaylistDialog(c)

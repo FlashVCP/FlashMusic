@@ -706,6 +706,9 @@ func (a *app) resetCinemaDetail() {
 		s.cancelDetail = nil
 	}
 	s.flushProgress()
+	if s.selected != nil && s.position > 0 {
+		a.pushSingleCloudProgress("cinema", s.selected.ID, s.selected.Title, s.selected.Cover, s.selected.Category, s.episode, s.position, time.Now())
+	}
 	s.token, s.playback = "", cinemaPlaybackBinding{}
 	if a.cinemaMPV != nil {
 		a.cinemaMPV.Stop()

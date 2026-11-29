@@ -129,3 +129,63 @@ func (a *app) dramaLibraryRow(c *ui.Context, scope string, record *dramaLibraryR
 		}
 	})
 }
+
+func (a *app) renderDramaContinueWatchingBar(c *ui.Context) {
+	if a.dramaLibrary.records == nil && a.dramaLibrary.path == "" {
+		a.dramaLibrary = loadDramaLibrary(dramaLibraryPath())
+	}
+	scope := currentDramaScope()
+	records := make([]*dramaLibraryRecord, 0, len(a.dramaLibrary.records))
+	for key, record := range a.dramaLibrary.records {
+		if record != nil && strings.HasPrefix(key, scope+"|") && !record.WatchedAt.IsZero() {
+			records = append(records, record)
+		}
+	}
+	if len(records) == 0 {
+		return
+	}
+	sort.Slice(records, func(i, j int) bool {
+		return records[i].WatchedAt.After(records[j].WatchedAt)
+	})
+	if len(records) > 5 {
+		records = records[:5]
+	}
+	p := a.pal
+	ui.Column(c.Key("drama-continue-bar")).FillWidth().Gap(8).Margin(0, 0, 12, 0).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, iconPlay).Size(15, 15).TextColor(p.accent)
+			ui.Text(c, "继续观看").FontSize(14).FontWeight(700).TextColor(p.text)
+			ui.Text(c, "跨端云同步").FontSize(11).TextColor(p.faint)
+		})
+		ui.Row(c.Key("drama-continue-cards")).Gap(12).Wrap().Children(func() {
+			for _, rec := range records {
+				record := rec
+				drama := record.Drama
+				card := ui.ButtonBase(c.Key(fmt.Sprintf("drama-resume-%d", drama.ID))).Width(220).Padding(8, 10, 8, 10).
+					Radius(10).Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(10).FocusRing(false)
+				if card.Hovered() {
+					card.Background(p.hover)
+				}
+				card.Children(func() {
+					ui.Box(c).Width(42).Height(56).Radius(6).Background(p.cardShade).Clip().Children(func() {
+						if coverURL := resolveDramaCoverURL(&drama); coverURL != "" {
+							a.coverPosterFill(c, coverURL, 6)
+						}
+					})
+					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
+						ui.Text(c, drama.Title).FontSize(12.5).FontWeight(650).TextColor(p.text).MaxLines(1)
+						min, sec := int(record.Second)/60, int(record.Second)%60
+						progress := fmt.Sprintf("看到第 %d 集 · %02d:%02d", record.EpisodeIndex+1, min, sec)
+						if record.Completed {
+							progress = fmt.Sprintf("第 %d 集已看完", record.EpisodeIndex+1)
+						}
+						ui.Text(c, progress).FontSize(11.5).TextColor(p.accent).MaxLines(1)
+					})
+				})
+				if card.Clicked() {
+					a.openDrama(&drama)
+				}
+			}
+		})
+	})
+}

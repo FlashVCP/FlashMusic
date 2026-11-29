@@ -295,6 +295,9 @@ func (a *app) dramasHall(c *ui.Context) {
 			})
 
 			if q.board == "" {
+				if !isFiltered {
+					a.renderDramaContinueWatchingBar(c)
+				}
 				// Tier 3: Genre Pills (热门题材：全部题材 | ⚔️ 战神 | 🚀 逆袭 | 🏙️ 都市 | ❤️ 爱情 | 💡 脑洞 | 🔮 玄幻 | 💎 豪门 | ✨ 奇幻 | 👑 总裁 | ⚙️ 系统 | ⛺ 末世 | 🤣 搞笑)
 				ui.Row(c.Key("genre-pills")).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
 					ui.Text(c, "热门题材:").FontSize(12).FontWeight(600).TextColor(p.muted)

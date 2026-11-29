@@ -164,6 +164,9 @@ func (a *app) consumeDramaProgress(report dramaPlaybackReport) bool {
 	if report.Ended || now.Sub(session.lastSaved) >= 3*time.Second {
 		session.lastSaved = now
 		a.flushDramaLibrary()
+		if session.drama != nil && report.Second > 0 {
+			a.pushSingleCloudProgress("drama", strconv.FormatInt(session.drama.ID, 10), session.drama.Title, resolveDramaCoverURL(session.drama), session.drama.Category, session.episode, report.Second, now)
+		}
 	}
 	return true
 }

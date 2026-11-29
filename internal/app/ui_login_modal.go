@@ -34,21 +34,21 @@ func (a *app) sidebarUserHeader(c *ui.Context) {
 				})
 				ui.Icon(c, iconDown).Size(12, 12).TextColor(p.faint)
 			} else {
-				// Not logged in: default avatar shows software LOGO
+				// Decentralized identity card is silently provisioned on first launch (no phone/email required).
+				a.ensureLocalIdentityCard()
 				a.cover(c, "flashmusic://brand/logo", 80, 32, 16)
 				ui.Column(c).Grow(1).Gap(1).Children(func() {
-					ui.Text(c, "未登录").FontSize(13).FontWeight(600).TextColor(p.text)
-					ui.Text(c, "点击登录 / 注册").FontSize(12).TextColor(p.accent)
+					ui.Text(c, "身份卡 · "+a.shortIdentityAddress()).FontSize(12.5).FontWeight(650).TextColor(p.text).MaxLines(1)
+					ui.Text(c, "已激活 · 云同步 / 备份").FontSize(11.5).TextColor(ui.Hex("#10b981"))
 				})
 				ui.Icon(c, iconForward).Size(12, 12).TextColor(p.faint)
 			}
 		})
 
 	if btn.Clicked() {
-		if a.profile == nil {
-			a.openLogin()
-		} else {
-			a.accountOpen = true
+		a.cloudIdentityOpen = true
+		if a.cloudEngagement.TargetSeconds == 0 {
+			go a.fetchEngagementStatus()
 		}
 	}
 }

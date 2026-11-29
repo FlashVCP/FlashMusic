@@ -17,6 +17,7 @@ import (
 	"netease-music-mygo/internal/player"
 	"netease-music-mygo/internal/source"
 	"netease-music-mygo/internal/vcp"
+	"netease-music-mygo/internal/vcp/identity"
 )
 
 type pageKind int
@@ -347,6 +348,21 @@ type app struct {
 		bookshelfItems         []BookshelfItem // 我的追更书架 (听书+小说跨端持久化)
 		syncingHistory         bool
 
+		// 去中心化统一身份卡 & 跨端云同步状态
+		cloudIdentity       *identity.Identity
+		cloudIdentityMu     sync.Mutex
+		cloudDeviceID       string
+		cloudEngagement     cloudEngagementSummary
+		cloudIdentityOpen   bool
+		cloudShowMnemonic   bool
+		cloudImportInput    string
+		cloudImportErr      string
+		cloudSyncStatus     string
+		cloudSyncBusy       bool
+		engagementAccSec    int
+		engagementLastMedia string
+		engagementLastCat   string
+
 		trackList  ui.ListState
 	// Where the page and the sidebar are scrolled, kept while Now Playing
 	// covers them, unbuilt.
@@ -542,6 +558,7 @@ func Run() error {
 			a.volume = a.settings.Volume
 			a.pl.SetVolume(a.volume)
 			a.loadRecentHistory()
+			go a.bootstrapIdentityAndCloudSync()
 
 				// Default desktop bounds referencing AlgerMusicPlayer (1782x1059 / user reference screenshot 1848x1086)
 				initW, initH := 1782, 1059

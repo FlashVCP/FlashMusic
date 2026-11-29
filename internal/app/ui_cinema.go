@@ -172,6 +172,11 @@ func (a *app) cinemaPage(c *ui.Context) {
 			})
 		}
 
+		// 4.5 继续观看 (本地+云端同步断点续播条)
+		if s.query == "" && s.category != "电视直播" {
+			a.renderCinemaContinueWatchingBar(c)
+		}
+
 		// 5. 错误提示或加载中 (只有在没有任何可用数据/缓存时才显示阻断式全屏报错)
 		if s.catalogErrorPage != 0 && len(s.list) == 0 && len(s.rawPool) == 0 && len(s.liveChannels) == 0 {
 			a.cinemaMessage(c.Key("cinema-catalog-error"), "连接站点片库遇到波动", "立即重试", func() {
@@ -258,6 +263,60 @@ func (a *app) cinemaMessage(c *ui.Context, message, label string, retry func()) 
 }
 
 // cinemaCard renders modern movie/TV poster cards with badges, scores and ranking.
+func (a *app) renderCinemaContinueWatchingBar(c *ui.Context) {
+	records := a.cinema.historyList()
+	if len(records) == 0 {
+		return
+	}
+	if len(records) > 5 {
+		records = records[:5]
+	}
+	p := a.pal
+	ui.Column(c.Key("cinema-continue-bar")).FillWidth().Gap(8).Margin(0, 0, 18, 0).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, iconPlay).Size(15, 15).TextColor(p.accent)
+			ui.Text(c, "继续观看").FontSize(14).FontWeight(700).TextColor(p.text)
+			ui.Text(c, "跨端云同步").FontSize(11).TextColor(p.faint)
+		})
+		ui.Row(c.Key("cinema-continue-cards")).Gap(12).Wrap().Children(func() {
+			for _, rec := range records {
+				item := rec
+				card := ui.ButtonBase(c.Key("cinema-resume-" + item.VodID)).Width(220).Padding(8, 10, 8, 10).
+					Radius(10).Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(10).FocusRing(false)
+				if card.Hovered() {
+					card.Background(p.hover)
+				}
+				card.Children(func() {
+					ui.Box(c).Width(42).Height(56).Radius(6).Background(p.cardShade).Clip().Children(func() {
+						if coverURL := cinemaPosterURL(a.cinema.endpoint, item.Cover); coverURL != "" {
+							a.coverPosterFill(c, coverURL, 6)
+						}
+					})
+					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
+						ui.Text(c, item.Title).FontSize(12.5).FontWeight(650).TextColor(p.text).MaxLines(1)
+						min, sec := int(item.Seconds)/60, int(item.Seconds)%60
+						progress := fmt.Sprintf("第 %d 集 · %02d:%02d", item.Episode, min, sec)
+						if item.Category == "电影" && item.Episode <= 1 {
+							progress = fmt.Sprintf("正片 · %02d:%02d", min, sec)
+						}
+						ui.Text(c, progress).FontSize(11.5).TextColor(p.accent).MaxLines(1)
+					})
+				})
+				if card.Clicked() {
+					a.selectCinema(vcp.VodItem{
+						ID:       item.VodID,
+						Title:    item.Title,
+						Cover:    item.Cover,
+						Category: item.Category,
+						Year:     item.Year,
+						Remarks:  item.Remarks,
+					})
+				}
+			}
+		})
+	})
+}
+
 func (a *app) cinemaCard(c *ui.Context, item vcp.VodItem, rankNum int) {
 	p := a.pal
 	card := ui.ButtonBase(c).Label(item.Title).AlignItems(ui.Stretch).
