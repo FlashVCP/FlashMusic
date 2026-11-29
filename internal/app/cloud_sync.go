@@ -848,7 +848,11 @@ func (a *app) renderIdentityReferralTab(c *ui.Context, p palette) {
 		})
 		ui.Box(c).FillWidth().Height(6).Radius(3).Background(p.cardShade).Children(func() {
 			if pct > 0 {
-				ui.Box(c).Width(pct * 420).Height(6).Radius(3).Background(p.accent)
+				barW := pct * 420
+				if barW < 6 {
+					barW = 6
+				}
+				ui.Box(c).Width(barW).Height(6).Radius(3).Background(p.accent)
 			}
 		})
 		ui.Text(c, "短剧 · 短视频 · 院线影视 · 音乐全品类均计入，免手机/邮箱防刷分").FontSize(11).TextColor(p.muted)
