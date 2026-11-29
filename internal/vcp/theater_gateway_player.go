@@ -267,13 +267,17 @@ func (s *LocalStreamServer) handleTheaterGatewayMedia(w http.ResponseWriter, r *
 }
 
 func (s *LocalStreamServer) issueTheaterTicket(drama string, number int) string {
-	if !stationIdentity(drama) || !strings.HasPrefix(drama, "drama-") || number < 1 {
+	cleanDrama := drama
+	if !strings.HasPrefix(cleanDrama, "drama-") && numericIDRegex.MatchString(cleanDrama) {
+		cleanDrama = "drama-" + cleanDrama
+	}
+	if !stationIdentity(cleanDrama) || !strings.HasPrefix(cleanDrama, "drama-") || number < 1 {
 		return ""
 	}
 	sequence, ctx := s.PlaybackContext()
 	endpoint := GetStationEndpoint()
-	if endpoint != OriginStationOrigin {
-		return ""
+	if endpoint == "" {
+		endpoint = OriginStationOrigin
 	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -281,7 +285,7 @@ func (s *LocalStreamServer) issueTheaterTicket(drama string, number int) string 
 	}
 	attempt := &theaterGatewayAttempt{
 		sequence: sequence, ctx: ctx, ticket: hex.EncodeToString(id[:]),
-		endpoint: endpoint, operator: StationOperatorID(), drama: drama, number: number, done: make(chan struct{}),
+		endpoint: endpoint, operator: StationOperatorID(), drama: cleanDrama, number: number, done: make(chan struct{}),
 	}
 	s.playbackMu.Lock()
 	if s.playbackSeq != sequence || ctx.Err() != nil {
@@ -406,10 +410,14 @@ func ResolveTheaterEpisodeStream(ctx context.Context, drama *DramaItem, episodeI
 		ch <- res{p, err}
 	}()
 
-	if strings.HasPrefix(targetID, "drama-") {
+	gatewayDramaID := targetID
+	if !strings.HasPrefix(gatewayDramaID, "drama-") && numericIDRegex.MatchString(gatewayDramaID) {
+		gatewayDramaID = "drama-" + gatewayDramaID
+	}
+	if strings.HasPrefix(gatewayDramaID, "drama-") {
 		workers = 2
 		go func() {
-			ticket := srv.issueTheaterTicket(targetID, epNum)
+			ticket := srv.issueTheaterTicket(gatewayDramaID, epNum)
 			if ticket == "" {
 				ch <- res{nil, stationError("theater ticket unavailable")}
 				return
@@ -433,6 +441,21 @@ func ResolveTheaterEpisodeStream(ctx context.Context, drama *DramaItem, episodeI
 			lastErr = r.err
 		}
 	}
+
+	// 3. 静默自愈回退重试：若第 1 轮端侧与网格并发抢跑因冷启动/网络毛刺失败，等待 500ms 重试一次本地缓存与网格
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(500 * time.Millisecond):
+	}
+	if plan, err := fetchPlan(ctx, cacheURL); err == nil && plan != nil {
+		return plan, nil
+	}
+	retryURL := fmt.Sprintf("%s/stream/resolve?drama_id=%s&ep=%d", baseURL, url.QueryEscape(targetID), epNum)
+	if plan, err := fetchPlan(ctx, retryURL); err == nil && plan != nil {
+		return plan, nil
+	}
+
 	if lastErr == nil {
 		lastErr = stationError("stream resolution failed")
 	}

@@ -91,7 +91,7 @@ func TestLocalStreamServerEndpoints(t *testing.T) {
 		t.Fatalf("Expected 200 OK, got %d", pResp.StatusCode)
 	}
 	htmlBytes, _ := io.ReadAll(pResp.Body)
-	if !strings.Contains(string(htmlBytes), "HongguoRuleEngine") || !strings.Contains(string(htmlBytes), "video id=\"v\"") {
+	if !strings.Contains(string(htmlBytes), "HongguoRuleEngine") || !strings.Contains(string(htmlBytes), "video id=\"v0\"") {
 		t.Fatal("Theater page missing player elements")
 	}
 	t.Logf("✅ /player/theater verified (%d bytes)", len(htmlBytes))

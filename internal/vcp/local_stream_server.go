@@ -138,6 +138,52 @@ func fetchOfficialEpisodeVIDs(ctx context.Context, seriesID string) ([]string, e
 	return nil, fmt.Errorf("official multi_video_detail failed for %s", seriesID)
 }
 
+func fetchStationGatewayEpisodeVIDs(ctx context.Context, dramaID string) ([]string, error) {
+	gw := GetStationEndpoint()
+	if gw == "" {
+		gw = "https://open.flashvcp.org"
+	}
+	gw = strings.TrimRight(gw, "/")
+	reqURL := fmt.Sprintf("%s/api/v1/station/dramas/drama-%s/episodes", gw, url.PathEscape(dramaID))
+	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := directApiClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("station gateway returned status %d", resp.StatusCode)
+	}
+	var res struct {
+		Code int `json:"code"`
+		Data struct {
+			Episodes []struct {
+				EpisodeNumber int    `json:"episodeNumber"`
+				SourceVideoID string `json:"sourceVideoId"`
+			} `json:"episodes"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil || res.Code != 0 || len(res.Data.Episodes) == 0 {
+		return nil, fmt.Errorf("no episodes from station gateway")
+	}
+	vids := make([]string, len(res.Data.Episodes))
+	hasAny := false
+	for _, ep := range res.Data.Episodes {
+		if ep.EpisodeNumber >= 1 && ep.EpisodeNumber <= len(vids) && ep.SourceVideoID != "" {
+			vids[ep.EpisodeNumber-1] = ep.SourceVideoID
+			hasAny = true
+		}
+	}
+	if !hasAny {
+		return nil, fmt.Errorf("empty vids from gateway episodes")
+	}
+	return vids, nil
+}
+
 // FetchDramaEpisodeVIDsContext queries official site with cancellation support and singleflight deduplication.
 func FetchDramaEpisodeVIDsContext(ctx context.Context, dramaID string) ([]string, error) {
 	if ctx == nil {
@@ -225,28 +271,38 @@ func FetchDramaEpisodeVIDsContext(ctx context.Context, dramaID string) ([]string
 	}
 
 	m := vidListRegex.FindSubmatch(body)
-	if len(m) < 2 {
-		fl.err = fmt.Errorf("vid_list not found in page")
-		return nil, fl.err
-	}
-
-	raw := string(m[1])
-	parts := strings.Split(raw, ",")
-	var vids []string
-	for _, p := range parts {
-		cleaned := strings.Trim(strings.TrimSpace(p), `"`)
-		if cleaned != "" {
-			vids = append(vids, cleaned)
+	if len(m) >= 2 {
+		raw := string(m[1])
+		parts := strings.Split(raw, ",")
+		var vids []string
+		for _, p := range parts {
+			cleaned := strings.Trim(strings.TrimSpace(p), `"`)
+			if cleaned != "" {
+				vids = append(vids, cleaned)
+			}
+		}
+		if len(vids) > 0 {
+			vidListCacheMu.Lock()
+			vidListCache[dramaID] = vids
+			vidListCacheMu.Unlock()
+			fl.vids = vids
+			return vids, nil
 		}
 	}
 
-	if len(vids) > 0 {
+	// 3. Tertiary fallback: Station Gateway episodes directory (第 3 层云端算力/缓存兜底)
+	reqCtx3, cancel3 := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel3()
+	if gwVids, gwErr := fetchStationGatewayEpisodeVIDs(reqCtx3, dramaID); gwErr == nil && len(gwVids) > 0 {
 		vidListCacheMu.Lock()
-		vidListCache[dramaID] = vids
+		vidListCache[dramaID] = gwVids
 		vidListCacheMu.Unlock()
+		fl.vids = gwVids
+		return gwVids, nil
 	}
-	fl.vids = vids
-	return vids, nil
+
+	fl.err = fmt.Errorf("vid_list not found in page or gateway")
+	return nil, fl.err
 }
 
 // GetEpisodeVID returns the target episode's VID (1-based index).

@@ -896,10 +896,28 @@ func (p *dramaMPVPlayer) PlayEpisode(drama *vcp.DramaItem, epIndex int, resumeSe
 		if localPath != "" {
 			playURL = localPath
 		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			resolved, err := vcp.ResolveTheaterEpisodeStream(ctx, drama, epIndex)
-			if err != nil {
+			var resolved *vcp.TheaterStreamPlan
+			var resolveErr error
+			for attempt := 0; attempt <= 2; attempt++ {
+				if attempt > 0 {
+					p.mu.Lock()
+					if p.closed || p.generation != gen || p.slots[p.activeIdx] != active {
+						p.mu.Unlock()
+						return
+					}
+					p.loadingMsg = fmt.Sprintf("线路切换中，正在重试 (%d/2)...", attempt)
+					p.mu.Unlock()
+					p.requestRedraw()
+					time.Sleep(time.Duration(attempt) * 700 * time.Millisecond)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				resolved, resolveErr = vcp.ResolveTheaterEpisodeStream(ctx, drama, epIndex)
+				cancel()
+				if resolveErr == nil && resolved != nil && resolved.URL != "" {
+					break
+				}
+			}
+			if resolveErr != nil || resolved == nil || resolved.URL == "" {
 				p.mu.Lock()
 				if !p.closed && p.generation == gen && p.slots[p.activeIdx] == active {
 					p.loading = false
