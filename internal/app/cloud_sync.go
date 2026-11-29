@@ -504,7 +504,7 @@ func (a *app) pushSingleCloudProgress(mediaType, mediaID, title, cover, category
 	}()
 }
 
-// unifiedIdentityModal renders the decentralized identity card & cloud sync management modal.
+// unifiedIdentityModal renders a sleek 3-tab decentralized identity card & cloud sync modal.
 func (a *app) unifiedIdentityModal(c *ui.Context) {
 	if !a.cloudIdentityOpen {
 		return
@@ -513,14 +513,15 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 	id := a.ensureLocalIdentityCard()
 
 	ui.DialogBase(c.Key("identity-card-modal"), &a.cloudIdentityOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		panel.Width(480).Padding(24, 28, 24, 28).Radius(16).Gap(14).
-			Background(p.card).Border(1, p.hairline).Shadow(0, 20, 50, -10, ui.RGBA(0, 0, 0, 0.4))
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.48))
+		panel.Width(500).Padding(22, 24, 22, 24).Radius(18).Gap(14).
+			Background(p.card).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.35))
 
+		// 1. 顶部标题区
 		ui.Row(c.Key("id-modal-header")).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, "去中心化加密身份卡").FontSize(20).FontWeight(800).TextColor(p.text)
-				ui.Text(c, "免手机号 · 免密码 · 跨设备统一观影资产凭证").FontSize(12).TextColor(p.muted)
+				ui.Text(c, "统一加密身份卡").FontSize(18).FontWeight(700).TextColor(p.text)
+				ui.Text(c, "免手机号 · 免密码 · 跨设备统一观影资产").FontSize(12).TextColor(p.muted)
 			})
 			ui.Spacer(c)
 			closeBtn := ui.ButtonBase(c.Key("id-modal-close")).Size(28, 28).Radius(14).Center().FocusRing(false)
@@ -535,226 +536,324 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 			}
 		})
 
-		ui.Scroll(c.Key("id-modal-scroll")).MaxHeight(560).FillWidth().Gap(12).Children(func() {
-			// 身份卡地址卡片
-		ui.Column(c.Key("id-address-box")).Padding(14, 16, 14, 16).Radius(12).Gap(8).
-			Background(p.bg).Border(1, p.hairline).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "身份卡 ID").FontSize(12).FontWeight(600).TextColor(p.muted)
-				ui.Spacer(c)
-				ui.Box(c).Padding(2, 8, 2, 8).Radius(999).Background(ui.Hex("#10b981").Alpha(0.14)).Children(func() {
-					ui.Text(c, "本地已加密激活").FontSize(11).FontWeight(650).TextColor(ui.Hex("#10b981"))
-				})
-			})
-			addr := "生成中..."
-			if id != nil {
-				addr = id.Address
-			}
-			ui.Text(c, addr).FontSize(12.5).FontWeight(650).TextColor(p.text)
-
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if id != nil {
-					if a.cinemaButton(c.Key("id-copy-addr"), "复制身份卡 ID", false).Clicked() {
-						_ = copyText(id.Address)
-						a.cloudSyncStatus = "已复制身份卡地址"
-					}
-					syncLabel := "立即云同步"
-					if a.cloudSyncBusy {
-						syncLabel = "同步中..."
-					}
-					if a.cinemaButton(c.Key("id-sync-now"), syncLabel, true).Clicked() && !a.cloudSyncBusy {
-						a.syncCloudProgressAsync()
-					}
-					backupLabel := "查看助记词备份"
-					if a.cloudShowMnemonic {
-						backupLabel = "隐藏助记词"
-					}
-					if a.cinemaButton(c.Key("id-toggle-mnemonic"), backupLabel, false).Clicked() {
-						a.cloudShowMnemonic = !a.cloudShowMnemonic
-					}
-					qrLabel := "同步二维码"
-					if a.cloudShowSyncQR {
-						qrLabel = "收起二维码"
-					}
-					if a.cinemaButton(c.Key("id-toggle-sync-qr"), qrLabel, false).Clicked() {
-						a.cloudShowSyncQR = !a.cloudShowSyncQR
-					}
-				}
-			})
-			if a.cloudShowSyncQR && id != nil {
-				if code, err := qr.Encode("FVCP-ID1:"+id.Mnemonic, qr.M); err == nil {
-					ui.Column(c.Key("id-sync-qr-wrap")).AlignItems(ui.Center).Gap(6).Padding(8, 0, 4, 0).Children(func() {
-						ui.Box(c).Size(156, 156).Radius(12).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Center().Children(func() {
-							ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-								Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 10) })
-						})
-						ui.Text(c, "手机端打开「统一身份卡」粘贴或扫码即可秒迁同步").FontSize(11).TextColor(p.faint)
-					})
-				}
-			}
-			if a.cloudSyncStatus != "" {
-				ui.Text(c, a.cloudSyncStatus).FontSize(11.5).TextColor(p.muted)
-			}
-		})
-
-		// 60分钟全品类观影活跃度进度条
-		eng := a.cloudEngagement
-		target := eng.TargetSeconds
-		if target <= 0 {
-			target = 3600
-		}
-		mins := eng.TotalSeconds / 60
-		targetMins := target / 60
-		ui.Column(c.Key("id-engagement-box")).Padding(12, 16, 12, 16).Radius(12).Gap(6).
-			Background(p.bg).Border(1, p.hairline).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "推荐推广有效活跃时长").FontSize(12.5).FontWeight(700).TextColor(p.text)
-				ui.Spacer(c)
-				if eng.Qualified {
-					ui.Text(c, "已满 60 分钟 · 已达标").FontSize(12).FontWeight(700).TextColor(ui.Hex("#10b981"))
-				} else {
-					ui.Textf(c, "已累计 %d / %d 分钟", mins, targetMins).FontSize(12).FontWeight(650).TextColor(p.accent)
-				}
-			})
-			ui.Text(c, "刷短剧、短视频、院线影视、听音乐均计入有效时长，免手机/邮箱防刷分").FontSize(11).TextColor(p.faint)
-		})
-
-		// 已绑定设备列表 (最多 5 台)
+		// 2. 三段式胶囊导航 (身份卡 / 设备 / 推广有礼)
 		maxDevs := a.cloudMaxDevices
 		if maxDevs <= 0 {
 			maxDevs = 5
 		}
-		ui.Column(c.Key("id-devices-box")).Padding(12, 16, 12, 16).Radius(12).Gap(8).
-			Background(p.bg).Border(1, p.hairline).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "已绑定设备").FontSize(12.5).FontWeight(700).TextColor(p.text)
-				ui.Spacer(c)
-				ui.Textf(c, "%d / %d 台", len(a.cloudDevices), maxDevs).FontSize(12).FontWeight(650).TextColor(p.muted)
-			})
-			if a.cloudDeviceLimitHit {
-				ui.Text(c, "设备数已达 5 台上限，请先移除一台旧设备后再同步").FontSize(11.5).TextColor(ui.Hex("#ef4444"))
+		ui.Row(c.Key("id-modal-tabs")).FillWidth().Padding(4).Radius(10).Background(p.bg).Border(1, p.hairline).Gap(4).Children(func() {
+			tabs := []struct {
+				label string
+				idx   int
+			}{
+				{"身份卡", 0},
+				{fmt.Sprintf("设备 (%d/%d)", len(a.cloudDevices), maxDevs), 1},
+				{"推广有礼", 2},
 			}
-			for _, d := range a.cloudDevices {
-				dev := d
-				ui.Row(c.Key("dev-"+dev.DeviceID)).AlignItems(ui.Center).Gap(8).Children(func() {
-					label := dev.DeviceName
-					if label == "" {
-						label = dev.DeviceID
+			for _, tb := range tabs {
+				t := tb
+				active := a.cloudModalTab == t.idx
+				btn := ui.ButtonBase(c.Key(fmt.Sprintf("id-tab-%d", t.idx))).Grow(1).Height(30).Radius(7).Center().FocusRing(false)
+				if active {
+					btn.Background(p.card).Border(1, p.hairline)
+				}
+				btn.Children(func() {
+					col := p.muted
+					w := 500
+					if active {
+						col = p.text
+						w = 600
 					}
-					if dev.DeviceID == a.cloudDeviceID {
-						label += "（本机）"
-					}
-					ui.Text(c, label).FontSize(12).TextColor(p.text).Grow(1).MaxLines(1)
-					ui.Text(c, dev.Platform).FontSize(11).TextColor(p.faint)
-					if dev.DeviceID != a.cloudDeviceID {
-						if a.cinemaButton(c.Key("kick-"+dev.DeviceID), "踢出", false).Clicked() {
-							go a.removeBoundDevice(dev.DeviceID)
-						}
-					}
+					ui.Text(c, t.label).FontSize(12.5).FontWeight(w).TextColor(col)
 				})
+				if btn.Clicked() {
+					a.cloudModalTab = t.idx
+					a.redraw()
+				}
 			}
 		})
 
-		// 推广激励与防作弊看板
-		ref := a.cloudReferral
-		ui.Column(c.Key("id-referral-box")).Padding(12, 16, 12, 16).Radius(12).Gap(8).
-			Background(p.bg).Border(1, p.hairline).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "推广有礼 · T+1 观察结算").FontSize(12.5).FontWeight(700).TextColor(p.text)
+		// 3. 分页内容区
+		switch a.cloudModalTab {
+		case 1:
+			a.renderIdentityDevicesTab(c, p, maxDevs)
+		case 2:
+			a.renderIdentityReferralTab(c, p)
+		default:
+			a.renderIdentityCardTab(c, p, id)
+		}
+	})
+}
+
+func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Identity) {
+	// 深色质感数字身份卡主卡面
+	ui.Column(c.Key("id-hero-card")).FillWidth().Padding(18, 20, 18, 20).Radius(14).Gap(12).
+		Background(ui.Hex("#111827")).Border(1, ui.Hex("#1f2937")).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "FLASHVCP IDENTITY").FontSize(11).FontWeight(600).TextColor(ui.Hex("#9ca3af"))
+			ui.Spacer(c)
+			ui.Box(c).Padding(2, 8, 2, 8).Radius(999).Background(ui.Hex("#10b981").Alpha(0.18)).Children(func() {
+				ui.Text(c, "● 已加密激活").FontSize(11).FontWeight(500).TextColor(ui.Hex("#34d399"))
+			})
+		})
+
+		addr := "正在生成..."
+		if id != nil {
+			addr = id.Address
+		}
+		ui.Text(c, addr).FontSize(13).FontWeight(500).TextColor(ui.Hex("#f9fafb"))
+
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if id != nil {
+				copyBtn := ui.ButtonBase(c.Key("id-copy-addr")).Height(28).PaddingX(10).Radius(7).
+					Background(ui.RGBA(255, 255, 255, 0.10)).Center().FocusRing(false)
+				copyBtn.Children(func() {
+					ui.Text(c, "复制地址").FontSize(11.5).FontWeight(500).TextColor(ui.Hex("#f3f4f6"))
+				})
+				if copyBtn.Clicked() {
+					_ = copyText(id.Address)
+					a.cloudSyncStatus = "已复制身份卡地址"
+				}
+
+				syncLabel := "立即云同步"
+				if a.cloudSyncBusy {
+					syncLabel = "同步中..."
+				}
+				syncBtn := ui.ButtonBase(c.Key("id-sync-now")).Height(28).PaddingX(12).Radius(7).
+					Background(ui.Hex("#10b981")).Center().FocusRing(false)
+				syncBtn.Children(func() {
+					ui.Text(c, syncLabel).FontSize(11.5).FontWeight(600).TextColor(ui.Hex("#ffffff"))
+				})
+				if syncBtn.Clicked() && !a.cloudSyncBusy {
+					a.syncCloudProgressAsync()
+				}
+
 				ui.Spacer(c)
-				if ref.ShareCode != "" {
-					if a.cinemaButton(c.Key("copy-ref-code"), "邀请码: "+ref.ShareCode, false).Clicked() {
-						_ = copyText(ref.ShareCode)
-						a.cloudSyncStatus = "已复制我的推广邀请码 " + ref.ShareCode
+
+				qrLabel := "二维码"
+				if a.cloudShowSyncQR {
+					qrLabel = "收起码"
+				}
+				qrBtn := ui.ButtonBase(c.Key("id-toggle-sync-qr")).Height(28).PaddingX(10).Radius(7).
+					Background(ui.RGBA(255, 255, 255, 0.08)).Center().FocusRing(false)
+				qrBtn.Children(func() {
+					ui.Text(c, qrLabel).FontSize(11.5).TextColor(ui.Hex("#d1d5db"))
+				})
+				if qrBtn.Clicked() {
+					a.cloudShowSyncQR = !a.cloudShowSyncQR
+					if a.cloudShowSyncQR {
+						a.cloudShowMnemonic = false
 					}
 				}
-			})
-			ui.Textf(c, "待达标(Pending): %d  ·  观察期(Verified): %d  ·  已到账奖励: %d 天",
-				ref.PendingCount, ref.VerifiedCount, ref.TotalRewardDays).FontSize(11.5).TextColor(p.muted)
-			if ref.InvitedByCode == "" {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInputBase(c.Key("ref-bind-input"), &a.cloudInviterInput).
-						Placeholder("输入好友邀请码（选填，一机仅限一次）").
-						Grow(1).Height(32).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline)
-					if a.cinemaButton(c.Key("ref-bind-btn"), "绑定邀请码", false).Clicked() {
-						go a.bindReferralCode(a.cloudInviterInput)
-					}
+
+				mnLabel := "助记词"
+				if a.cloudShowMnemonic {
+					mnLabel = "隐藏"
+				}
+				mnBtn := ui.ButtonBase(c.Key("id-toggle-mnemonic")).Height(28).PaddingX(10).Radius(7).
+					Background(ui.RGBA(255, 255, 255, 0.08)).Center().FocusRing(false)
+				mnBtn.Children(func() {
+					ui.Text(c, mnLabel).FontSize(11.5).TextColor(ui.Hex("#d1d5db"))
 				})
-			} else {
-				ui.Textf(c, "已绑定推荐人：%s", ref.InvitedByCode).FontSize(11.5).TextColor(ui.Hex("#10b981"))
-			}
-			if a.cloudInviterStatus != "" {
-				ui.Text(c, a.cloudInviterStatus).FontSize(11.5).TextColor(p.accent)
+				if mnBtn.Clicked() {
+					a.cloudShowMnemonic = !a.cloudShowMnemonic
+					if a.cloudShowMnemonic {
+						a.cloudShowSyncQR = false
+					}
+				}
 			}
 		})
+	})
 
-		// 助记词备份展示
-		if a.cloudShowMnemonic && id != nil {
-			ui.Column(c.Key("id-mnemonic-box")).Padding(12, 14, 12, 14).Radius(10).Gap(6).
-				Background(p.accent.Alpha(0.08)).Border(1, p.accent.Alpha(0.25)).Children(func() {
-				ui.Text(c, "12 词加密恢复助记词（请勿截图外泄，可在其他设备导入同步进度）").FontSize(11.5).FontWeight(650).TextColor(p.accent)
-				ui.Text(c, id.Mnemonic).FontSize(12.5).FontWeight(600).TextColor(p.text)
+	if a.cloudSyncStatus != "" {
+		ui.Text(c, a.cloudSyncStatus).FontSize(11.5).TextColor(p.muted)
+	}
+
+	// 二维码或助记词展开区 (互斥显示，保持紧凑优雅)
+	if a.cloudShowSyncQR && id != nil {
+		if code, err := qr.Encode("FVCP-ID1:"+id.Mnemonic, qr.M); err == nil {
+			ui.Column(c.Key("id-sync-qr-wrap")).FillWidth().Padding(14).Radius(12).Background(p.bg).Border(1, p.hairline).
+				AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Box(c).Size(148, 148).Radius(10).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Center().Children(func() {
+					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+						Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 10) })
+				})
+				ui.Text(c, "手机端打开「统一身份卡」粘贴或扫码即可秒迁同步").FontSize(11.5).TextColor(p.muted)
 			})
 		}
+	} else if a.cloudShowMnemonic && id != nil {
+		ui.Column(c.Key("id-mnemonic-box")).FillWidth().Padding(14, 16, 14, 16).Radius(12).Gap(6).
+			Background(p.accent.Alpha(0.08)).Border(1, p.accent.Alpha(0.25)).Children(func() {
+			ui.Text(c, "12 词加密恢复助记词（请妥善抄录，切勿截图外泄）").FontSize(11.5).FontWeight(600).TextColor(p.accent)
+			ui.Text(c, id.Mnemonic).FontSize(12.5).FontWeight(500).TextColor(p.text)
+		})
+	}
 
-		// 导入恢复已有身份卡
-		ui.Column(c.Key("id-import-box")).Gap(6).Children(func() {
-			ui.Text(c, "在其他设备已有身份卡？输入 12 词助记词即可合并同步进度").FontSize(12).TextColor(p.muted)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.TextInputBase(c.Key("id-import-input"), &a.cloudImportInput).
-					Placeholder("输入 12 个英文助记词（空格分隔）").
-					Grow(1).Height(34).PaddingX(10).Radius(8).Background(p.bg).Border(1, p.hairline)
-				if a.cinemaButton(c.Key("id-import-btn"), "导入并同步", false).Clicked() {
-					cleanMnemonic := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(a.cloudImportInput), "FVCP-ID1:"))
-					imported, err := identity.ImportFromMnemonic(cleanMnemonic, "")
-					if err != nil {
-						a.cloudImportErr = "助记词无效，请检查空格与拼写"
-					} else {
-						_ = identity.SaveToLocalStore(identityStateRoot(), imported)
-						a.cloudIdentity = imported
-						if a.nodeService != nil {
-							a.nodeService.activeIdentity = imported
-							a.nodeService.username = imported.Address
-						}
-						a.cloudImportErr = ""
-						a.cloudImportInput = ""
-						a.cloudDevices = nil
-						a.cloudDeviceLimitHit = false
-						a.cloudReferral = cloudReferralDashboard{}
-						a.cloudEngagement = cloudEngagementSummary{}
-						a.cloudInviterStatus = ""
-						a.cloudSyncStatus = "已切换新身份卡，正在拉取云端记录..."
-						a.syncCloudProgressAsync()
+	// 换机 / 导入已有身份卡
+	ui.Column(c.Key("id-import-box")).FillWidth().Padding(14, 16, 14, 16).Radius(12).Gap(8).
+		Background(p.bg).Border(1, p.hairline).Children(func() {
+		ui.Text(c, "在其他设备已有身份卡？导入即可合并云端进度").FontSize(12).FontWeight(500).TextColor(p.text)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.TextInputBase(c.Key("id-import-input"), &a.cloudImportInput).
+				Placeholder("粘贴 FVCP-ID1:... 或 12 个英文助记词").
+				Grow(1).Height(34).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline)
+			if a.cinemaButton(c.Key("id-import-btn"), "导入切换", false).Clicked() {
+				cleanMnemonic := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(a.cloudImportInput), "FVCP-ID1:"))
+				imported, err := identity.ImportFromMnemonic(cleanMnemonic, "")
+				if err != nil {
+					a.cloudImportErr = "助记词或身份卡格式无效，请检查空格与拼写"
+				} else {
+					_ = identity.SaveToLocalStore(identityStateRoot(), imported)
+					a.cloudIdentity = imported
+					if a.nodeService != nil {
+						a.nodeService.activeIdentity = imported
+						a.nodeService.username = imported.Address
+					}
+					a.cloudImportErr = ""
+					a.cloudImportInput = ""
+					a.cloudDevices = nil
+					a.cloudDeviceLimitHit = false
+					a.cloudReferral = cloudReferralDashboard{}
+					a.cloudEngagement = cloudEngagementSummary{}
+					a.cloudInviterStatus = ""
+					a.cloudSyncStatus = "已切换新身份卡，正在拉取云端记录..."
+					a.syncCloudProgressAsync()
+				}
+			}
+		})
+		if a.cloudImportErr != "" {
+			ui.Text(c, a.cloudImportErr).FontSize(11.5).TextColor(ui.Hex("#ef4444"))
+		}
+	})
+}
+
+func (a *app) renderIdentityDevicesTab(c *ui.Context, p palette, maxDevs int) {
+	ui.Column(c.Key("id-devices-box")).FillWidth().Padding(14, 16, 14, 16).Radius(12).Gap(10).
+		Background(p.bg).Border(1, p.hairline).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "同卡多端设备管理").FontSize(13).FontWeight(600).TextColor(p.text)
+			ui.Spacer(c)
+			ui.Textf(c, "已绑定 %d / %d 台", len(a.cloudDevices), maxDevs).FontSize(12).FontWeight(500).TextColor(p.accent)
+		})
+		if a.cloudDeviceLimitHit {
+			ui.Text(c, "设备数已达 5 台上限，请先踢出旧设备后再同步").FontSize(11.5).TextColor(ui.Hex("#ef4444"))
+		}
+		if len(a.cloudDevices) == 0 {
+			ui.Text(c, "正在同步设备列表...").FontSize(12).TextColor(p.muted)
+		}
+		for _, d := range a.cloudDevices {
+			dev := d
+			ui.Row(c.Key("dev-"+dev.DeviceID)).FillWidth().Padding(10, 12, 10, 12).Radius(8).
+				Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(10).Children(func() {
+				label := dev.DeviceName
+				if label == "" {
+					label = dev.DeviceID
+				}
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.text).MaxLines(1)
+					sub := dev.Platform
+					if dev.DeviceID == a.cloudDeviceID {
+						sub += " · 当前设备"
+					}
+					ui.Text(c, sub).FontSize(11).TextColor(p.muted).MaxLines(1)
+				})
+				if dev.DeviceID == a.cloudDeviceID {
+					ui.Box(c).Padding(2, 8, 2, 8).Radius(999).Background(p.accent.Alpha(0.12)).Children(func() {
+						ui.Text(c, "本机").FontSize(11).FontWeight(500).TextColor(p.accent)
+					})
+				} else {
+					if a.cinemaButton(c.Key("kick-"+dev.DeviceID), "踢出", false).Clicked() {
+						go a.removeBoundDevice(dev.DeviceID)
 					}
 				}
 			})
-			if a.cloudImportErr != "" {
-				ui.Text(c, a.cloudImportErr).FontSize(11.5).TextColor(ui.Hex("#ef4444"))
+		}
+	})
+}
+
+func (a *app) renderIdentityReferralTab(c *ui.Context, p palette) {
+	eng := a.cloudEngagement
+	target := eng.TargetSeconds
+	if target <= 0 {
+		target = 3600
+	}
+	mins := eng.TotalSeconds / 60
+	targetMins := target / 60
+	pct := float32(eng.TotalSeconds) / float32(target)
+	if pct > 1 {
+		pct = 1
+	} else if pct < 0 {
+		pct = 0
+	}
+
+	// 60分钟全品类有效活跃进度条
+	ui.Column(c.Key("id-engagement-box")).FillWidth().Padding(14, 16, 14, 16).Radius(12).Gap(8).
+		Background(p.bg).Border(1, p.hairline).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "有效观影/听歌激活门槛").FontSize(13).FontWeight(600).TextColor(p.text)
+			ui.Spacer(c)
+			if eng.Qualified {
+				ui.Text(c, "已满 60 分钟 · 已达标").FontSize(12).FontWeight(600).TextColor(ui.Hex("#10b981"))
+			} else {
+				ui.Textf(c, "%d / %d 分钟", mins, targetMins).FontSize(12).FontWeight(600).TextColor(p.accent)
 			}
 		})
+		ui.Box(c).FillWidth().Height(6).Radius(3).Background(p.cardShade).Children(func() {
+			if pct > 0 {
+				ui.Box(c).Width(pct * 420).Height(6).Radius(3).Background(p.accent)
+			}
+		})
+		ui.Text(c, "短剧 · 短视频 · 院线影视 · 音乐全品类均计入，免手机/邮箱防刷分").FontSize(11).TextColor(p.muted)
+	})
 
-		// 保留网易云音乐账号入口（仅用于音乐个人歌单）
-		ui.Row(c.Key("id-netease-link")).AlignItems(ui.Center).Padding(6, 0, 0, 0).Children(func() {
-			if a.profile != nil {
-				ui.Textf(c, "音乐账号：%s", a.profile.Nickname).FontSize(12).TextColor(p.muted)
-			} else {
-				ui.Text(c, "如需同步网易云个人歌单，可单独登录音乐账号").FontSize(12).TextColor(p.faint)
-			}
+	// 推广统计与绑定卡片
+	ref := a.cloudReferral
+	ui.Column(c.Key("id-referral-box")).FillWidth().Padding(14, 16, 14, 16).Radius(12).Gap(10).
+		Background(p.bg).Border(1, p.hairline).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "我的推广码（T+1 结算）").FontSize(13).FontWeight(600).TextColor(p.text)
 			ui.Spacer(c)
-			label := "登录网易云"
-			if a.profile != nil {
-				label = "管理音乐账号"
-			}
-			if a.cinemaButton(c.Key("id-open-netease"), label, false).Clicked() {
-				a.cloudIdentityOpen = false
-				if a.profile == nil {
-					a.openLogin()
-				} else {
-					a.accountOpen = true
+			if ref.ShareCode != "" {
+				if a.cinemaButton(c.Key("copy-ref-code"), "复制 "+ref.ShareCode, true).Clicked() {
+					_ = copyText(ref.ShareCode)
+					a.cloudSyncStatus = "已复制我的推广邀请码 " + ref.ShareCode
 				}
 			}
 		})
+
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
+			stats := []struct {
+				label string
+				val   string
+			}{
+				{"待达标", fmt.Sprintf("%d", ref.PendingCount)},
+				{"观察期", fmt.Sprintf("%d", ref.VerifiedCount)},
+				{"已到账", fmt.Sprintf("%d 天", ref.TotalRewardDays)},
+			}
+			for _, st := range stats {
+				s := st
+				ui.Column(c).Grow(1).Padding(10).Radius(8).Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(2).Children(func() {
+					ui.Text(c, s.val).FontSize(15).FontWeight(700).TextColor(p.text)
+					ui.Text(c, s.label).FontSize(11).TextColor(p.muted)
+				})
+			}
 		})
+
+		if ref.InvitedByCode == "" {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.TextInputBase(c.Key("ref-bind-input"), &a.cloudInviterInput).
+					Placeholder("输入好友邀请码（选填，一机仅限一次）").
+					Grow(1).Height(34).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline)
+				if a.cinemaButton(c.Key("ref-bind-btn"), "绑定", false).Clicked() {
+					go a.bindReferralCode(a.cloudInviterInput)
+				}
+			})
+		} else {
+			ui.Textf(c, "已绑定推荐人：%s", ref.InvitedByCode).FontSize(12).TextColor(ui.Hex("#10b981"))
+		}
+		if a.cloudInviterStatus != "" {
+			ui.Text(c, a.cloudInviterStatus).FontSize(11.5).TextColor(p.accent)
+		}
 	})
 }
 

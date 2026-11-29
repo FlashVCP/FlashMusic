@@ -359,6 +359,7 @@ type app struct {
 		cloudDeviceID       string
 		cloudEngagement     cloudEngagementSummary
 		cloudIdentityOpen   bool
+		cloudModalTab       int
 		cloudShowMnemonic   bool
 		cloudShowSyncQR     bool
 		cloudImportInput    string
