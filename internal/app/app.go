@@ -215,6 +215,11 @@ type app struct {
 					dramaWidescreenMode bool      // 默认 true: PC 宽屏影院模式 (16:9 舞台 + 右侧抽屉); false: 9:16 竖屏模式
 					dramaTheaterExpanded bool     // 影院沉浸放大模式 (全宽大舞台，收起右侧选集抽屉)
 					dramaAutoNext       bool      // 自动连播开关 (默认 true)
+					dramaSeasons        []vcp.DramaSeasonItem
+					dramaRelated        []vcp.DramaSeasonItem
+					dramaSeasonsDramaID string
+					dramaSeasonsLoading bool
+					dramaDrawerTab      int       // 0: 正片选集, 1: 系列/推荐
 					dramaLastAdvance    time.Time // 上次自动/手动切集时间戳防抖
 					dramaMiniPiP        bool      // 右下角迷你悬浮画中画 (PiP) 模式 (离开影院时无缝浮窗播放)
 				dramaDrawerScroll   ui.ScrollState

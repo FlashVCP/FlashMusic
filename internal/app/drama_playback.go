@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"netease-music-mygo/internal/vcp"
@@ -50,6 +51,7 @@ func (a *app) openDrama(drama *vcp.DramaItem) {
 	if drama == nil || drama.AwaitingRelease {
 		return
 	}
+	a.loadDramaSeasons(drama)
 	if a.dramaPlaying && a.activeDramaID == drama.ID && a.dramaPlayback.scope == currentDramaScope() {
 		a.activeDramaTab, a.dramaMiniPiP = 1, false
 		a.revealDramaEpisode()
@@ -62,6 +64,40 @@ func (a *app) openDrama(drama *vcp.DramaItem) {
 	}
 	index, second := a.dramaResumePoint(drama)
 	a.playDramaFrom(drama, index, second)
+}
+
+func (a *app) loadDramaSeasons(drama *vcp.DramaItem) {
+	if drama == nil {
+		return
+	}
+	cloudID := strings.TrimSpace(drama.CloudDramaID)
+	if cloudID == "" && drama.ID > 0 {
+		cloudID = "drama-" + strconv.FormatInt(drama.ID, 10)
+	}
+	if cloudID == "" || a.dramaSeasonsDramaID == cloudID {
+		return
+	}
+	a.dramaSeasonsDramaID = cloudID
+	a.dramaSeasons = nil
+	a.dramaRelated = nil
+	a.dramaSeasonsLoading = true
+	title := drama.Title
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		seasons, related, err := vcp.FetchDramaSeasons(ctx, cloudID, title)
+		a.post(func() {
+			if a.dramaSeasonsDramaID != cloudID {
+				return
+			}
+			a.dramaSeasonsLoading = false
+			if err == nil {
+				a.dramaSeasons = seasons
+				a.dramaRelated = related
+			}
+			a.redraw()
+		})
+	}()
 }
 
 func (a *app) dramaResumePoint(drama *vcp.DramaItem) (int, float64) {

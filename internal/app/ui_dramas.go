@@ -911,24 +911,48 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 
 	drawer.Children(func() {
 		ui.Column(c).Fill().Gap(10).Children(func() {
-			// 1. Header: Title + Auto Next Toggle
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Icon(c, iconClapperboard).Size(16, 16).TextColor(p.accent)
-					ui.Text(c, "正片选集").FontSize(14).FontWeight(700).TextColor(p.text)
-					if drama.EpisodeCount > 0 {
-						ui.Text(c, fmt.Sprintf("(共%d集)", drama.EpisodeCount)).FontSize(12).TextColor(p.muted)
+			// 1. Header: Drawer Tabs (正片选集 / 系列推荐) + Auto Next Toggle
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				tabs := []struct {
+					label string
+					idx   int
+				}{
+					{"正片选集", 0},
+					{"系列剧", 1},
+				}
+				for _, tb := range tabs {
+					t := tb
+					active := a.dramaDrawerTab == t.idx
+					tBtn := ui.ButtonBase(c.Key(fmt.Sprintf("drawer-tab-%d", t.idx))).Height(26).PaddingX(10).Radius(8).
+						Center().FocusRing(false)
+					if active {
+						tBtn.Background(p.accent.Alpha(0.14)).Border(1, p.accent.Alpha(0.35))
+					} else {
+						tBtn.Background(p.bg).Border(1, p.hairline)
 					}
-				})
+					tBtn.Children(func() {
+						col := p.muted
+						w := 500
+						if active {
+							col = p.accent
+							w = 600
+						}
+						ui.Text(c, t.label).FontSize(12.5).FontWeight(w).TextColor(col)
+					})
+					if tBtn.Clicked() {
+						a.dramaDrawerTab = t.idx
+						a.redraw()
+					}
+				}
 				ui.Spacer(c)
 
 				// Auto Next Toggle
-				autoLabel := "⚡ 自动连播 开"
+				autoLabel := "⚡ 连播 开"
 				autoBg := p.accent.Alpha(0.12)
 				autoBorder := p.accent.Alpha(0.3)
 				autoText := p.accent
 				if !a.dramaAutoNext {
-					autoLabel = "⚪ 自动连播 关"
+					autoLabel = "连播 关"
 					autoBg = p.bg
 					autoBorder = p.hairline
 					autoText = p.faint
@@ -936,12 +960,47 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 				autoBtn := ui.ButtonBase(c.Key("toggle-auto-next")).Height(24).PaddingX(8).Radius(12).
 					Background(autoBg).Border(1, autoBorder).Center().FocusRing(false)
 				autoBtn.Children(func() {
-					ui.Text(c, autoLabel).FontSize(12).FontWeight(600).TextColor(autoText)
+					ui.Text(c, autoLabel).FontSize(11.5).FontWeight(500).TextColor(autoText)
 				})
 				if autoBtn.Clicked() {
 					a.dramaAutoNext = !a.dramaAutoNext
 				}
 			})
+
+			// 1.5 同系列多季快速切换胶囊条 (有多个季/部时常驻展示)
+			if len(a.dramaSeasons) > 1 {
+				ui.Row(c.Key("drawer-seasons-strip")).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+					for idx, sn := range a.dramaSeasons {
+						season := sn
+						label := season.SeasonLabel
+						if label == "" {
+							label = fmt.Sprintf("第%d部", idx+1)
+						}
+						sBtn := ui.ButtonBase(c.Key("season-pill-"+season.CloudDramaID)).Height(24).PaddingX(8).Radius(6).
+							Center().FocusRing(false)
+						if season.IsCurrent {
+							sBtn.Background(p.accent).TextColor(p.onAccent)
+						} else {
+							sBtn.Background(p.bg).Border(1, p.hairline).TextColor(p.text)
+							if sBtn.Hovered() {
+								sBtn.Background(p.hover)
+							}
+						}
+						sBtn.Children(func() {
+							ui.Text(c, label).FontSize(11.5).FontWeight(500)
+						})
+						if sBtn.Clicked() && !season.IsCurrent {
+							a.dramaDrawerTab = 0
+							a.openDrama(season.ToDramaItem())
+						}
+					}
+				})
+			}
+
+			if a.dramaDrawerTab == 1 {
+				a.renderDramaSeriesDrawer(c, p)
+				return
+			}
 
 			// 2. Single-Row Sliding Pagination Bar (大容量 80 集一组大分页)
 			const pageSize = dramaEpisodeRangeSize
@@ -1114,6 +1173,85 @@ func (a *app) dramaEpisodeDrawer(c *ui.Context, drama *vcp.DramaItem, currentEpN
 			})
 		})
 	})
+}
+
+func (a *app) renderDramaSeriesDrawer(c *ui.Context, p palette) {
+	if a.dramaSeasonsLoading && len(a.dramaSeasons) == 0 && len(a.dramaRelated) == 0 {
+		ui.Column(c.Key("series-loading")).Grow(1).Center().Children(func() {
+			ui.Text(c, "正在加载系列剧与同题材推荐...").FontSize(12).TextColor(p.muted)
+		})
+		return
+	}
+	if len(a.dramaSeasons) == 0 && len(a.dramaRelated) == 0 {
+		ui.Column(c.Key("series-empty")).Grow(1).Center().Children(func() {
+			ui.Text(c, "暂无同系列或相关剧集").FontSize(12).TextColor(p.faint)
+		})
+		return
+	}
+	ui.Scroll(c.Key("series-drawer-scroll")).Grow(1).Gap(10).Children(func() {
+		if len(a.dramaSeasons) > 0 {
+			ui.Text(c, fmt.Sprintf("全系列选部 (%d)", len(a.dramaSeasons))).FontSize(12).FontWeight(600).TextColor(p.muted)
+			for idx, sn := range a.dramaSeasons {
+				a.renderDramaSeasonRow(c, p, "season", idx, sn)
+			}
+		}
+		if len(a.dramaRelated) > 0 {
+			ui.Text(c, "同类热剧推荐").FontSize(12).FontWeight(600).TextColor(p.muted).Margin(6, 0, 0, 0)
+			for idx, rel := range a.dramaRelated {
+				a.renderDramaSeasonRow(c, p, "related", idx, rel)
+			}
+		}
+	})
+}
+
+func (a *app) renderDramaSeasonRow(c *ui.Context, p palette, kind string, idx int, item vcp.DramaSeasonItem) {
+	row := ui.ButtonBase(c.Key(fmt.Sprintf("%s-row-%d-%s", kind, idx, item.CloudDramaID))).
+		FillWidth().Padding(8, 10, 8, 10).Radius(8).Gap(10).AlignItems(ui.Center).FocusRing(false)
+	if item.IsCurrent {
+		row.Background(p.accent.Alpha(0.12)).Border(1, p.accent.Alpha(0.35))
+	} else {
+		row.Background(p.bg).Border(1, p.hairline)
+		if row.Hovered() {
+			row.Background(p.hover)
+		}
+	}
+	row.Children(func() {
+		ui.Box(c).Width(40).Height(54).Radius(5).Background(p.cardShade).Clip().Children(func() {
+			if item.CoverURL != "" {
+				a.coverPosterFill(c, item.CoverURL, 5)
+			}
+		})
+		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
+			titleCol := p.text
+			if item.IsCurrent {
+				titleCol = p.accent
+			}
+			ui.Text(c, item.Title).FontSize(12.5).FontWeight(600).TextColor(titleCol).MaxLines(1)
+			meta := ""
+			if item.SeasonLabel != "" {
+				meta = item.SeasonLabel
+			}
+			if item.TotalEpisodes > 0 {
+				if meta != "" {
+					meta += " · "
+				}
+				meta += fmt.Sprintf("共%d集", item.TotalEpisodes)
+			}
+			if item.HeatText != "" {
+				if meta != "" {
+					meta += " · "
+				}
+				meta += item.HeatText
+			}
+			if meta != "" {
+				ui.Text(c, meta).FontSize(11).TextColor(p.muted).MaxLines(1)
+			}
+		})
+	})
+	if row.Clicked() && !item.IsCurrent {
+		a.dramaDrawerTab = 0
+		a.openDrama(item.ToDramaItem())
+	}
 }
 
 func formatViews(count int64) string {
