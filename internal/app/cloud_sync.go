@@ -9,13 +9,16 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"rsc.io/qr"
 
 	"netease-music-mygo/internal/vcp"
 	"netease-music-mygo/internal/vcp/identity"
@@ -77,6 +80,41 @@ func resolveDesktopDeviceID() string {
 	host, _ := os.Hostname()
 	h := sha256.Sum256([]byte("flashmusic-win-" + strings.TrimSpace(host)))
 	return "win-" + hex.EncodeToString(h[:8])
+}
+
+var (
+	desktopHWOnce        sync.Once
+	desktopHWFingerprint string
+	desktopIsEmulator    bool
+)
+
+func resolveDesktopHardwareFingerprint() (string, bool) {
+	desktopHWOnce.Do(func() {
+		host, _ := os.Hostname()
+		guid := ""
+		if runtime.GOOS == "windows" {
+			if out, err := exec.Command("reg", "query", `HKLM\SOFTWARE\Microsoft\Cryptography`, "/v", "MachineGuid").Output(); err == nil {
+				for _, line := range strings.Split(string(out), "\n") {
+					if strings.Contains(line, "MachineGuid") {
+						fields := strings.Fields(line)
+						if len(fields) > 0 {
+							guid = strings.TrimSpace(fields[len(fields)-1])
+						}
+					}
+				}
+			}
+			if out, err := exec.Command("wmic", "computersystem", "get", "model,manufacturer").Output(); err == nil {
+				low := strings.ToLower(string(out))
+				if strings.Contains(low, "vmware") || strings.Contains(low, "virtualbox") || strings.Contains(low, "qemu") || strings.Contains(low, "vbox") {
+					desktopIsEmulator = true
+				}
+			}
+		}
+		raw := "hw-win:" + guid + ":" + strings.TrimSpace(host)
+		h := sha256.Sum256([]byte(raw))
+		desktopHWFingerprint = "hw-win-" + hex.EncodeToString(h[:12])
+	})
+	return desktopHWFingerprint, desktopIsEmulator
 }
 
 func (a *app) cloudGatewayBaseURL() string {
@@ -534,8 +572,26 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 					if a.cinemaButton(c.Key("id-toggle-mnemonic"), backupLabel, false).Clicked() {
 						a.cloudShowMnemonic = !a.cloudShowMnemonic
 					}
+					qrLabel := "同步二维码"
+					if a.cloudShowSyncQR {
+						qrLabel = "收起二维码"
+					}
+					if a.cinemaButton(c.Key("id-toggle-sync-qr"), qrLabel, false).Clicked() {
+						a.cloudShowSyncQR = !a.cloudShowSyncQR
+					}
 				}
 			})
+			if a.cloudShowSyncQR && id != nil {
+				if code, err := qr.Encode("FVCP-ID1:"+id.Mnemonic, qr.M); err == nil {
+					ui.Column(c.Key("id-sync-qr-wrap")).AlignItems(ui.Center).Gap(6).Padding(8, 0, 4, 0).Children(func() {
+						ui.Box(c).Size(156, 156).Radius(12).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Center().Children(func() {
+							ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+								Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 10) })
+						})
+						ui.Text(c, "手机端打开「统一身份卡」粘贴或扫码即可秒迁同步").FontSize(11).TextColor(p.faint)
+					})
+				}
+			}
 			if a.cloudSyncStatus != "" {
 				ui.Text(c, a.cloudSyncStatus).FontSize(11.5).TextColor(p.muted)
 			}
@@ -649,7 +705,8 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 					Placeholder("输入 12 个英文助记词（空格分隔）").
 					Grow(1).Height(34).PaddingX(10).Radius(8).Background(p.bg).Border(1, p.hairline)
 				if a.cinemaButton(c.Key("id-import-btn"), "导入并同步", false).Clicked() {
-					imported, err := identity.ImportFromMnemonic(a.cloudImportInput, "")
+					cleanMnemonic := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(a.cloudImportInput), "FVCP-ID1:"))
+					imported, err := identity.ImportFromMnemonic(cleanMnemonic, "")
 					if err != nil {
 						a.cloudImportErr = "助记词无效，请检查空格与拼写"
 					} else {
@@ -789,10 +846,13 @@ func (a *app) bindReferralCode(code string) {
 	if id == nil || clean == "" {
 		return
 	}
+	hwFP, isEmu := resolveDesktopHardwareFingerprint()
 	payload := map[string]any{
-		"identityId":  id.Address,
-		"deviceId":    a.cloudDeviceID,
-		"inviterCode": clean,
+		"identityId":        id.Address,
+		"deviceId":          a.cloudDeviceID,
+		"deviceFingerprint": hwFP,
+		"isEmulator":        isEmu,
+		"inviterCode":       clean,
 	}
 	raw, _ := json.Marshal(payload)
 	client := &http.Client{Timeout: 8 * time.Second}

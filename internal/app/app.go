@@ -355,6 +355,7 @@ type app struct {
 		cloudEngagement     cloudEngagementSummary
 		cloudIdentityOpen   bool
 		cloudShowMnemonic   bool
+		cloudShowSyncQR     bool
 		cloudImportInput    string
 		cloudImportErr      string
 		cloudSyncStatus     string
