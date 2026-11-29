@@ -22,7 +22,20 @@ const (
 	mpvStandbyCacheBytes int64 = 8 * 1024 * 1024
 	mpvMaxRenderDim            = 1920
 	mpvStallDebounce           = 1000 * time.Millisecond
+	mpvAutoRetryMax            = 2
 )
+
+// redactURLForLog 仅保留协议与主机名，避免把令牌/签名写进日志。
+func redactURLForLog(raw string) string {
+	if i := strings.Index(raw, "://"); i >= 0 {
+		rest := raw[i+3:]
+		if j := strings.IndexAny(rest, "/?"); j >= 0 {
+			rest = rest[:j]
+		}
+		return raw[:i+3] + rest
+	}
+	return "(local-or-unknown)"
+}
 
 type mpvSlot struct {
 	id         int
@@ -81,6 +94,10 @@ type dramaMPVPlayer struct {
 	sleepTimer   *time.Timer
 	sleepEndEp   bool
 	sleepLabel   string
+
+	// 加载失败自动重试：同一集最多 mpvAutoRetryMax 次，成功加载后清零
+	autoRetryEp int
+	autoRetryN  int
 
 	// Standby preloading state
 	standbyLoading bool
@@ -255,6 +272,7 @@ func (p *dramaMPVPlayer) onSlotLoaded(s *mpvSlot) {
 		p.loading = false
 		p.loadingMsg = ""
 		p.errorMsg = ""
+		p.autoRetryN = 0
 		p.cancelWatchdogLocked()
 		p.cancelStallLocked()
 		directCb := p.onDirectEvent
@@ -305,9 +323,40 @@ func (p *dramaMPVPlayer) onSlotEndFile(s *mpvSlot, reason mpv.EndFileReason, cod
 	s.mu.Unlock()
 
 	if reason == mpv.EndFileError {
+		s.mu.Lock()
+		failURL := s.url
+		isLocal := s.isLocal
+		failPos := s.position
+		s.mu.Unlock()
+		log.Printf("[drama-mpv] end-file error code=%d ep=%d local=%v url=%s", code, ep, isLocal, redactURLForLog(failURL))
+
 		p.mu.Lock()
-		p.loading = false
 		p.cancelStallLocked()
+		if p.autoRetryEp != ep {
+			p.autoRetryEp = ep
+			p.autoRetryN = 0
+		}
+		if directCb == nil && !isLocal && drama != nil && p.autoRetryN < mpvAutoRetryMax {
+			p.autoRetryN++
+			attempt := p.autoRetryN
+			gen := p.generation
+			p.loading = true
+			p.loadingMsg = fmt.Sprintf("网络波动，正在重试 (%d/%d)", attempt, mpvAutoRetryMax)
+			p.errorMsg = ""
+			p.mu.Unlock()
+			p.requestRedraw()
+			time.AfterFunc(time.Duration(attempt)*700*time.Millisecond, func() {
+				p.mu.Lock()
+				stale := p.closed || p.generation != gen
+				p.mu.Unlock()
+				if stale {
+					return
+				}
+				p.PlayEpisode(drama, ep, failPos, tok)
+			})
+			return
+		}
+		p.loading = false
 		p.errorMsg = fmt.Sprintf("视频播放失败 (code %d)", code)
 		p.mu.Unlock()
 		if directCb != nil && tok != "" {
