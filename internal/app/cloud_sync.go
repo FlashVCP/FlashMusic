@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +44,23 @@ type cloudEngagementSummary struct {
 	ProgressPct      float64        `json:"progressPct"`
 	Qualified        bool           `json:"qualified"`
 	ByCategory       map[string]int `json:"byCategory"`
+}
+
+type cloudBoundDevice struct {
+	DeviceID   string `json:"deviceId"`
+	DeviceName string `json:"deviceName"`
+	Platform   string `json:"platform"`
+	BoundAt    int64  `json:"boundAt"`
+	LastSeenAt int64  `json:"lastSeenAt"`
+}
+
+type cloudReferralDashboard struct {
+	ShareCode       string `json:"shareCode"`
+	InvitedByCode   string `json:"invitedByCode"`
+	PendingCount    int    `json:"pendingCount"`
+	VerifiedCount   int    `json:"verifiedCount"`
+	ReleasedCount   int    `json:"releasedCount"`
+	TotalRewardDays int    `json:"totalRewardDays"`
 }
 
 func identityStateRoot() string {
@@ -245,6 +263,8 @@ func (a *app) syncCloudProgressAsync() {
 		})
 
 		a.fetchEngagementStatus()
+		a.registerCurrentDevice()
+		a.fetchReferralDashboard()
 
 		var localItems []cloudProgressItem
 		done := make(chan struct{})
@@ -532,6 +552,75 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 			ui.Text(c, "刷短剧、短视频、院线影视、听音乐均计入有效时长，免手机/邮箱防刷分").FontSize(11).TextColor(p.faint)
 		})
 
+		// 已绑定设备列表 (最多 5 台)
+		maxDevs := a.cloudMaxDevices
+		if maxDevs <= 0 {
+			maxDevs = 5
+		}
+		ui.Column(c.Key("id-devices-box")).Padding(12, 16, 12, 16).Radius(12).Gap(8).
+			Background(p.bg).Border(1, p.hairline).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "已绑定设备").FontSize(12.5).FontWeight(700).TextColor(p.text)
+				ui.Spacer(c)
+				ui.Textf(c, "%d / %d 台", len(a.cloudDevices), maxDevs).FontSize(12).FontWeight(650).TextColor(p.muted)
+			})
+			if a.cloudDeviceLimitHit {
+				ui.Text(c, "设备数已达 5 台上限，请先移除一台旧设备后再同步").FontSize(11.5).TextColor(ui.Hex("#ef4444"))
+			}
+			for _, d := range a.cloudDevices {
+				dev := d
+				ui.Row(c.Key("dev-"+dev.DeviceID)).AlignItems(ui.Center).Gap(8).Children(func() {
+					label := dev.DeviceName
+					if label == "" {
+						label = dev.DeviceID
+					}
+					if dev.DeviceID == a.cloudDeviceID {
+						label += "（本机）"
+					}
+					ui.Text(c, label).FontSize(12).TextColor(p.text).Grow(1).MaxLines(1)
+					ui.Text(c, dev.Platform).FontSize(11).TextColor(p.faint)
+					if dev.DeviceID != a.cloudDeviceID {
+						if a.cinemaButton(c.Key("kick-"+dev.DeviceID), "踢出", false).Clicked() {
+							go a.removeBoundDevice(dev.DeviceID)
+						}
+					}
+				})
+			}
+		})
+
+		// 推广激励与防作弊看板
+		ref := a.cloudReferral
+		ui.Column(c.Key("id-referral-box")).Padding(12, 16, 12, 16).Radius(12).Gap(8).
+			Background(p.bg).Border(1, p.hairline).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "推广有礼 · T+1 观察结算").FontSize(12.5).FontWeight(700).TextColor(p.text)
+				ui.Spacer(c)
+				if ref.ShareCode != "" {
+					if a.cinemaButton(c.Key("copy-ref-code"), "邀请码: "+ref.ShareCode, false).Clicked() {
+						_ = copyText(ref.ShareCode)
+						a.cloudSyncStatus = "已复制我的推广邀请码 " + ref.ShareCode
+					}
+				}
+			})
+			ui.Textf(c, "待达标(Pending): %d  ·  观察期(Verified): %d  ·  已到账奖励: %d 天",
+				ref.PendingCount, ref.VerifiedCount, ref.TotalRewardDays).FontSize(11.5).TextColor(p.muted)
+			if ref.InvitedByCode == "" {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.TextInputBase(c.Key("ref-bind-input"), &a.cloudInviterInput).
+						Placeholder("输入好友邀请码（选填，一机仅限一次）").
+						Grow(1).Height(32).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline)
+					if a.cinemaButton(c.Key("ref-bind-btn"), "绑定邀请码", false).Clicked() {
+						go a.bindReferralCode(a.cloudInviterInput)
+					}
+				})
+			} else {
+				ui.Textf(c, "已绑定推荐人：%s", ref.InvitedByCode).FontSize(11.5).TextColor(ui.Hex("#10b981"))
+			}
+			if a.cloudInviterStatus != "" {
+				ui.Text(c, a.cloudInviterStatus).FontSize(11.5).TextColor(p.accent)
+			}
+		})
+
 		// 助记词备份展示
 		if a.cloudShowMnemonic && id != nil {
 			ui.Column(c.Key("id-mnemonic-box")).Padding(12, 14, 12, 14).Radius(10).Gap(6).
@@ -593,4 +682,123 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 			}
 		})
 	})
+}
+
+func (a *app) registerCurrentDevice() {
+	id := a.ensureLocalIdentityCard()
+	if id == nil {
+		return
+	}
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "FlashMusic Desktop"
+	}
+	payload := map[string]any{
+		"identityId": id.Address,
+		"deviceId":   a.cloudDeviceID,
+		"deviceName": host,
+		"platform":   runtime.GOOS,
+	}
+	raw, _ := json.Marshal(payload)
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Post(a.cloudGatewayBaseURL()+"/api/v1/user/devices/register", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	var parsed struct {
+		Code int `json:"code"`
+		Data struct {
+			MaxDevices int                `json:"maxDevices"`
+			Devices    []cloudBoundDevice `json:"devices"`
+		} `json:"data"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&parsed) == nil {
+		a.post(func() {
+			a.cloudMaxDevices = parsed.Data.MaxDevices
+			a.cloudDevices = parsed.Data.Devices
+			a.cloudDeviceLimitHit = parsed.Code == 409
+			a.redraw()
+		})
+	}
+}
+
+func (a *app) removeBoundDevice(targetDeviceID string) {
+	id := a.ensureLocalIdentityCard()
+	if id == nil || targetDeviceID == "" {
+		return
+	}
+	payload := map[string]any{
+		"identityId":     id.Address,
+		"targetDeviceId": targetDeviceID,
+	}
+	raw, _ := json.Marshal(payload)
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Post(a.cloudGatewayBaseURL()+"/api/v1/user/devices/remove", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	a.registerCurrentDevice()
+}
+
+func (a *app) fetchReferralDashboard() {
+	id := a.ensureLocalIdentityCard()
+	if id == nil {
+		return
+	}
+	u := fmt.Sprintf("%s/api/v1/user/referral/dashboard?identityId=%s", a.cloudGatewayBaseURL(), url.QueryEscape(id.Address))
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Get(u)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	var parsed struct {
+		Code int                    `json:"code"`
+		Data cloudReferralDashboard `json:"data"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&parsed) == nil && parsed.Code == 0 {
+		a.post(func() {
+			a.cloudReferral = parsed.Data
+			a.redraw()
+		})
+	}
+}
+
+func (a *app) bindReferralCode(code string) {
+	id := a.ensureLocalIdentityCard()
+	clean := strings.TrimSpace(code)
+	if id == nil || clean == "" {
+		return
+	}
+	payload := map[string]any{
+		"identityId":  id.Address,
+		"deviceId":    a.cloudDeviceID,
+		"inviterCode": clean,
+	}
+	raw, _ := json.Marshal(payload)
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Post(a.cloudGatewayBaseURL()+"/api/v1/user/referral/bind", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		a.post(func() { a.cloudInviterStatus = "网络异常，请稍后重试" })
+		return
+	}
+	defer resp.Body.Close()
+	var parsed struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&parsed) == nil {
+		a.post(func() {
+			if parsed.Code == 0 {
+				a.cloudInviterInput = ""
+				a.cloudInviterStatus = "绑定成功（待观影/听歌满 60 分钟后激活，T+1 释放奖励）"
+				go a.fetchReferralDashboard()
+			} else {
+				a.cloudInviterStatus = "无法绑定：" + parsed.Message
+			}
+			a.redraw()
+		})
+	}
 }

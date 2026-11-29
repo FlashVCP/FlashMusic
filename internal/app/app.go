@@ -362,6 +362,12 @@ type app struct {
 		engagementAccSec    int
 		engagementLastMedia string
 		engagementLastCat   string
+		cloudDevices        []cloudBoundDevice
+		cloudMaxDevices     int
+		cloudDeviceLimitHit bool
+		cloudReferral       cloudReferralDashboard
+		cloudInviterInput   string
+		cloudInviterStatus  string
 
 		trackList  ui.ListState
 	// Where the page and the sidebar are scrolled, kept while Now Playing
