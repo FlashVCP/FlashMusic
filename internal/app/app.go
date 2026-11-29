@@ -373,6 +373,7 @@ type app struct {
 		cloudMaxDevices     int
 		cloudDeviceLimitHit bool
 		cloudReferral       cloudReferralDashboard
+		cloudEntitlement    cloudEntitlementStatus
 		cloudInviterInput   string
 		cloudInviterStatus  string
 

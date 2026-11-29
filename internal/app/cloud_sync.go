@@ -66,6 +66,28 @@ type cloudReferralDashboard struct {
 	TotalRewardDays int    `json:"totalRewardDays"`
 }
 
+type cloudEntitlementStatus struct {
+	Tier            string `json:"tier"`
+	VIPActive       bool   `json:"vipActive"`
+	TotalRewardDays int    `json:"totalRewardDays"`
+	Qualified       bool   `json:"qualified"`
+}
+
+func signIdentityRequest(req *http.Request, id *identity.Identity, body []byte) {
+	if req == nil || id == nil {
+		return
+	}
+	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	digest := sha256.Sum256([]byte(strings.ToLower(id.Address) + ":" + ts + ":" + string(body)))
+	sig, err := id.SignHash(digest[:])
+	if err != nil || len(sig) == 0 {
+		return
+	}
+	req.Header.Set("X-Identity-Address", id.Address)
+	req.Header.Set("X-Timestamp", ts)
+	req.Header.Set("X-Signature", "0x"+hex.EncodeToString(sig))
+}
+
 func identityStateRoot() string {
 	if root := strings.TrimSpace(os.Getenv("FLASHMUSIC_NODE_STATE_ROOT")); root != "" {
 		return root
@@ -313,6 +335,7 @@ func (a *app) syncCloudProgressAsync() {
 		a.fetchEngagementStatus()
 		a.registerCurrentDevice()
 		a.fetchReferralDashboard()
+		a.fetchEntitlementStatus()
 
 		var localItems []cloudProgressItem
 		done := make(chan struct{})
@@ -836,7 +859,11 @@ func (a *app) renderIdentityReferralTab(c *ui.Context, p palette) {
 	ui.Column(c.Key("id-referral-box")).FillWidth().Padding(14, 16, 14, 16).Radius(12).Gap(10).
 		Background(p.bg).Border(1, p.hairline).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "我的推广码（T+1 结算）").FontSize(13).FontWeight(600).TextColor(p.text)
+			title := "我的推广码（T+1 结算）"
+			if a.cloudEntitlement.VIPActive {
+				title = fmt.Sprintf("我的推广码 · VIP 权益生效中 (%d天)", a.cloudEntitlement.TotalRewardDays)
+			}
+			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.text)
 			ui.Spacer(c)
 			if ref.ShareCode != "" {
 				if a.cinemaButton(c.Key("copy-ref-code"), "复制 "+ref.ShareCode, true).Clicked() {
@@ -932,7 +959,13 @@ func (a *app) removeBoundDevice(targetDeviceID string) {
 	}
 	raw, _ := json.Marshal(payload)
 	client := &http.Client{Timeout: 8 * time.Second}
-	resp, err := client.Post(a.cloudGatewayBaseURL()+"/api/v1/user/devices/remove", "application/json", bytes.NewReader(raw))
+	req, err := http.NewRequest(http.MethodPost, a.cloudGatewayBaseURL()+"/api/v1/user/devices/remove", bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	signIdentityRequest(req, id, raw)
+	resp, err := client.Do(req)
 	if err != nil {
 		return
 	}
@@ -980,7 +1013,13 @@ func (a *app) bindReferralCode(code string) {
 	}
 	raw, _ := json.Marshal(payload)
 	client := &http.Client{Timeout: 8 * time.Second}
-	resp, err := client.Post(a.cloudGatewayBaseURL()+"/api/v1/user/referral/bind", "application/json", bytes.NewReader(raw))
+	req, err := http.NewRequest(http.MethodPost, a.cloudGatewayBaseURL()+"/api/v1/user/referral/bind", bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	signIdentityRequest(req, id, raw)
+	resp, err := client.Do(req)
 	if err != nil {
 		a.post(func() { a.cloudInviterStatus = "网络异常，请稍后重试" })
 		return
@@ -999,6 +1038,30 @@ func (a *app) bindReferralCode(code string) {
 			} else {
 				a.cloudInviterStatus = "无法绑定：" + parsed.Message
 			}
+			a.redraw()
+		})
+	}
+}
+
+func (a *app) fetchEntitlementStatus() {
+	id := a.ensureLocalIdentityCard()
+	if id == nil {
+		return
+	}
+	u := fmt.Sprintf("%s/api/v1/user/entitlement/status?identityId=%s", a.cloudGatewayBaseURL(), url.QueryEscape(id.Address))
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Get(u)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	var parsed struct {
+		Code int                    `json:"code"`
+		Data cloudEntitlementStatus `json:"data"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&parsed) == nil && parsed.Code == 0 {
+		a.post(func() {
+			a.cloudEntitlement = parsed.Data
 			a.redraw()
 		})
 	}
