@@ -682,10 +682,29 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 			})
 		}
 	} else if a.cloudShowMnemonic && id != nil {
-		ui.Column(c.Key("id-mnemonic-box")).FillWidth().Padding(14, 16, 14, 16).Radius(12).Gap(6).
+		ui.Column(c.Key("id-mnemonic-box")).FillWidth().Padding(14, 16, 14, 16).Radius(12).Gap(8).
 			Background(p.accent.Alpha(0.08)).Border(1, p.accent.Alpha(0.25)).Children(func() {
-			ui.Text(c, "12 词加密恢复助记词（请妥善抄录，切勿截图外泄）").FontSize(11.5).FontWeight(600).TextColor(p.accent)
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "12 词加密助记词").FontSize(11.5).FontWeight(600).TextColor(p.accent)
+				ui.Spacer(c)
+				if a.cinemaButton(c.Key("id-copy-mnemonic"), "复制助记词", false).Clicked() {
+					_ = copyText(id.Mnemonic)
+					a.cloudSyncStatus = "已复制 12 词助记词，请妥善保管"
+				}
+			})
 			ui.Text(c, id.Mnemonic).FontSize(12.5).FontWeight(500).TextColor(p.text)
+
+			ui.Box(c).FillWidth().Height(1).Background(p.hairline)
+
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "加密私钥 (Hex)").FontSize(11.5).FontWeight(600).TextColor(p.accent)
+				ui.Spacer(c)
+				if a.cinemaButton(c.Key("id-copy-privkey"), "复制私钥", false).Clicked() {
+					_ = copyText(id.PrivateKeyHex())
+					a.cloudSyncStatus = "已复制加密私钥，切勿泄露给他人"
+				}
+			})
+			ui.Text(c, id.PrivateKeyHex()).FontSize(11.5).TextColor(p.muted).MaxLines(2)
 		})
 	}
 
@@ -695,11 +714,17 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 		ui.Text(c, "在其他设备已有身份卡？导入即可合并云端进度").FontSize(12).FontWeight(500).TextColor(p.text)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.TextInputBase(c.Key("id-import-input"), &a.cloudImportInput).
-				Placeholder("粘贴 FVCP-ID1:... 或 12 个英文助记词").
+				Placeholder("粘贴 FVCP-ID1:...、12 词助记词或私钥 Hex").
 				Grow(1).Height(34).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline)
 			if a.cinemaButton(c.Key("id-import-btn"), "导入切换", false).Clicked() {
-				cleanMnemonic := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(a.cloudImportInput), "FVCP-ID1:"))
-				imported, err := identity.ImportFromMnemonic(cleanMnemonic, "")
+				cleanInput := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(a.cloudImportInput), "FVCP-ID1:"))
+				var imported *identity.Identity
+				var err error
+				if len(strings.Fields(cleanInput)) == 1 {
+					imported, err = identity.ImportFromPrivateKeyHex(cleanInput)
+				} else {
+					imported, err = identity.ImportFromMnemonic(cleanInput, "")
+				}
 				if err != nil {
 					a.cloudImportErr = "助记词或身份卡格式无效，请检查空格与拼写"
 				} else {
