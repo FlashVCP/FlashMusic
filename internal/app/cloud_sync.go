@@ -694,14 +694,18 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 
 	// 二维码或助记词展开区 (互斥显示，保持紧凑优雅)
 	if a.cloudShowSyncQR && id != nil {
-		if code, err := qr.Encode("FVCP-ID1:"+id.Mnemonic, qr.M); err == nil {
+		qrPayload, err := id.ExportCompactBase64("FlashVcpCardKey2026")
+		if err != nil || qrPayload == "" {
+			qrPayload = "FVCP-ID1:" + id.Mnemonic
+		}
+		if code, err := qr.Encode(qrPayload, qr.M); err == nil {
 			ui.Column(c.Key("id-sync-qr-wrap")).FillWidth().Padding(14).Radius(12).Background(p.bg).Border(1, p.hairline).
 				AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Box(c).Size(148, 148).Radius(10).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Center().Children(func() {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 						Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 10) })
 				})
-				ui.Text(c, "手机端打开「统一身份卡」粘贴或扫码即可秒迁同步").FontSize(11.5).TextColor(p.muted)
+				ui.Text(c, "手机端「主权身份卡 -> 扫码恢复」可直接扫码秒迁").FontSize(11.5).TextColor(p.muted)
 			})
 		}
 	} else if a.cloudShowMnemonic && id != nil {
@@ -743,7 +747,9 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 				cleanInput := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(a.cloudImportInput), "FVCP-ID1:"))
 				var imported *identity.Identity
 				var err error
-				if len(strings.Fields(cleanInput)) == 1 {
+				if compactImp, cErr := identity.ImportFromCompactBase64(cleanInput, "FlashVcpCardKey2026"); cErr == nil && compactImp != nil {
+					imported = compactImp
+				} else if len(strings.Fields(cleanInput)) == 1 {
 					imported, err = identity.ImportFromPrivateKeyHex(cleanInput)
 				} else {
 					imported, err = identity.ImportFromMnemonic(cleanInput, "")
