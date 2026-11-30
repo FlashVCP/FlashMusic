@@ -43,6 +43,7 @@ type StreamResult struct {
 	ExpireAt       time.Time           `json:"expire_at"`
 	Cached         bool                `json:"cached"`
 	Source         string              `json:"source"`
+	ResolvedTier   string              `json:"resolved_tier,omitempty"`
 }
 
 // StreamTTLCache provides safe local memory and disk caching for media links (2 hours validity).
@@ -116,6 +117,11 @@ func (c *StreamTTLCache) SetWithCodecs(seriesID string, epNum int, streams map[s
 
 // SetWithMetadata saves stream links, codec tags, and backup CDN lists into the local TTL cache.
 func (c *StreamTTLCache) SetWithMetadata(seriesID string, epNum int, streams map[string]string, codecs map[string]string, backupURLs map[string][]string, contentKey string, ttl time.Duration) {
+	c.SetWithTier(seriesID, epNum, streams, codecs, backupURLs, contentKey, "L1_LOCAL_FAST_V5", ttl)
+}
+
+// SetWithTier saves stream links, codec tags, backup CDN lists, and resolved tier into the local TTL cache.
+func (c *StreamTTLCache) SetWithTier(seriesID string, epNum int, streams map[string]string, codecs map[string]string, backupURLs map[string][]string, contentKey string, tier string, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -133,6 +139,7 @@ func (c *StreamTTLCache) SetWithMetadata(seriesID string, epNum int, streams map
 		ContentKeyHex:  contentKey,
 		ExpireAt:       time.Now().Add(ttl),
 		Source:         "LocalEngine",
+		ResolvedTier:   tier,
 	}
 }
 

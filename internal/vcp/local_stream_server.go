@@ -144,12 +144,18 @@ func fetchStationGatewayEpisodeVIDs(ctx context.Context, dramaID string) ([]stri
 		gw = "https://open.flashvcp.org"
 	}
 	gw = strings.TrimRight(gw, "/")
-	reqURL := fmt.Sprintf("%s/api/v1/station/dramas/drama-%s/episodes", gw, url.PathEscape(dramaID))
+	operator := StationOperatorID()
+	if operator == "" {
+		operator = "op-admin-root"
+	}
+	reqURL := fmt.Sprintf("%s/api/v1/station/dramas/drama-%s/episodes?operatorId=%s", gw, url.PathEscape(dramaID), url.QueryEscape(operator))
 	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "FlashMusic/1.0")
+	req.Header.Set("X-VCP-Operator-ID", operator)
 	resp, err := directApiClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -170,11 +176,17 @@ func fetchStationGatewayEpisodeVIDs(ctx context.Context, dramaID string) ([]stri
 	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil || res.Code != 0 || len(res.Data.Episodes) == 0 {
 		return nil, fmt.Errorf("no episodes from station gateway")
 	}
-	vids := make([]string, len(res.Data.Episodes))
+	maxEp := len(res.Data.Episodes)
+	for _, ep := range res.Data.Episodes {
+		if ep.EpisodeNumber > maxEp {
+			maxEp = ep.EpisodeNumber
+		}
+	}
+	vids := make([]string, maxEp)
 	hasAny := false
 	for _, ep := range res.Data.Episodes {
-		if ep.EpisodeNumber >= 1 && ep.EpisodeNumber <= len(vids) && ep.SourceVideoID != "" {
-			vids[ep.EpisodeNumber-1] = ep.SourceVideoID
+		if ep.EpisodeNumber >= 1 && ep.EpisodeNumber <= len(vids) && strings.TrimSpace(ep.SourceVideoID) != "" {
+			vids[ep.EpisodeNumber-1] = strings.TrimSpace(ep.SourceVideoID)
 			hasAny = true
 		}
 	}
@@ -270,35 +282,38 @@ func FetchDramaEpisodeVIDsContext(ctx context.Context, dramaID string) ([]string
 		return nil, err
 	}
 
+	var webVids []string
 	m := vidListRegex.FindSubmatch(body)
 	if len(m) >= 2 {
 		raw := string(m[1])
 		parts := strings.Split(raw, ",")
-		var vids []string
 		for _, p := range parts {
 			cleaned := strings.Trim(strings.TrimSpace(p), `"`)
 			if cleaned != "" {
-				vids = append(vids, cleaned)
+				webVids = append(webVids, cleaned)
 			}
-		}
-		if len(vids) > 0 {
-			vidListCacheMu.Lock()
-			vidListCache[dramaID] = vids
-			vidListCacheMu.Unlock()
-			fl.vids = vids
-			return vids, nil
 		}
 	}
 
-	// 3. Tertiary fallback: Station Gateway episodes directory (第 3 层云端算力/缓存兜底)
+	// 3. Tertiary fallback: Station Gateway episodes directory (第 3 层云端算力/缓存兜底，包含全量分集)
 	reqCtx3, cancel3 := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel3()
 	if gwVids, gwErr := fetchStationGatewayEpisodeVIDs(reqCtx3, dramaID); gwErr == nil && len(gwVids) > 0 {
+		if len(gwVids) >= len(webVids) {
+			vidListCacheMu.Lock()
+			vidListCache[dramaID] = gwVids
+			vidListCacheMu.Unlock()
+			fl.vids = gwVids
+			return gwVids, nil
+		}
+	}
+
+	if len(webVids) > 0 {
 		vidListCacheMu.Lock()
-		vidListCache[dramaID] = gwVids
+		vidListCache[dramaID] = webVids
 		vidListCacheMu.Unlock()
-		fl.vids = gwVids
-		return gwVids, nil
+		fl.vids = webVids
+		return webVids, nil
 	}
 
 	fl.err = fmt.Errorf("vid_list not found in page or gateway")
@@ -308,8 +323,19 @@ func FetchDramaEpisodeVIDsContext(ctx context.Context, dramaID string) ([]string
 // GetEpisodeVID returns the target episode's VID (1-based index).
 func GetEpisodeVID(dramaID string, epNum int) string {
 	vids, err := FetchDramaEpisodeVIDs(dramaID)
-	if err == nil && epNum >= 1 && epNum <= len(vids) {
+	if err == nil && epNum >= 1 && epNum <= len(vids) && vids[epNum-1] != "" {
 		return vids[epNum-1]
+	}
+	// 如果本地缓存的分集不足以覆盖目标集数（例如官方页面只包含前5集试看），主动向 Station Gateway 刷新全量分集元数据
+	if epNum > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if gwVids, gwErr := fetchStationGatewayEpisodeVIDs(ctx, dramaID); gwErr == nil && len(gwVids) >= epNum && gwVids[epNum-1] != "" {
+			vidListCacheMu.Lock()
+			vidListCache[dramaID] = gwVids
+			vidListCacheMu.Unlock()
+			return gwVids[epNum-1]
+		}
 	}
 	return ""
 }

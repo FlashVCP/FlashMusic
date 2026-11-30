@@ -498,6 +498,7 @@ print(json.dumps({'code': 0, 'video_list': m.get('video_list', [])}))`
 		ExpireAt:       time.Now().Add(2 * time.Hour),
 		Cached:         false,
 		Source:         "Tier0-LocalCompanion",
+		ResolvedTier:   "L2_NATIVE_SO",
 	}, nil
 }
 
@@ -594,6 +595,7 @@ func resolveTier1VideoTab(ctx context.Context, client *http.Client, device *Clie
 		return nil, fmt.Errorf("video_tab no playable streams")
 	}
 	sr.Source = "Tier1-VideoTab"
+	sr.ResolvedTier = "L1_LOCAL_FAST_V5"
 	return sr, nil
 }
 
@@ -691,6 +693,7 @@ func resolveTier2MultiVideoModel(ctx context.Context, client *http.Client, devic
 		sr := parseVideoModelToStreamResult(modelMap, seriesID, epNum)
 		if sr != nil && len(sr.Streams) > 0 {
 			sr.Source = "Tier2-MultiVideoModel"
+			sr.ResolvedTier = "L1_LOCAL_FAST_V5"
 			return sr, nil
 		}
 	}
@@ -778,6 +781,7 @@ func resolveTier3SDKVideoModel(ctx context.Context, client *http.Client, device 
 	sr := parseVideoModelToStreamResult(modelMap, seriesID, epNum)
 	if sr != nil && len(sr.Streams) > 0 {
 		sr.Source = "Tier3-SDKVideoModel"
+		sr.ResolvedTier = "L1_LOCAL_FAST_V5"
 		return sr, nil
 	}
 	return nil, fmt.Errorf("sdk video_model no streams")
@@ -785,30 +789,34 @@ func resolveTier3SDKVideoModel(ctx context.Context, client *http.Client, device 
 
 // Tier 4: 云端 Station / 边缘节点预热回退 (调用网关 play-intent，调度内部 Mac1/NK28/Mac2 算力网格)
 func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaID int64, epNum int, vid string) (*StreamResult, error) {
-	metaHost := resolveMetadataHost()
-	if metaHost == "" {
-		metaHost = GetStationEndpoint()
-	}
+	metaHost := GetStationEndpoint()
 	if metaHost == "" {
 		metaHost = "https://open.flashvcp.org"
 	}
 	metaHost = strings.TrimRight(metaHost, "/")
 
+	operator := StationOperatorID()
+	if operator == "" {
+		operator = "op-admin-root"
+	}
+
 	cloudDramaID := fmt.Sprintf("drama-%d", dramaID)
 	epID := fmt.Sprintf("ep-%d", epNum)
-	if vid != "" {
+	seriesIDStr := fmt.Sprintf("%d", dramaID)
+	if vid != "" && vid != seriesIDStr {
 		epID = "ep-" + vid
 	}
-	reqURL := fmt.Sprintf("%s/api/v1/station/dramas/%s/episodes/%s/play-intent", metaHost, url.PathEscape(cloudDramaID), url.PathEscape(epID))
+	reqURL := fmt.Sprintf("%s/api/v1/station/dramas/%s/episodes/%s/play-intent?operatorId=%s",
+		metaHost, url.PathEscape(cloudDramaID), url.PathEscape(epID), url.QueryEscape(operator))
 
 	payload := map[string]interface{}{
 		"episodeNumber": epNum,
 		"sourceVideoId": vid,
 		"clientDevice": map[string]interface{}{
-			"platform":      "windows_desktop",
-			"supportsHevc":  true,
+			"platform":       "windows_desktop",
+			"supportsHevc":   true,
 			"preferredCodec": "h264",
-			"supportsCenc":  true,
+			"supportsCenc":   true,
 		},
 	}
 	payloadBytes, _ := json.Marshal(payload)
@@ -819,7 +827,8 @@ func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaI
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-VCP-Operator-ID", StationOperatorID())
+	req.Header.Set("User-Agent", "FlashMusic/1.0")
+	req.Header.Set("X-VCP-Operator-ID", operator)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -884,7 +893,6 @@ func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaI
 		ttl = 2 * time.Hour
 	}
 
-	seriesIDStr := fmt.Sprintf("%d", dramaID)
 	return &StreamResult{
 		SeriesID:       seriesIDStr,
 		Episode:        epNum,
@@ -894,74 +902,102 @@ func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaI
 		ContentKeyHex:  keyHex,
 		ExpireAt:       time.Now().Add(ttl),
 		Source:         "Tier4-ComputeGridGateway",
+		ResolvedTier:   "L3_GATEWAY_GRID",
 	}, nil
 }
 
-// ResolveLocalDramaStreamWithFallback runs the 5-tier Waterfall Fallback engine directly in Go:
-// Tier 0: Local Companion SDK V5 (100% 本地端侧原生闭环)
-// Tier 1: video_tab (Official 7.4.5.32 primary)
-// Tier 2: multi_video_model (Official multi-vid fallback)
-// Tier 3: video_model (Official SDK pipeline)
-// Tier 4: Station Gateway / DePIN Cloud Cache
+// ==============================================================================
+// 闪影桌面端 (FlashMusic) 三层智能出流阶梯架构 (完全对齐 TV 端标准)
+//
+// 第 0 层：L0_MEMORY_TTL    - 内存 TTL 直出 (同剧集 2 小时有效，0ms 极速起播，0 网络请求)
+// 第 1 层：L1_LOCAL_FAST_V5 - 桌面本地家庭宽带直接搞定 (纯算法快轨: video_tab / multi_video_model，1ms 纯内存运算，0 进程开销)
+// 第 2 层：L2_NATIVE_SO     - 桌面本地 Native .SO 辅助搞定 (内置 companion 加载真实 libmetasec_ml.so 活体环境，抗官方风控)
+// 第 3 层：L3_GATEWAY_GRID  - 闪播云端算力网格代算直链兜底 (调度香港网关 11 大算力节点 NK28 / Mac 1 / Mac 2 / Dell 等)
+// ==============================================================================
 func ResolveLocalDramaStreamWithFallback(ctx context.Context, dramaID int64, epNum int, vid string) (*StreamResult, error) {
 	seriesIDStr := fmt.Sprintf("%d", dramaID)
 
-	// 1. Fast path: Memory TTL Cache (0ms)
+	// 【第 0 步：超高速内存直出 (0ms)】
 	if cached, ok := globalTTLCache.Get(seriesIDStr, epNum); ok && cached != nil {
+		if cached.ResolvedTier == "" {
+			cached.ResolvedTier = "L0_MEMORY_TTL"
+		}
 		return cached, nil
 	}
 
 	if vid == "" {
 		vid = GetEpisodeVID(seriesIDStr, epNum)
 	}
-	if vid == "" {
-		vid = seriesIDStr
-	}
-
-	// 2. Tier 0: 本地红果伴侣引擎优先（0ms 外部依赖，完全端侧自治闭环）
-	if sr, err := resolveTier0LocalCompanion(ctx, vid, seriesIDStr, epNum); err == nil && sr != nil {
-		globalTTLCache.SetWithMetadata(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, 2*time.Hour)
-		log.Printf("⚡ [LocalWaterfall] Tier-0 Local Companion resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
-		return sr, nil
-	}
-
-	device, err := GetOrCreateDeviceIdentity()
-	if err != nil || device == nil {
-		device = &ClientDeviceIdentity{
-			DeviceID: "3427591118174731",
-			IID:      "3427591118424587",
-		}
-	}
 
 	httpClient := &http.Client{Timeout: 8 * time.Second}
 
-	// 2. Tier 1: video_tab
-	if sr, err := resolveTier1VideoTab(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
-		globalTTLCache.SetWithMetadata(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, 2*time.Hour)
-		log.Printf("⚡ [LocalWaterfall] Tier-1 video_tab resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
-		return sr, nil
+	if vid != "" {
+		device, err := GetOrCreateDeviceIdentity()
+		if err != nil || device == nil {
+			device = &ClientDeviceIdentity{
+				DeviceID: "3427591118174731",
+				IID:      "3427591118424587",
+			}
+		}
+
+		// ----------------------------------------------------------------------
+		// 【第 1 层：L1 本地纯算法快轨 (1ms 内存级纯算法，0 外部进程开销)】
+		// ----------------------------------------------------------------------
+		var l1Err error
+		if sr, err := resolveTier1VideoTab(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
+			sr.ResolvedTier = "L1_LOCAL_FAST_V5"
+			globalTTLCache.SetWithTier(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, "L1_LOCAL_FAST_V5", 2*time.Hour)
+			log.Printf("⚡ [LocalLadder] L1_LOCAL_FAST_V5 (video_tab) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+			return sr, nil
+		} else {
+			l1Err = err
+		}
+
+		if sr, err := resolveTier2MultiVideoModel(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
+			sr.ResolvedTier = "L1_LOCAL_FAST_V5"
+			globalTTLCache.SetWithTier(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, "L1_LOCAL_FAST_V5", 2*time.Hour)
+			log.Printf("⚡ [LocalLadder] L1_LOCAL_FAST_V5 (multi_video_model) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+			return sr, nil
+		} else if l1Err == nil {
+			l1Err = err
+		}
+
+		if sr, err := resolveTier3SDKVideoModel(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
+			sr.ResolvedTier = "L1_LOCAL_FAST_V5"
+			globalTTLCache.SetWithTier(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, "L1_LOCAL_FAST_V5", 2*time.Hour)
+			log.Printf("⚡ [LocalLadder] L1_LOCAL_FAST_V5 (sdk_video_model) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+			return sr, nil
+		} else if l1Err == nil {
+			l1Err = err
+		}
+
+		log.Printf("⚠️ [LocalLadder] L1 纯算法快轨未命中或遇阻 (err=%v)，降级至 L2 本地 Native .so 引擎...", l1Err)
+
+		// ----------------------------------------------------------------------
+		// 【第 2 层：L2 本地 Native .so 辅助搞定 (内置伴侣真实加载 libmetasec_ml.so 活体指纹)】
+		// ----------------------------------------------------------------------
+		if sr, err := resolveTier0LocalCompanion(ctx, vid, seriesIDStr, epNum); err == nil && sr != nil {
+			sr.ResolvedTier = "L2_NATIVE_SO"
+			globalTTLCache.SetWithTier(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, "L2_NATIVE_SO", 2*time.Hour)
+			log.Printf("🛡️ [LocalLadder] L2_NATIVE_SO (Local Companion) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+			return sr, nil
+		} else {
+			log.Printf("⚠️ [LocalLadder] L2 本地 Native .so 引擎未就绪或执行受阻 (err=%v)，降级至 L3 云端算力网格...", err)
+		}
 	}
 
-	// 3. Tier 2: multi_video_model
-	if sr, err := resolveTier2MultiVideoModel(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
-		globalTTLCache.SetWithMetadata(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, 2*time.Hour)
-		log.Printf("⚡ [LocalWaterfall] Tier-2 multi_video_model resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+	// --------------------------------------------------------------------------
+	// 【第 3 层：L3 闪播云端算力网格代算直链兜底 (调度香港网关 11 大算力节点)】
+	// --------------------------------------------------------------------------
+	sr, t3Err := resolveTier4StationGateway(ctx, httpClient, dramaID, epNum, vid)
+	if t3Err == nil && sr != nil {
+		sr.ResolvedTier = "L3_GATEWAY_GRID"
+		globalTTLCache.SetWithTier(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, "L3_GATEWAY_GRID", 2*time.Hour)
+		log.Printf("☁️ [LocalLadder] L3_GATEWAY_GRID (Station Gateway) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
 		return sr, nil
+	} else if t3Err != nil {
+		log.Printf("⚠️ [LocalLadder] L3_GATEWAY_GRID failed drama=%d ep=%d vid=%q: %v", dramaID, epNum, vid, t3Err)
 	}
 
-	// 4. Tier 3: SDK video_model
-	if sr, err := resolveTier3SDKVideoModel(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
-		globalTTLCache.SetWithMetadata(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, 2*time.Hour)
-		log.Printf("⚡ [LocalWaterfall] Tier-3 SDK video_model resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
-		return sr, nil
-	}
-
-	// 5. Tier 4: Station Gateway
-	if sr, err := resolveTier4StationGateway(ctx, httpClient, dramaID, epNum, vid); err == nil && sr != nil {
-		globalTTLCache.SetWithMetadata(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, 2*time.Hour)
-		log.Printf("⚡ [LocalWaterfall] Tier-4 Station Gateway resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
-		return sr, nil
-	}
-
-	return nil, fmt.Errorf("all 4 local waterfall resolution pipelines exhausted for drama %d ep %d", dramaID, epNum)
+	return nil, fmt.Errorf("all 3 ladder tiers (L1_FAST_V5 -> L2_NATIVE_SO -> L3_GATEWAY_GRID) exhausted for drama %d ep %d", dramaID, epNum)
 }

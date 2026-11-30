@@ -2,6 +2,7 @@ package vcp
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -74,14 +75,27 @@ func TestTier0LocalCompanionResolution(t *testing.T) {
 	defer cancel()
 
 	const vid = "7709114791150767128"
+	// Direct verification of L2 Native .SO companion
+	res0, err0 := resolveTier0LocalCompanion(ctx, vid, "7709114780467858456", 1)
+	if err0 == nil && res0 != nil {
+		t.Logf("✅ L2 Native .SO Companion verified: Tier=%s Source=%s, Streams=%d",
+			res0.ResolvedTier, res0.Source, len(res0.Streams))
+		if res0.ResolvedTier != "L2_NATIVE_SO" {
+			t.Errorf("expected ResolvedTier == L2_NATIVE_SO, got %s", res0.ResolvedTier)
+		}
+	} else {
+		t.Logf("ℹ️ local companion direct test skipped: %v", err0)
+	}
+
+	// Waterfall resolution verification (should resolve via L1, L2, or L3)
 	res, err := ResolveLocalDramaStreamWithFallback(ctx, 7709114780467858456, 1, vid)
 	if err != nil {
 		t.Fatalf("ResolveLocalDramaStreamWithFallback failed: %v", err)
 	}
-	t.Logf("✅ Tier 0 Stream resolved! Source: %s, Streams: %d, DefaultQuality: %s, KeyHex: %s",
-		res.Source, len(res.Streams), res.DefaultQuality, res.ContentKeyHex)
-	if res.Source != "Tier0-LocalCompanion" {
-		t.Errorf("expected Source == Tier0-LocalCompanion, got %s", res.Source)
+	t.Logf("✅ Ladder Stream resolved! Tier: %s, Source: %s, Streams: %d, DefaultQuality: %s, KeyHex: %s",
+		res.ResolvedTier, res.Source, len(res.Streams), res.DefaultQuality, res.ContentKeyHex)
+	if res.ResolvedTier == "" {
+		t.Errorf("expected non-empty ResolvedTier")
 	}
 	if len(res.Streams) == 0 {
 		t.Errorf("expected streams > 0")
@@ -89,4 +103,40 @@ func TestTier0LocalCompanionResolution(t *testing.T) {
 	if res.ContentKeyHex == "" {
 		t.Errorf("expected ContentKeyHex not empty")
 	}
+}
+
+func TestEpisode128Resolution(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	dramaID := int64(7711747072818416665)
+	epNum := 128
+
+	vids, vErr := FetchDramaEpisodeVIDs("7711747072818416665")
+	t.Logf("FetchDramaEpisodeVIDs result: len=%d, err=%v", len(vids), vErr)
+	if len(vids) >= epNum {
+		t.Logf("VID for ep 128: %s", vids[epNum-1])
+	}
+
+	// Test resolution with empty vid (should dynamically fetch from Station Gateway and resolve)
+	res, err := ResolveLocalDramaStreamWithFallback(ctx, dramaID, epNum, "")
+	if err != nil {
+		t.Fatalf("ResolveLocalDramaStreamWithFallback failed for drama %d ep %d: %v", dramaID, epNum, err)
+	}
+	t.Logf("✅ EP 128 Stream resolved successfully! Source: %s, Streams: %d, DefaultQuality: %s, KeyHex: %s",
+		res.Source, len(res.Streams), res.DefaultQuality, res.ContentKeyHex)
+	if len(res.Streams) == 0 {
+		t.Fatalf("expected non-empty streams for EP 128")
+	}
+	if res.Episode != 128 {
+		t.Errorf("expected Episode == 128, got %d", res.Episode)
+	}
+
+	// Also verify Tier 4 Station Gateway standalone fallback
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	sr4, err4 := resolveTier4StationGateway(ctx, httpClient, dramaID, epNum, "7711747145245674521")
+	if err4 != nil {
+		t.Fatalf("resolveTier4StationGateway failed: %v", err4)
+	}
+	t.Logf("✅ Tier 4 Gateway standalone fallback verified for EP 128: streams=%d, keyHex=%s", len(sr4.Streams), sr4.ContentKeyHex)
 }

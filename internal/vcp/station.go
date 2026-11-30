@@ -270,12 +270,12 @@ type AudiencePageResult struct {
 }
 
 func resolveMetadataHost() string {
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:8901", 120*time.Millisecond)
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:18902", 120*time.Millisecond)
 	if err == nil {
 		_ = conn.Close()
-		return "http://127.0.0.1:8901"
+		return "http://127.0.0.1:18902"
 	}
-	return "https://origin.flashvcp.org"
+	return "https://open.flashvcp.org"
 }
 
 func stableDramaUIID(cloudID string) int64 {
