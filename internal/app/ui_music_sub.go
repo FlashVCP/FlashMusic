@@ -226,45 +226,7 @@ func appendUniquePlaylists(dst, src []netease.Playlist) []netease.Playlist {
 }
 
 func (a *app) renderInlineRadioBanner(c *ui.Context) {
-	s := &a.radio
-	if s.playing == nil {
-		return
-	}
-	p := a.pal
-	st := s.playing
-	ui.Box(c.Key("music-sub-radio-banner")).Radius(12).Background(p.card).Border(1, p.accent.Alpha(0.45)).
-		Padding(14, 16, 14, 16).Margin(0, 0, 18, 0).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Box(c).Size(44, 44).Radius(10).Background(p.accent.Alpha(0.14)).Clip().Center().Children(func() {
-				if st.Favicon != "" {
-					a.rawCoverFill(c, st.Favicon, 10)
-				} else {
-					ui.Icon(c, iconHeadset).Size(20, 20).TextColor(p.accent)
-				}
-			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Box(c).Padding(2, 6).Radius(4).Background(ui.Hex("#10b981")).Children(func() {
-						ui.Text(c, "实时音频流").FontSize(10.5).FontWeight(800).TextColor(white)
-					})
-					ui.Text(c, st.Name).FontSize(14).FontWeight(700).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
-				})
-				ui.Text(c, s.status).FontSize(12).TextColor(p.muted).SingleLine()
-			})
-			toggleLabel := "暂停"
-			toggleIcon := iconPause
-			if s.paused {
-				toggleLabel = "继续"
-				toggleIcon = iconPlay
-			}
-			if pillButton(c.Key("sub-radio-toggle"), toggleIcon, toggleLabel, p.accent, p.onAccent).Clicked() && a.cinemaMPV != nil {
-				a.cinemaMPV.TogglePause()
-			}
-			if pillButton(c.Key("sub-radio-stop"), nil, "停止", p.hover, p.text).Border(1, p.hairline).Clicked() {
-				a.stopRadio()
-			}
-		})
-	})
+	// Unified bottom player bar (radioPlayerBar) now handles active white noise & radio controls.
 }
 
 func (a *app) renderStationStrip(c *ui.Context, keyPrefix string, stations []radioStation) {

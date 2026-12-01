@@ -788,6 +788,10 @@ func (a *app) handleSpace() {
 	if a.route.page == pageShortVideos && a.svPlaying {
 		return
 	}
+	if a.radio.playing != nil && a.cinemaMPV != nil {
+		a.cinemaMPV.TogglePause()
+		return
+	}
 	a.pl.TogglePlay()
 }
 

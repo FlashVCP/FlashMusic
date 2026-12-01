@@ -756,61 +756,20 @@ func (a *app) voiceRoomPage(c *ui.Context) {
 			}
 		})
 
-		// Now Playing / Spotlight Radio Banner
-		ui.Box(c.Key("radio-banner")).Height(112).Radius(14).Background(p.card).
+		// Spotlight Radio Banner (active playback is controlled in the unified bottom player bar)
+		ui.Box(c.Key("radio-banner")).Height(96).Radius(14).Background(p.card).
 			Border(1, p.hairline).Padding(18).Margin(0, 0, 20, 0).Children(func() {
 			ui.Row(c).Fill().AlignItems(ui.Center).Gap(16).Children(func() {
-				if s.playing != nil {
-					st := s.playing
-					ui.Box(c).Size(54, 54).Radius(12).Background(p.accent.Alpha(0.14)).Clip().Center().Children(func() {
-						if st.Favicon != "" {
-							a.rawCoverFill(c, st.Favicon, 12)
-						} else {
-							ui.Icon(c, iconMic).Size(24, 24).TextColor(p.accent)
-						}
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Box(c).Padding(2, 6).Radius(4).Background(ui.Hex("#10b981")).Children(func() {
-								ui.Text(c, "LIVE RADIO").FontSize(11).FontWeight(800).TextColor(white)
-							})
-							ui.Text(c, st.Name).FontSize(15.5).FontWeight(700).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
-						})
-						metaParts := []string{s.status}
-						if st.Country != "" {
-							metaParts = append(metaParts, st.Country)
-						}
-						if st.Bitrate > 0 {
-							metaParts = append(metaParts, fmt.Sprintf("%d kbps %s", st.Bitrate, st.Codec))
-						}
-						ui.Text(c, strings.Join(metaParts, "  ·  ")).FontSize(12.5).TextColor(p.muted).SingleLine()
-					})
-					toggleLabel := "暂停"
-					toggleIcon := iconPause
-					if s.paused {
-						toggleLabel = "继续"
-						toggleIcon = iconPlay
-					}
-					if pillButton(c.Key("radio-toggle"), toggleIcon, toggleLabel, p.accent, p.onAccent).Clicked() {
-						if a.cinemaMPV != nil {
-							a.cinemaMPV.TogglePause()
-						}
-					}
-					if pillButton(c.Key("radio-stop"), nil, "停止", p.hover, p.text).Border(1, p.hairline).Clicked() {
-						a.stopRadio()
-					}
-				} else {
-					ui.Box(c).Size(54, 54).Radius(12).Background(p.accent.Alpha(0.14)).Center().Children(func() {
-						ui.Icon(c, iconMic).Size(26, 26).TextColor(p.accent)
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-						ui.Text(c, "全球 24 小时实时主持与音乐电台").FontSize(15.5).FontWeight(700).TextColor(p.text)
-						ui.Text(c, "接入 Radio Browser 全球公开广播库，覆盖主持谈话、华语广播、新闻访谈及多风格音乐电台").
-							FontSize(12.5).TextColor(p.muted).SingleLine()
-					})
-					if pillButton(c.Key("radio-play-first"), iconPlay, "立即收听首台", p.accent, p.onAccent).Clicked() && len(s.stations) > 0 {
-						a.playRadioStation(s.stations[0])
-					}
+				ui.Box(c).Size(50, 50).Radius(12).Background(p.accent.Alpha(0.14)).Center().Children(func() {
+					ui.Icon(c, iconMic).Size(24, 24).TextColor(p.accent)
+				})
+				ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
+					ui.Text(c, "全球 24 小时实时主持与音乐电台").FontSize(15.5).FontWeight(700).TextColor(p.text)
+					ui.Text(c, "接入 Radio Browser 全球公开广播库，点击下方任意电台即可在底部统一播控栏实时收听").
+						FontSize(12.5).TextColor(p.muted).SingleLine()
+				})
+				if pillButton(c.Key("radio-play-first"), iconPlay, "立即收听首台", p.accent, p.onAccent).Clicked() && len(s.stations) > 0 {
+					a.playRadioStation(s.stations[0])
 				}
 			})
 		})

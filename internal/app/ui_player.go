@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -369,6 +370,13 @@ func (a *app) transport(c *ui.Context, color, dim, on ui.Color, size float32) {
 // playerBar runs along the foot of the content: what plays, its controls
 // and its progress, and the volume.
 func (a *app) playerBar(c *ui.Context) {
+	if a.pl != nil && a.pl.Playing() && a.radio.playing != nil {
+		a.stopRadio()
+	}
+	if a.radio.playing != nil {
+		a.radioPlayerBar(c)
+		return
+	}
 	if a.audiobookPlaying && a.audiobookTrack != nil {
 		a.audiobookPlayerBar(c)
 		return
@@ -631,6 +639,94 @@ func (a *app) audiobookPlayerBar(c *ui.Context) {
 			a.volumeButton(c, p.text.Alpha(0.75))
 			if iconButton(c.Key("ab-close"), iconCross, 16, p.muted, "退出播放").Clicked() {
 				a.stopAudiobook()
+			}
+		})
+	})
+}
+
+// radioPlayerBar renders white noise & global radio playback in the unified bottom player bar.
+func (a *app) radioPlayerBar(c *ui.Context) {
+	p := a.pal
+	st := a.radio.playing
+	if st == nil {
+		return
+	}
+
+	barShadow := ui.RGBA(0, 0, 0, 0.07)
+	if p.dark {
+		barShadow = ui.RGBA(0, 0, 0, 0.35)
+	}
+	ui.Box(c.Key("playerbar-bg")).Absolute().Left(0).Right(0).Bottom(0).Height(playerBarHeight).
+		Background(p.card.Alpha(0.97)).Border(1, p.hairline.Alpha(0.55)).
+		Shadow(0, -4, 16, 0, barShadow)
+
+	const controls = 2*32 + 104 + 24
+	ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Height(playerBarHeight).PaddingX(24).Gap(20).AlignItems(ui.Center).Children(func() {
+		// 1. 左侧：电台/白噪音封面、名称、实时徽标与状态
+		ui.Row(c).Grow(1).Basis(0).MinWidth(180).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(52, 52).Radius(10).Background(p.accent.Alpha(0.12)).Clip().Center().
+				Border(1, p.hairline.Alpha(0.7)).Children(func() {
+				if st.Favicon != "" {
+					a.rawCoverFill(c, st.Favicon, 10)
+				} else {
+					ui.Icon(c, iconHeadset).Size(22, 22).TextColor(p.accent)
+				}
+			})
+			ui.Column(c).Shrink(1).MinWidth(0).Gap(4).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Text(c, st.Name).FontSize(14).FontWeight(650).SingleLine().Shrink(1).MinWidth(0)
+					badgeLabel := "LIVE RADIO"
+					if strings.HasPrefix(st.StationUUID, "wn-") {
+						badgeLabel = "纯净白噪音"
+					}
+					sqBg, sqBorder, sqFg := qualityBadgeColors(p.dark, "sq")
+					ui.Box(c).Padding(1, 5, 1, 5).Radius(5).Background(sqBg).Border(0.8, sqBorder).Children(func() {
+						ui.Text(c, badgeLabel).FontSize(10.5).FontWeight(700).TextColor(sqFg)
+					})
+				})
+				subParts := []string{}
+				if a.radio.status != "" {
+					subParts = append(subParts, a.radio.status)
+				}
+				if st.Country != "" {
+					subParts = append(subParts, st.Country)
+				}
+				if st.Bitrate > 0 {
+					subParts = append(subParts, fmt.Sprintf("%dK %s", st.Bitrate, st.Codec))
+				}
+				if len(subParts) == 0 {
+					subParts = append(subParts, "24H 实时音频流")
+				}
+				ui.Text(c, strings.Join(subParts, " · ")).FontSize(12).TextColor(p.muted).SingleLine()
+			})
+		})
+
+		// 2. 中间：统一暂停/继续按钮 + 实时流说明
+		ui.Column(c).Grow(1.25).Basis(0).MaxWidth(560).AlignItems(ui.Center).Gap(5).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				playIcon := iconPause
+				playLabel := "暂停"
+				if a.radio.paused {
+					playIcon = iconPlay
+					playLabel = "继续"
+				}
+				playBtn := ui.ButtonBase(c.Key("radio-bar-play")).Size(38, 38).Radius(19).Center().
+					Background(p.accent).TextColor(p.onAccent).FocusRing(false).Label(playLabel)
+				playBtn.Children(func() {
+					ui.Icon(c, playIcon).Size(15, 15)
+				})
+				if playBtn.Clicked() && a.cinemaMPV != nil {
+					a.cinemaMPV.TogglePause()
+				}
+			})
+			ui.Text(c, "24H 实时音频流 · 无进度限制").FontSize(11.5).TextColor(p.faint)
+		})
+
+		// 3. 右侧：音量滑块与退出按钮（退出后恢复歌曲播放栏）
+		ui.Row(c).Grow(1).Basis(0).MinWidth(controls).Justify(ui.End).AlignItems(ui.Center).Gap(10).Children(func() {
+			a.volumeSlider(c, p.text.Alpha(0.75), p.press, 72)
+			if iconButton(c.Key("radio-bar-close"), iconCross, 16, p.muted, "停止电台/白噪音").Clicked() {
+				a.stopRadio()
 			}
 		})
 	})
