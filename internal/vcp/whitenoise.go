@@ -45,8 +45,8 @@ func (s *LocalStreamServer) handleWhiteNoiseStream(w http.ResponseWriter, r *htt
 
 	// Paul Kellet pink noise state & brown noise integrator
 	var b0, b1, b2, b3, b4, b5, b6 float64
-	var brown, prevSample, lp float64
-	var dropAmp, crackleAmp float64
+	var brown, prevSample, lp, lp2 float64
+	var dropAmp, crackleAmp, thunderAmp float64
 	var sampleIdx uint64
 
 	ticker := time.NewTicker(45 * time.Millisecond)
@@ -80,26 +80,70 @@ func (s *LocalStreamServer) handleWhiteNoiseStream(w http.ResponseWriter, r *htt
 
 			switch scene {
 			case "ocean":
-				// Slow 0.11Hz wave swell + surf foam
 				wave := 0.5 + 0.5*math.Sin(2*math.Pi*0.11*t)
 				surf := 0.25 + 0.75*math.Pow(wave, 1.8)
 				out = (brownOut*0.65 + pink*0.45) * surf * 0.65
 			case "brown":
 				out = brownOut * 0.55
 			case "wind":
-				// Slow breeze modulation + soft filtered pink
 				breeze := 0.45 + 0.55*(0.5+0.5*math.Sin(2*math.Pi*0.08*t)*math.Sin(2*math.Pi*0.03*t+0.7))
 				lp = lp*0.88 + pink*0.12
 				out = (lp*1.6 + brownOut*0.25) * breeze * 0.7
 			case "fire":
-				// Warm rumble + occasional gentle crackle
 				if rng.Intn(2800) == 0 {
 					crackleAmp = 0.4 + rng.Float64()*0.5
 				}
 				crackleAmp *= 0.985
 				out = brownOut*0.5 + crackleAmp*(white*0.4)
+			case "thunder":
+				// Heavy rain + periodic deep distant thunder rumbles
+				if rng.Intn(260) == 0 {
+					dropAmp = 0.22 + rng.Float64()*0.25
+				}
+				dropAmp *= 0.990
+				if rng.Intn(sampleRate*7) == 0 {
+					thunderAmp = 0.85 + rng.Float64()*0.35
+				}
+				thunderAmp *= 0.999935
+				lp = lp*0.97 + brownOut*0.03
+				hp := pink - prevSample*0.45
+				prevSample = pink
+				out = (pink*0.5 + hp*0.25 + dropAmp*white*0.35)*0.48 + lp*thunderAmp*0.95
+			case "stream":
+				// Bubbly mountain brook: dual LFO-modulated band-pass noise + light water sparkles
+				ripple1 := 0.6 + 0.4*math.Sin(2*math.Pi*1.7*t+0.3*math.Sin(2*math.Pi*0.25*t))
+				ripple2 := 0.6 + 0.4*math.Sin(2*math.Pi*2.9*t)
+				lp = lp*0.72 + pink*0.28
+				lp2 = lp2*0.90 + lp*0.10
+				band := lp - lp2
+				if rng.Intn(180) == 0 {
+					dropAmp = 0.15 + rng.Float64()*0.20
+				}
+				dropAmp *= 0.985
+				out = (band*1.8*ripple1 + pink*0.28*ripple2 + dropAmp*white*0.22) * 0.65
+			case "night":
+				// Quiet night breeze + soft 4.2kHz cricket chirps
+				lp = lp*0.93 + pink*0.07
+				chirpCycle := math.Mod(t, 1.4)
+				cricket := 0.0
+				if chirpCycle < 0.36 {
+					pulse := math.Mod(chirpCycle, 0.09)
+					if pulse < 0.045 {
+						env := math.Sin(math.Pi * pulse / 0.045)
+						cricket = env * math.Sin(2*math.Pi*4200*t) * 0.065
+					}
+				}
+				out = lp*0.9 + brownOut*0.22 + cricket
+			case "train":
+				// Rhythmic "da-dum ... da-dum" railway cadence over warm cabin rumble
+				beat := math.Mod(t, 1.15)
+				clack := 0.0
+				if (beat >= 0.00 && beat < 0.05) || (beat >= 0.16 && beat < 0.21) {
+					clack = 0.24
+				}
+				lp = lp*0.92 + brownOut*0.08
+				out = lp*0.65 + pink*0.16 + clack*brownOut*0.42
 			case "rain":
-				// Steady rain hiss + soft random droplet ticks
 				if rng.Intn(420) == 0 {
 					dropAmp = 0.18 + rng.Float64()*0.22
 				}

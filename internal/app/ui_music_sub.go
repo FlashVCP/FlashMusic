@@ -388,11 +388,15 @@ func (a *app) sleepRelaxPage(c *ui.Context) {
 		}
 		presets := []whiteNoisePreset{
 			{Scene: "rain", Title: "🌧️ 细雨滴落", Desc: "绵密雨声 · 遮蔽环境杂音"},
+			{Scene: "thunder", Title: "⛈️ 雷雨交加", Desc: "远雷低鸣 · 沉浸安神入眠"},
 			{Scene: "ocean", Title: "🌊 海浪潮汐", Desc: "舒缓海浪 · 深度放松助眠"},
+			{Scene: "stream", Title: "🏞️ 溪流潺潺", Desc: "山涧清泉 · 灵动舒心解压"},
+			{Scene: "wind", Title: "🌲 森林微风", Desc: "林间轻风 · 自然呼吸节奏"},
+			{Scene: "night", Title: "🌙 夏夜虫鸣", Desc: "静谧晚风 · 轻柔蟋蟀声"},
+			{Scene: "fire", Title: "🔥 深夜壁炉", Desc: "炭火微响 · 温暖陪伴入眠"},
+			{Scene: "train", Title: "🚂 绿皮火车", Desc: "铁轨韵律 · 规律节奏催眠"},
 			{Scene: "pink", Title: "🎧 粉红噪音", Desc: "均衡暖调 · 专注学习与睡眠"},
 			{Scene: "brown", Title: "🪵 深棕暖噪", Desc: "低频沉稳 · 缓解焦虑耳鸣"},
-			{Scene: "wind", Title: "🌲 森林微风", Desc: "林间轻风 · 自然呼吸节奏"},
-			{Scene: "fire", Title: "🔥 深夜壁炉", Desc: "炭火微响 · 温暖陪伴入眠"},
 		}
 		ui.Text(c, "纯净白噪音（本地合成 · 秒开无延迟）").FontSize(15).FontWeight(700).TextColor(p.text).Margin(0, 0, 10, 0)
 		wnCols := a.columns(c, 220)
