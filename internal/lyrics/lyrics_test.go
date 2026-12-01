@@ -100,3 +100,20 @@ func TestIsCredit(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineWordTimedLRC(t *testing.T) {
+	raw := "[ti:巷口]\n[00:18.05]窗[00:18.24]外[00:18.43]雨[00:18.70]停[00:19.36]\n[00:21.82][01:21.82]重复歌词行"
+	lines := Build(raw, "", "")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 parsed lines, got %d: %+v", len(lines), lines)
+	}
+	if lines[0].Text != "窗外雨停" || !lines[0].Timed || len(lines[0].Words) != 4 {
+		t.Fatalf("unexpected inline word line: %+v", lines[0])
+	}
+	if lines[0].Words[0].Text != "窗" || lines[0].Words[0].Start != 18050*time.Millisecond || lines[0].Words[0].End != 18240*time.Millisecond {
+		t.Fatalf("unexpected first word timing: %+v", lines[0].Words[0])
+	}
+	if lines[1].Text != "重复歌词行" || lines[2].Text != "重复歌词行" {
+		t.Fatalf("expected multi-tag LRC preserved, got %+v and %+v", lines[1], lines[2])
+	}
+}

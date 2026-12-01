@@ -32,29 +32,80 @@ type Word struct {
 
 var lrcTime = regexp.MustCompile(`\[(\d+):(\d+)(?:[.:](\d+))?\]`)
 
-// parseLRC reads lyrics in the LRC format, as NetEase serves them: a line
-// may carry several times, and credits come as lines of their own.
+func parseLRCTime(raw string, m []int) time.Duration {
+	min, _ := strconv.Atoi(raw[m[2]:m[3]])
+	sec, _ := strconv.Atoi(raw[m[4]:m[5]])
+	var frac time.Duration
+	if m[6] >= 0 {
+		f := raw[m[6]:m[7]]
+		n, _ := strconv.Atoi(f)
+		frac = time.Duration(n) * time.Second
+		for range len(f) {
+			frac /= 10
+		}
+	}
+	return time.Duration(min)*time.Minute + time.Duration(sec)*time.Second + frac
+}
+
+// parseLRC reads lyrics in the LRC format, supporting both standard multi-tag
+// lines ("[t1][t2]line") and inline word-timed lines ("[t0]w0[t1]w1[t2]").
 func parseLRC(lrc string) []Line {
 	var out []Line
 	for _, raw := range strings.Split(lrc, "\n") {
+		raw = strings.TrimRight(raw, "\r")
 		times := lrcTime.FindAllStringSubmatchIndex(raw, -1)
 		if len(times) == 0 {
 			continue
 		}
-		text := strings.TrimSpace(raw[times[len(times)-1][1]:])
-		for _, m := range times {
-			min, _ := strconv.Atoi(raw[m[2]:m[3]])
-			sec, _ := strconv.Atoi(raw[m[4]:m[5]])
-			var frac time.Duration
-			if m[6] >= 0 {
-				f := raw[m[6]:m[7]]
-				n, _ := strconv.Atoi(f)
-				frac = time.Duration(n) * time.Second
-				for range len(f) {
-					frac /= 10
+		// Check if any text sits between consecutive timestamps (inline word-timed LRC).
+		inlineWords := false
+		for i := 0; i+1 < len(times); i++ {
+			if strings.TrimSpace(raw[times[i][1]:times[i+1][0]]) != "" {
+				inlineWords = true
+				break
+			}
+		}
+		if inlineWords {
+			var full strings.Builder
+			var words []Word
+			lineStart := parseLRCTime(raw, times[0])
+			lineEnd := lineStart
+			for i, m := range times {
+				at := parseLRCTime(raw, m)
+				segEnd := len(raw)
+				nextAt := at + 200*time.Millisecond
+				if i+1 < len(times) {
+					segEnd = times[i+1][0]
+					nextAt = parseLRCTime(raw, times[i+1])
+					if nextAt < at {
+						nextAt = at
+					}
+				}
+				if nextAt > lineEnd {
+					lineEnd = nextAt
+				}
+				seg := raw[m[1]:segEnd]
+				if seg != "" {
+					full.WriteString(seg)
+					words = append(words, Word{Text: seg, Start: at, End: nextAt})
 				}
 			}
-			at := time.Duration(min)*time.Minute + time.Duration(sec)*time.Second + frac
+			txt := strings.TrimSpace(full.String())
+			if txt != "" {
+				out = append(out, Line{
+					At:    lineStart,
+					End:   lineEnd,
+					Text:  txt,
+					Words: words,
+					Timed: len(words) > 0,
+				})
+			}
+			continue
+		}
+
+		text := strings.TrimSpace(raw[times[len(times)-1][1]:])
+		for _, m := range times {
+			at := parseLRCTime(raw, m)
 			out = append(out, Line{At: at, Text: text})
 		}
 	}
@@ -122,6 +173,9 @@ func Build(lrc, translation, yrc string) []Line {
 			}
 		}
 		for i := range lines {
+			if lines[i].Timed && len(lines[i].Words) > 0 {
+				continue
+			}
 			end := lines[i].At + 6*time.Second
 			if i+1 < len(lines) {
 				end = min(end, lines[i+1].At)
