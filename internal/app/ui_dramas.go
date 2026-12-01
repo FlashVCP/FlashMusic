@@ -1289,6 +1289,7 @@ func (a *app) prewarmDramaTheater() {
 	if a.win == nil || !a.dramaPrewarmStarted.CompareAndSwap(false, true) {
 		return
 	}
+	StartBackgroundDramaCatalogSync()
 	go func() {
 		vcp.GetRuleManager()
 		srv := vcp.GetLocalStreamServer()

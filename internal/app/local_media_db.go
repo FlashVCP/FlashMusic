@@ -110,6 +110,13 @@ func (m *LocalMediaDB) initSchema() error {
 	CREATE INDEX IF NOT EXISTS idx_drama_cat ON t_dramas(category);
 	CREATE INDEX IF NOT EXISTS idx_drama_board ON t_dramas(board);
 	CREATE INDEX IF NOT EXISTS idx_drama_play ON t_dramas(play_count DESC);
+
+	-- 客户端后台同步水位线状态表
+	CREATE TABLE IF NOT EXISTS t_sync_state (
+		key TEXT PRIMARY KEY,
+		val TEXT NOT NULL,
+		updated_at INTEGER DEFAULT (strftime('%s', 'now'))
+	);
 	`
 	_, err := m.db.Exec(schema)
 	return err
@@ -304,6 +311,34 @@ func (m *LocalMediaDB) DeleteDramasByIDs(ids []int64) error {
 	return tx.Commit()
 }
 
+// GetSyncState 读取本地同步状态键值
+func (m *LocalMediaDB) GetSyncState(key string) string {
+	if m == nil || m.db == nil || key == "" {
+		return ""
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var val string
+	if err := m.db.QueryRow("SELECT val FROM t_sync_state WHERE key = ?", key).Scan(&val); err != nil {
+		return ""
+	}
+	return val
+}
+
+// SetSyncState 写入本地同步状态键值
+func (m *LocalMediaDB) SetSyncState(key, val string) error {
+	if m == nil || m.db == nil || key == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, err := m.db.Exec(
+		"INSERT INTO t_sync_state (key, val, updated_at) VALUES (?, ?, strftime('%s', 'now')) ON CONFLICT(key) DO UPDATE SET val=excluded.val, updated_at=excluded.updated_at",
+		key, val,
+	)
+	return err
+}
+
 // QueryDramas 本地毫秒级按分类、流派标签、榜单与搜索词检索微短剧
 func (m *LocalMediaDB) QueryDramas(category, tag, board, query string, limit int) []*vcp.DramaItem {
 	if m == nil || m.db == nil {
@@ -312,7 +347,7 @@ func (m *LocalMediaDB) QueryDramas(category, tag, board, query string, limit int
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	sqlStr := "SELECT raw_json FROM t_dramas WHERE updated_at >= strftime('%s', 'now') - 604800"
+	sqlStr := "SELECT raw_json FROM t_dramas WHERE 1=1"
 	var args []interface{}
 
 	if category != "" && category != "全部" {
