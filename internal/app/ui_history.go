@@ -247,8 +247,9 @@ func (a *app) renderMusicHistory(c *ui.Context) {
 									ui.Text(c, track.Name).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(1)
 									ui.Text(c, track.ArtistNames()).FontSize(12).TextColor(p.muted).SingleLine()
 								})
-								ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(ui.RGB(212, 168, 83).Alpha(0.15)).Children(func() {
-									ui.Text(c, "SQ 320K").FontSize(12).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
+								sqBg, sqBorder, sqFg := qualityBadgeColors(p.dark, "sq")
+								ui.Box(c).Padding(1, 5, 1, 5).Radius(3).Background(sqBg).Border(0.8, sqBorder).Children(func() {
+									ui.Text(c, "SQ 320K").FontSize(11.5).FontWeight(700).TextColor(sqFg)
 								})
 								ui.Icon(c, iconPlay).Size(14, 14).TextColor(p.accent).Margin(0, 0, 0, 6)
 							})
@@ -318,26 +319,7 @@ func (a *app) renderMusicHistory(c *ui.Context) {
 						ui.RichText(c, spans...).FontSize(13.5).SingleLine()
 
 						ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-							// 音质徽标
-							badgeText := "标准"
-							badgeBg := ui.RGB(140, 140, 150).Alpha(0.12)
-							badgeBorder := ui.RGB(140, 140, 150).Alpha(0.4)
-							badgeFg := p.muted
-
-							if (tr.Privilege != nil && tr.Privilege.Pl >= 999000) || tr.ID >= 1000000000000000 {
-								badgeText = "无损 SQ"
-								badgeBg = ui.RGB(212, 168, 83).Alpha(0.15)
-								badgeBorder = ui.RGB(212, 168, 83).Alpha(0.6)
-								badgeFg = ui.RGB(226, 184, 102)
-							} else if tr.Privilege != nil && tr.Privilege.Pl >= 320000 || tr.Fee == 1 {
-								badgeText = "HQ"
-								badgeBg = ui.RGB(147, 112, 219).Alpha(0.15)
-								badgeBorder = ui.RGB(147, 112, 219).Alpha(0.6)
-								badgeFg = ui.RGB(176, 142, 248)
-							}
-							ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(badgeBg).Border(0.8, badgeBorder).Children(func() {
-								ui.Text(c, badgeText).FontSize(12).FontWeight(700).TextColor(badgeFg)
-							})
+							trackQualityBadge(c, p.dark, &tr)
 
 							if !tr.Playable() {
 								ui.Text(c, "VIP").FontSize(12).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))

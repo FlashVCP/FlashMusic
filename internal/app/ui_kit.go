@@ -152,6 +152,70 @@ func pillButton(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.E
 	return b
 }
 
+// qualityBadgeColors returns crisp, high-contrast (bg, border, fg) colors for audio quality badges.
+func qualityBadgeColors(dark bool, tier string) (bg, border, fg ui.Color) {
+	switch tier {
+	case "vip":
+		if dark {
+			fg = ui.RGB(251, 146, 60)
+			return ui.RGB(249, 115, 22).Alpha(0.18), ui.RGB(251, 146, 60).Alpha(0.45), fg
+		}
+		fg = ui.RGB(194, 65, 12)
+		return ui.RGB(255, 247, 237), ui.RGB(253, 186, 116), fg
+	case "sq":
+		if dark {
+			fg = ui.RGB(52, 211, 153)
+			return ui.RGB(16, 185, 129).Alpha(0.16), ui.RGB(52, 211, 153).Alpha(0.40), fg
+		}
+		fg = ui.RGB(4, 120, 87)
+		return ui.RGB(236, 253, 245), ui.RGB(167, 243, 208), fg
+	case "hq":
+		if dark {
+			fg = ui.RGB(167, 139, 250)
+			return ui.RGB(139, 92, 246).Alpha(0.18), ui.RGB(167, 139, 250).Alpha(0.45), fg
+		}
+		fg = ui.RGB(109, 40, 217)
+		return ui.RGB(245, 243, 255), ui.RGB(221, 214, 254), fg
+	case "cold":
+		if dark {
+			fg = ui.RGB(34, 211, 238)
+			return ui.RGB(6, 182, 212).Alpha(0.16), ui.RGB(34, 211, 238).Alpha(0.40), fg
+		}
+		fg = ui.RGB(14, 116, 144)
+		return ui.RGB(236, 254, 255), ui.RGB(165, 243, 252), fg
+	case "audiobook":
+		if dark {
+			fg = ui.RGB(251, 191, 36)
+			return ui.RGB(245, 158, 11).Alpha(0.18), ui.RGB(251, 191, 36).Alpha(0.45), fg
+		}
+		fg = ui.RGB(180, 83, 9)
+		return ui.RGB(255, 251, 235), ui.RGB(253, 230, 138), fg
+	default:
+		if dark {
+			fg = ui.RGB(156, 163, 175)
+			return ui.RGB(156, 163, 175).Alpha(0.14), ui.RGB(156, 163, 175).Alpha(0.35), fg
+		}
+		fg = ui.RGB(75, 85, 99)
+		return ui.RGB(243, 244, 246), ui.RGB(209, 213, 219), fg
+	}
+}
+
+func trackQualityBadge(c *ui.Context, dark bool, tr *netease.Track) {
+	badgeText := "标准"
+	tier := "std"
+	if tr != nil && ((tr.Privilege != nil && tr.Privilege.Pl >= 999000) || tr.ID >= 1000000000000000) {
+		badgeText = "无损 SQ"
+		tier = "sq"
+	} else if tr != nil && ((tr.Privilege != nil && tr.Privilege.Pl >= 320000) || tr.Fee == 1) {
+		badgeText = "HQ"
+		tier = "hq"
+	}
+	bg, border, fg := qualityBadgeColors(dark, tier)
+	ui.Box(c).Padding(1, 5, 1, 5).Radius(3).Background(bg).Border(0.8, border).Children(func() {
+		ui.Text(c, badgeText).FontSize(11.5).FontWeight(700).TextColor(fg)
+	})
+}
+
 // cover shows an artwork, or a placeholder of the same size while it loads.
 func (a *app) cover(c *ui.Context, url string, px int, size, radius float32) ui.Element {
 	p := a.pal

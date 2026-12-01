@@ -401,8 +401,9 @@ func (a *app) homePage(c *ui.Context) {
 										ui.Text(c, track.Name).FontSize(13).FontWeight(500).TextColor(p.text).MaxLines(1)
 										ui.Text(c, track.ArtistNames()).FontSize(11.5).TextColor(p.muted).MaxLines(1)
 									})
-									ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(ui.RGB(212, 168, 83).Alpha(0.12)).Children(func() {
-										ui.Text(c, "SQ 320K").FontSize(11).FontWeight(500).TextColor(ui.RGB(212, 168, 83))
+									sqBg, sqBorder, sqFg := qualityBadgeColors(p.dark, "sq")
+									ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(sqBg).Border(0.8, sqBorder).Children(func() {
+										ui.Text(c, "SQ 320K").FontSize(11).FontWeight(700).TextColor(sqFg)
 									})
 									ui.Icon(c, iconPlay).Size(12, 12).TextColor(navColorHall)
 								})
@@ -940,26 +941,7 @@ func (a *app) algerTrackRow(c *ui.Context, pl *netease.Playlist, tr *netease.Tra
 				ui.RichText(c, spans...).FontSize(13.5).SingleLine()
 
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					// 音质标识 (无损 SQ / HQ / 标准)
-					badgeText := "标准"
-					badgeBg := ui.RGB(140, 140, 150).Alpha(0.12)
-					badgeBorder := ui.RGB(140, 140, 150).Alpha(0.4)
-					badgeFg := p.muted
-
-					if (tr.Privilege != nil && tr.Privilege.Pl >= 999000) || tr.ID >= 1000000000000000 {
-						badgeText = "无损 SQ"
-						badgeBg = ui.RGB(212, 168, 83).Alpha(0.15)
-						badgeBorder = ui.RGB(212, 168, 83).Alpha(0.6)
-						badgeFg = ui.RGB(226, 184, 102)
-					} else if tr.Privilege != nil && tr.Privilege.Pl >= 320000 || tr.Fee == 1 {
-						badgeText = "HQ"
-						badgeBg = ui.RGB(147, 112, 219).Alpha(0.15)
-						badgeBorder = ui.RGB(147, 112, 219).Alpha(0.6)
-						badgeFg = ui.RGB(176, 142, 248)
-					}
-					ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(badgeBg).Border(0.8, badgeBorder).Children(func() {
-						ui.Text(c, badgeText).FontSize(12).FontWeight(700).TextColor(badgeFg)
-					})
+					trackQualityBadge(c, p.dark, tr)
 
 					if !tr.Playable() {
 						ui.Text(c, "VIP").FontSize(12).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))
@@ -1211,27 +1193,7 @@ func (a *app) trackRows(c *ui.Context, tracks []netease.Track, covers bool, head
 					}
 					ui.RichText(c, spans...).FontSize(14.5).SingleLine()
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						// Audio quality badge (Lossless SQ / HQ / Standard multi-tier)
-						badgeText := "标准"
-						badgeBg := ui.RGB(140, 140, 150).Alpha(0.12)
-						badgeBorder := ui.RGB(140, 140, 150).Alpha(0.4)
-						badgeFg := p.muted
-
-						if (tr.Privilege != nil && tr.Privilege.Pl >= 999000) || tr.ID >= 1000000000000000 {
-							badgeText = "无损 SQ"
-							badgeBg = ui.RGB(212, 168, 83).Alpha(0.15)
-							badgeBorder = ui.RGB(212, 168, 83).Alpha(0.6)
-							badgeFg = ui.RGB(226, 184, 102)
-						} else if tr.Privilege != nil && tr.Privilege.Pl >= 320000 || tr.Fee == 1 {
-							badgeText = "HQ"
-							badgeBg = ui.RGB(147, 112, 219).Alpha(0.15)
-							badgeBorder = ui.RGB(147, 112, 219).Alpha(0.6)
-							badgeFg = ui.RGB(176, 142, 248)
-						}
-
-						ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(badgeBg).Border(0.8, badgeBorder).Children(func() {
-							ui.Text(c, badgeText).FontSize(12).FontWeight(700).TextColor(badgeFg)
-						})
+						trackQualityBadge(c, p.dark, tr)
 						if !tr.Playable() {
 							ui.Text(c, "VIP").FontSize(12).FontWeight(800).TextColor(p.accent).Padding(0, 4).Radius(3).Border(1, p.accent.Alpha(0.6))
 						}
@@ -1404,8 +1366,9 @@ func (a *app) favoritesPage(c *ui.Context) {
 						}
 						ui.Text(c, track.Name).FontSize(13.5).FontWeight(500).TextColor(titleColor).MaxLines(1)
 						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-							ui.Box(c).Padding(0.5, 3, 0.5, 3).Radius(3).Background(ui.RGB(212, 168, 83).Alpha(0.15)).Border(0.6, ui.RGB(212, 168, 83).Alpha(0.6)).Children(func() {
-								ui.Text(c, "SQ 320K").FontSize(12).FontWeight(700).TextColor(ui.RGB(226, 184, 102))
+							sqBg, sqBorder, sqFg := qualityBadgeColors(p.dark, "sq")
+							ui.Box(c).Padding(1, 4, 1, 4).Radius(3).Background(sqBg).Border(0.8, sqBorder).Children(func() {
+								ui.Text(c, "SQ 320K").FontSize(11).FontWeight(700).TextColor(sqFg)
 							})
 						})
 					})
