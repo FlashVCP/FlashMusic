@@ -226,7 +226,7 @@ func RankAndDeduplicateMusicTracks(tracks []MusicTrack, query string) []MusicTra
 	return deduped
 }
 
-func queryDirectPlayIntent(trackID, quality string) (*MusicPlayIntentResult, error) {
+func queryDirectPlayIntent(trackID, title, artist, quality string) (*MusicPlayIntentResult, error) {
 	if quality == "" {
 		quality = "lossless"
 	}
@@ -235,6 +235,12 @@ func queryDirectPlayIntent(trackID, quality string) (*MusicPlayIntentResult, err
 		"clientRegion":   "CN",
 		"quality":        quality,
 		"excludeSources": []string{"youtube-audio"},
+	}
+	if strings.TrimSpace(title) != "" {
+		payload["title"] = strings.TrimSpace(title)
+	}
+	if strings.TrimSpace(artist) != "" {
+		payload["artist"] = strings.TrimSpace(artist)
 	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -275,17 +281,17 @@ func queryDirectPlayIntent(trackID, quality string) (*MusicPlayIntentResult, err
 // Handles both 64-bit server track IDs and legacy third-party IDs seamlessly.
 func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntentResult, error) {
 	triedIDs := make(map[string]bool)
-	tryDirect := func(id, q string) (*MusicPlayIntentResult, error) {
+	tryDirect := func(id, candTitle, candArtist, q string) (*MusicPlayIntentResult, error) {
 		if id == "" || triedIDs[id+":"+q] {
 			return nil, fmt.Errorf("skipped")
 		}
 		triedIDs[id+":"+q] = true
-		return queryDirectPlayIntent(id, q)
+		return queryDirectPlayIntent(id, candTitle, candArtist, q)
 	}
 
 	// 1. 若 trackID 是服务端标准 64 位数字 ID (长度通常 >= 18)，优先直接请求
 	if len(trackID) >= 18 {
-		if res, err := tryDirect(trackID, quality); err == nil && res != nil && res.URL != "" {
+		if res, err := tryDirect(trackID, title, artist, quality); err == nil && res != nil && res.URL != "" {
 			return res, nil
 		}
 	}
@@ -310,7 +316,7 @@ func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntent
 		if err == nil && len(tracks) > 0 {
 			for _, tr := range tracks {
 				if tr.TrackID != "" {
-					if res, err := tryDirect(tr.TrackID, quality); err == nil && res != nil && res.URL != "" {
+					if res, err := tryDirect(tr.TrackID, tr.Title, tr.Artist, quality); err == nil && res != nil && res.URL != "" {
 						return res, nil
 					}
 				}
@@ -318,7 +324,7 @@ func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntent
 			if quality != "standard" {
 				for _, tr := range tracks {
 					if tr.TrackID != "" {
-						if res, err := tryDirect(tr.TrackID, "standard"); err == nil && res != nil && res.URL != "" {
+						if res, err := tryDirect(tr.TrackID, tr.Title, tr.Artist, "standard"); err == nil && res != nil && res.URL != "" {
 							return res, nil
 						}
 					}
@@ -329,7 +335,7 @@ func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntent
 
 	// 3. 兜底尝试原始 trackID
 	if trackID != "" {
-		return tryDirect(trackID, quality)
+		return tryDirect(trackID, title, artist, quality)
 	}
 
 	return nil, fmt.Errorf("no matching stream found for title=%q artist=%q", title, artist)
