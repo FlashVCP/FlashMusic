@@ -714,6 +714,9 @@ func (a *app) radioPlayerBar(c *ui.Context) {
 					ui.Icon(c, playIcon).Size(15, 15)
 				})
 				if playBtn.Clicked() && a.cinemaMPV != nil {
+					if a.radio.paused {
+						a.stopOtherAudioSources("radio")
+					}
 					a.cinemaMPV.TogglePause()
 				}
 			})

@@ -799,10 +799,16 @@ func (a *app) handleSpace() {
 		return
 	}
 	if a.route.page == pageLive && a.live.selected != nil && a.cinemaMPV != nil {
+		if a.live.paused {
+			a.stopOtherAudioSources("live")
+		}
 		a.cinemaMPV.TogglePause()
 		return
 	}
 	if a.radio.playing != nil && a.cinemaMPV != nil {
+		if a.radio.paused {
+			a.stopOtherAudioSources("radio")
+		}
 		a.cinemaMPV.TogglePause()
 		return
 	}
