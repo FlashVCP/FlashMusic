@@ -9,16 +9,34 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
-	"netease-music-mygo/internal/vcp"
 )
 
+var sleepNoiseCategories = []struct {
+	Label string
+	Query string
+}{
+	{"🌧️ 细雨", "白噪音 雨声"},
+	{"⛈️ 雷雨", "白噪音 雷雨"},
+	{"🌊 海浪", "白噪音 海浪"},
+	{"🏞️ 溪流", "白噪音 溪流"},
+	{"🌲 森林", "白噪音 森林"},
+	{"🌙 虫鸣", "白噪音 虫鸣"},
+	{"🔥 壁炉", "白噪音 壁炉"},
+	{"🚂 火车", "白噪音 火车"},
+	{"☕ 咖啡馆", "白噪音 咖啡馆"},
+	{"🎧 ASMR", "ASMR 助眠"},
+}
+
 type musicSubState struct {
-	sleepStations  []radioStation
-	sleepPlaylists []netease.Playlist
-	sleepHasMore   bool
-	sleepMoreBusy  bool
-	sleepLoading   bool
-	sleepLoaded    bool
+	sleepNoiseCat     string
+	sleepNoiseTracks  map[string][]netease.Track
+	sleepNoiseLoading bool
+	sleepStations     []radioStation
+	sleepPlaylists    []netease.Playlist
+	sleepHasMore      bool
+	sleepMoreBusy     bool
+	sleepLoading      bool
+	sleepLoaded       bool
 
 	knowledgePodcasts []netease.Podcast
 	knowledgeStations []radioStation
@@ -38,6 +56,15 @@ type musicSubState struct {
 
 func (a *app) ensureSleepRelax() {
 	s := &a.musicSub
+	if s.sleepNoiseCat == "" {
+		s.sleepNoiseCat = sleepNoiseCategories[0].Label
+	}
+	if s.sleepNoiseTracks == nil {
+		s.sleepNoiseTracks = make(map[string][]netease.Track)
+	}
+	if len(s.sleepNoiseTracks[s.sleepNoiseCat]) == 0 && !s.sleepNoiseLoading {
+		a.loadSleepNoiseCategory(s.sleepNoiseCat)
+	}
 	if s.sleepLoaded || s.sleepLoading {
 		return
 	}
@@ -60,6 +87,39 @@ func (a *app) ensureSleepRelax() {
 			a.musicSub.sleepStations = stations
 			a.musicSub.sleepPlaylists = playlists
 			a.musicSub.sleepHasMore = more && len(playlists) > 0
+		})
+	}()
+}
+
+func (a *app) loadSleepNoiseCategory(cat string) {
+	s := &a.musicSub
+	s.sleepNoiseCat = cat
+	if s.sleepNoiseTracks == nil {
+		s.sleepNoiseTracks = make(map[string][]netease.Track)
+	}
+	if len(s.sleepNoiseTracks[cat]) > 0 {
+		return
+	}
+	query := sleepNoiseCategories[0].Query
+	for _, c := range sleepNoiseCategories {
+		if c.Label == cat {
+			query = c.Query
+			break
+		}
+	}
+	s.sleepNoiseLoading = true
+	win := a.win
+	go func() {
+		tracks, _ := netease.Search(query, 18)
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.musicSub.sleepNoiseLoading = false
+			if a.musicSub.sleepNoiseTracks == nil {
+				a.musicSub.sleepNoiseTracks = make(map[string][]netease.Track)
+			}
+			a.musicSub.sleepNoiseTracks[cat] = tracks
 		})
 	}()
 }
@@ -342,67 +402,76 @@ func (a *app) sleepRelaxPage(c *ui.Context) {
 
 		a.renderInlineRadioBanner(c)
 
-		// Built-in zero-latency synthesized white noise presets
-		type whiteNoisePreset struct {
-			Scene string
-			Title string
-			Desc  string
-		}
-		presets := []whiteNoisePreset{
-			{Scene: "rain", Title: "🌧️ 细雨滴落", Desc: "绵密雨声 · 遮蔽环境杂音"},
-			{Scene: "thunder", Title: "⛈️ 雷雨交加", Desc: "远雷低鸣 · 沉浸安神入眠"},
-			{Scene: "ocean", Title: "🌊 海浪潮汐", Desc: "舒缓海浪 · 深度放松助眠"},
-			{Scene: "stream", Title: "🏞️ 溪流潺潺", Desc: "山涧清泉 · 灵动舒心解压"},
-			{Scene: "wind", Title: "🌲 森林微风", Desc: "林间轻风 · 自然呼吸节奏"},
-			{Scene: "night", Title: "🌙 夏夜虫鸣", Desc: "静谧晚风 · 轻柔蟋蟀声"},
-			{Scene: "fire", Title: "🔥 深夜壁炉", Desc: "炭火微响 · 温暖陪伴入眠"},
-			{Scene: "train", Title: "🚂 绿皮火车", Desc: "铁轨韵律 · 规律节奏催眠"},
-			{Scene: "pink", Title: "🎧 粉红噪音", Desc: "均衡暖调 · 专注学习与睡眠"},
-			{Scene: "brown", Title: "🪵 深棕暖噪", Desc: "低频沉稳 · 缓解焦虑耳鸣"},
-		}
-		ui.Text(c, "纯净白噪音（本地合成 · 秒开无延迟）").FontSize(15).FontWeight(700).TextColor(p.text).Margin(0, 0, 10, 0)
-		wnCols := a.columns(c, 220)
-		ui.Grid(c.Key("sleep-wn-grid")).Columns(wnCols).GapX(14).GapY(12).Children(func() {
-			for _, wp := range presets {
-				preset := wp
-				uid := "wn-" + preset.Scene
-				isPlaying := a.radio.playing != nil && a.radio.playing.StationUUID == uid
-				card := ui.ButtonBase(c.Key("wn-"+preset.Scene)).Padding(12).Radius(10).
-					Background(p.card).Border(1, p.hairline).FocusRing(false).Label(preset.Title)
-				if isPlaying {
-					card.Border(1.5, navColorHall).Background(navColorHall.Alpha(0.08))
-				} else if card.Hovered() {
-					card.Background(p.hover).Border(1, navColorHall.Alpha(0.45))
+		ui.Text(c, "真实白噪音曲库（按场景分类 · 统一底部播放器循环播放）").FontSize(15).FontWeight(700).TextColor(p.text).Margin(0, 0, 10, 0)
+		ui.Row(c.Key("sleep-noise-cats")).Wrap().Gap(8).Margin(0, 0, 14, 0).Children(func() {
+			for _, cat := range sleepNoiseCategories {
+				active := s.sleepNoiseCat == cat.Label
+				bg, fg := p.card, p.text
+				if active {
+					bg, fg = navColorHall, p.onAccent
 				}
-				card.Children(func() {
-					ui.Row(c).Fill().AlignItems(ui.Center).Gap(10).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-							ui.Text(c, preset.Title).FontSize(13.5).FontWeight(700).TextColor(p.text).SingleLine()
-							ui.Text(c, preset.Desc).FontSize(11.5).TextColor(p.muted).SingleLine()
-						})
-						lbl := "播放"
-						if isPlaying {
-							lbl = "播放中"
-						}
-						ui.Box(c).Padding(3, 8, 3, 8).Radius(999).Background(navColorHall.Alpha(0.14)).Children(func() {
-							ui.Text(c, lbl).FontSize(11).FontWeight(700).TextColor(navColorHall)
-						})
-					})
-				})
-				if card.Clicked() {
-					if srv := vcp.GetLocalStreamServer(); srv != nil && srv.GetBaseURL() != "" {
-						a.playRadioStation(radioStation{
-							StationUUID: uid,
-							Name:        preset.Title,
-							URLResolved: srv.GetBaseURL() + "/stream/whitenoise?scene=" + preset.Scene,
-							Country:     "本地纯净合成",
-							Language:    "PCM 无损",
-							Tags:        preset.Desc,
-						})
+				b := ui.ButtonBase(c.Key("sleep-cat-"+cat.Label)).Padding(6, 12, 6, 12).Radius(999).
+					Background(bg).TextColor(fg).FocusRing(false)
+				if !active {
+					b.Border(1, p.hairline)
+					if b.Hovered() {
+						b.Background(p.hover)
 					}
+				}
+				b.Children(func() {
+					ui.Text(c, cat.Label).FontSize(12.5).FontWeight(600)
+				})
+				if b.Clicked() && !active {
+					a.loadSleepNoiseCategory(cat.Label)
 				}
 			}
 		})
+
+		noiseTracks := s.sleepNoiseTracks[s.sleepNoiseCat]
+		if s.sleepNoiseLoading && len(noiseTracks) == 0 {
+			ui.Box(c).Padding(24, 0, 24, 0).Center().Children(func() {
+				ui.Text(c, "正在从曲库检索真实白噪音录音…").FontSize(13).TextColor(p.muted)
+			})
+		} else if len(noiseTracks) > 0 {
+			curTr := a.pl.Current()
+			wnCols := a.columns(c, 260)
+			ui.Grid(c.Key("sleep-wn-tracks")).Columns(wnCols).GapX(14).GapY(10).Children(func() {
+				for i, tr := range noiseTracks {
+					idx := i
+					track := tr
+					isPlaying := curTr != nil && curTr.ID == track.ID
+					card := ui.ButtonBase(c.Key(fmt.Sprintf("wn-tr-%d-%d", idx, track.ID))).Padding(10, 12, 10, 12).Radius(10).
+						Background(p.card).Border(1, p.hairline).FocusRing(false).Label(track.Name)
+					if isPlaying {
+						card.Border(1.5, navColorHall).Background(navColorHall.Alpha(0.08))
+					} else if card.Hovered() {
+						card.Background(p.hover).Border(1, navColorHall.Alpha(0.45))
+					}
+					card.Children(func() {
+						ui.Row(c).Fill().AlignItems(ui.Center).Gap(10).Children(func() {
+							ui.Box(c).Size(42, 42).Radius(8).Background(p.hover).Clip().Children(func() {
+								a.coverFill(c, track.Album.PicURL, 100, 8)
+							})
+							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+								ui.Text(c, track.Name).FontSize(13).FontWeight(650).TextColor(p.text).SingleLine()
+								ui.Text(c, track.ArtistNames()).FontSize(11.5).TextColor(p.muted).SingleLine()
+							})
+							lbl := "播放"
+							if isPlaying {
+								lbl = "播放中"
+							}
+							ui.Box(c).Padding(3, 8, 3, 8).Radius(999).Background(navColorHall.Alpha(0.14)).Children(func() {
+								ui.Text(c, lbl).FontSize(11).FontWeight(700).TextColor(navColorHall)
+							})
+						})
+					})
+					if card.Clicked() {
+						a.stopRadio()
+						a.pl.PlayQueue(noiseTracks, idx)
+					}
+				}
+			})
+		}
 		ui.Box(c).Height(22)
 
 		if s.sleepLoading && !s.sleepLoaded {
