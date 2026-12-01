@@ -263,6 +263,35 @@ func (p *Player) AppendQueue(t netease.Track) {
 	p.sync()
 }
 
+// AppendQueueAll appends tracks not yet in the playback queue to the end and returns how many were added.
+func (p *Player) AppendQueueAll(tracks []netease.Track) int {
+	if len(tracks) == 0 {
+		return 0
+	}
+	if len(p.queue) == 0 {
+		p.PlayQueue(tracks, 0)
+		return len(tracks)
+	}
+	seen := make(map[int64]bool, len(p.queue))
+	for _, q := range p.queue {
+		seen[q.ID] = true
+	}
+	added := 0
+	for _, t := range tracks {
+		if t.ID == 0 || seen[t.ID] {
+			continue
+		}
+		seen[t.ID] = true
+		p.queue = append(p.queue, t)
+		p.order = append(p.order, len(p.queue)-1)
+		added++
+	}
+	if added > 0 {
+		p.sync()
+	}
+	return added
+}
+
 // PlaySingle plays a single track immediately. If it's already in queue, jumps to it.
 func (p *Player) PlaySingle(t netease.Track) {
 	if len(p.queue) == 0 {

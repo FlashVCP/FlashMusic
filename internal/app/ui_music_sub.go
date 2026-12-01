@@ -476,15 +476,30 @@ func (a *app) sleepRelaxPage(c *ui.Context) {
 
 		a.renderInlineRadioBanner(c)
 
-		ui.Row(c.Key("sleep-noise-title")).AlignItems(ui.Center).Gap(10).Margin(0, 0, 10, 0).Children(func() {
+		ui.Row(c.Key("sleep-noise-title")).AlignItems(ui.Center).Gap(8).Margin(0, 0, 10, 0).Children(func() {
 			ui.Text(c, "真实白噪音曲库（按场景分类 · 统一底部播放器循环播放）").FontSize(15).FontWeight(700).TextColor(p.text)
-			noiseCount := len(s.sleepNoiseTracks[s.sleepNoiseCat])
-			if noiseCount > 0 {
+			noiseTracksCur := s.sleepNoiseTracks[s.sleepNoiseCat]
+			if len(noiseTracksCur) > 0 {
 				ui.Box(c).Padding(2, 8).Radius(999).Background(navColorHall.Alpha(0.1)).Children(func() {
-					ui.Text(c, fmt.Sprintf("已加载 %d 首", noiseCount)).FontSize(11).FontWeight(600).TextColor(navColorHall)
+					ui.Text(c, fmt.Sprintf("已加载 %d 首", len(noiseTracksCur))).FontSize(11).FontWeight(600).TextColor(navColorHall)
 				})
 			}
 			ui.Spacer(c)
+			if len(noiseTracksCur) > 0 {
+				if pillButton(c.Key("sleep-noise-play-all"), nil, "▶ 全部播放", navColorHall, p.onAccent).Clicked() {
+					a.stopRadio()
+					a.pl.PlayQueue(noiseTracksCur, 0)
+					a.toast = fmt.Sprintf("开始播放 %d 首白噪音", len(noiseTracksCur))
+				}
+				if pillButton(c.Key("sleep-noise-add-all"), nil, "+ 加入列表", p.card, p.text).Border(1, p.hairline).Clicked() {
+					added := a.pl.AppendQueueAll(noiseTracksCur)
+					if added > 0 {
+						a.toast = fmt.Sprintf("已将 %d 首白噪音加入播放列表", added)
+					} else {
+						a.toast = "当前分类白噪音已在播放列表中"
+					}
+				}
+			}
 			refreshLabel := "换一批"
 			if s.sleepNoiseLoading {
 				refreshLabel = "刷新中…"
