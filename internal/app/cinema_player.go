@@ -71,6 +71,9 @@ func (a *app) playCinemaLine(line int) {
 		}
 	}
 	if a.cinemaMPV != nil {
+		if !paused {
+			a.stopOtherAudioSources("cinema")
+		}
 		if s.web != nil {
 			s.web.Destroy()
 			s.web = nil

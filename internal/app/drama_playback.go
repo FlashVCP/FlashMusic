@@ -139,6 +139,7 @@ func (a *app) playDramaFrom(drama *vcp.DramaItem, index int, second float64) {
 	}
 	token := hex.EncodeToString(nonce[:])
 	a.dramaPlayback = dramaPlaybackSession{token: token, scope: currentDramaScope(), drama: drama, episode: index, resume: second}
+	a.stopOtherAudioSources("drama")
 
 	if a.dramaMPV == nil {
 		if p, err := newDramaMPVPlayer(a); err == nil {
@@ -148,9 +149,6 @@ func (a *app) playDramaFrom(drama *vcp.DramaItem, index int, second float64) {
 		}
 	}
 	if a.dramaMPV != nil {
-		if a.pl != nil && a.pl.Playing() {
-			a.pl.TogglePlay()
-		}
 		a.dramaMPV.PlayEpisode(drama, index, second, token)
 		a.redraw()
 		return

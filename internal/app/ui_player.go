@@ -343,15 +343,13 @@ func (a *app) transport(c *ui.Context, color, dim, on ui.Color, size float32) {
 			ui.Icon(c, pIcon).Size(size*0.7, size*0.7).TextColor(a.pal.onAccent)
 		})
 		if playBtn.Clicked() {
-			if a.audiobookPlaying {
-				a.stopAudiobook()
+			if !pl.Playing() {
+				a.stopOtherAudioSources("music")
 			}
 			pl.TogglePlay()
 		}
 		if iconButton(c.Key("next"), iconNext, size*0.85, color, "下一首").Clicked() {
-			if a.audiobookPlaying {
-				a.stopAudiobook()
-			}
+			a.stopOtherAudioSources("music")
 			pl.Next()
 		}
 		repeat, ricon, repeatTip := dim, iconRepeat, "顺序播放（不循环）"

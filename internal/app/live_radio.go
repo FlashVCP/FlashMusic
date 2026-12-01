@@ -601,9 +601,7 @@ func (a *app) loadMoreRadioStations() {
 }
 
 func (a *app) playRadioStation(st radioStation) {
-	if a.pl != nil && a.pl.Playing() {
-		a.pl.Pause()
-	}
+	a.stopOtherAudioSources("radio")
 	a.live.selected = nil
 	a.cinema.selected = nil
 

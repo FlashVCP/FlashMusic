@@ -80,12 +80,30 @@ func (a *app) ensureAudiobookWeb() (*mygo.WebView, error) {
 	return v, nil
 }
 
-// playAudiobookTrack begins playback of an audiobook or novel chapter via in-process local CENC decrypt loopback.
-func (a *app) playAudiobookTrack(info AudiobookPlaybackInfo, resumeSec float64) {
-	// 1. Pause background music if playing to avoid audio mixing
-	if a.pl != nil {
+// stopOtherAudioSources ensures strict single-channel audio isolation across music, radio, audiobook, short drama, and cinema.
+func (a *app) stopOtherAudioSources(keep string) {
+	if keep != "music" && a.pl != nil && a.pl.Playing() {
 		a.pl.Pause()
 	}
+	if keep != "radio" && a.radio.playing != nil {
+		a.stopRadio()
+	}
+	if keep != "audiobook" && a.audiobookPlaying {
+		a.stopAudiobook()
+	}
+	if keep != "drama" && (a.dramaPlaying || a.svPlaying || a.dramaMiniPiP) {
+		a.dramaMiniPiP = false
+		a.stopVideo()
+	}
+	if keep != "cinema" && a.cinemaMPV != nil && a.cinema.token != "" {
+		a.cinemaMPV.Stop()
+	}
+}
+
+// playAudiobookTrack begins playback of an audiobook or novel chapter via in-process local CENC decrypt loopback.
+func (a *app) playAudiobookTrack(info AudiobookPlaybackInfo, resumeSec float64) {
+	// 1. Stop/pause all other audio/video sources to prevent mixing
+	a.stopOtherAudioSources("audiobook")
 
 	// 2. Set active audiobook state
 	a.audiobookPlaying = true
@@ -136,6 +154,9 @@ func (a *app) toggleAudiobookPlay() {
 		return
 	}
 	a.audiobookIsPaused = !a.audiobookIsPaused
+	if !a.audiobookIsPaused {
+		a.stopOtherAudioSources("audiobook")
+	}
 	_, _ = a.audiobookWeb.Page().Eval("window.togglePlay()")
 	a.redraw()
 }

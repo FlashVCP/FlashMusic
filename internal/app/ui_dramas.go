@@ -1398,10 +1398,14 @@ func (a *app) playNextDramaEpisode() {
 // toggleDramaPlay toggles video play/pause for the active short drama.
 func (a *app) toggleDramaPlay() {
 	if a.dramaPlaying && a.dramaMPV != nil {
+		if a.dramaMPV.snapshot().paused {
+			a.stopOtherAudioSources("drama")
+		}
 		a.dramaMPV.TogglePause()
 		return
 	}
 	if a.dramaPlaying && a.videoWeb != nil && !a.videoWeb.IsDestroyed() && a.videoWeb.Page() != nil {
+		a.stopOtherAudioSources("drama")
 		_, _ = a.videoWeb.Page().Eval(`window.togglePlay && window.togglePlay()`)
 		return
 	}
