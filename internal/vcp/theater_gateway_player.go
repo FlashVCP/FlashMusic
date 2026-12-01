@@ -348,10 +348,14 @@ func ResolveTheaterEpisodeStream(ctx context.Context, drama *DramaItem, episodeI
 			return nil, err
 		}
 		var payload struct {
-			Code    int               `json:"code"`
-			Streams map[string]string `json:"streams"`
+			Code        int               `json:"code"`
+			Streams     map[string]string `json:"streams"`
+			Unavailable bool              `json:"unavailable"`
 		}
 		if err := json.Unmarshal(body, &payload); err != nil || payload.Code != 0 || len(payload.Streams) == 0 {
+			if payload.Unavailable {
+				return nil, ErrDramaUnavailable
+			}
 			return nil, stationError("no playable streams returned")
 		}
 		abs := make(map[string]string, len(payload.Streams))

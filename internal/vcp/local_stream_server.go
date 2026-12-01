@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -1031,8 +1032,9 @@ func (s *LocalStreamServer) handleResolveStream(w http.ResponseWriter, r *http.R
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"code":  1,
-			"error": err.Error(),
+			"code":        1,
+			"error":       err.Error(),
+			"unavailable": errors.Is(err, ErrDramaUnavailable),
 		})
 		return
 	}

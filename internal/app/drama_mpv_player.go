@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"log"
@@ -917,10 +918,13 @@ func (p *dramaMPVPlayer) PlayEpisode(drama *vcp.DramaItem, epIndex int, resumeSe
 					p.requestRedraw()
 					time.Sleep(time.Duration(attempt) * 700 * time.Millisecond)
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 				resolved, resolveErr = vcp.ResolveTheaterEpisodeStream(ctx, drama, epIndex)
 				cancel()
 				if resolveErr == nil && resolved != nil && resolved.URL != "" {
+					break
+				}
+				if errors.Is(resolveErr, vcp.ErrDramaUnavailable) {
 					break
 				}
 			}
@@ -928,7 +932,11 @@ func (p *dramaMPVPlayer) PlayEpisode(drama *vcp.DramaItem, epIndex int, resumeSe
 				p.mu.Lock()
 				if !p.closed && p.generation == gen && p.slots[p.activeIdx] == active {
 					p.loading = false
-					p.errorMsg = "无法获取播放地址，请重试或换一集"
+					if errors.Is(resolveErr, vcp.ErrDramaUnavailable) {
+						p.errorMsg = "该集暂无可用片源，请换一集或稍后再试"
+					} else {
+						p.errorMsg = "无法获取播放地址，请重试或换一集"
+					}
 					p.mu.Unlock()
 					p.requestRedraw()
 					return

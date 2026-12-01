@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -21,6 +22,9 @@ import (
 	"strings"
 	"time"
 )
+
+// ErrDramaUnavailable indicates the episode currently has no playable upstream source.
+var ErrDramaUnavailable = errors.New("drama episode unavailable")
 
 const (
 	officialAppVersionCode = "74532"
@@ -970,6 +974,9 @@ func resolveTier4StationGateway(ctx context.Context, client *http.Client, dramaI
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("%w: station gateway HTTP %d", ErrDramaUnavailable, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("station gateway HTTP %d", resp.StatusCode)
 	}
@@ -1063,7 +1070,7 @@ func ResolveLocalDramaStreamWithFallback(ctx context.Context, dramaID int64, epN
 		vid = GetEpisodeVID(seriesIDStr, epNum)
 	}
 
-	httpClient := &http.Client{Timeout: 8 * time.Second}
+	httpClient := &http.Client{Timeout: 15 * time.Second}
 
 	if vid != "" {
 		device, err := GetOrCreateDeviceIdentity()
@@ -1142,5 +1149,8 @@ func ResolveLocalDramaStreamWithFallback(ctx context.Context, dramaID int64, epN
 		log.Printf("⚠️ [LocalLadder] L3_GATEWAY_GRID failed drama=%d ep=%d vid=%q: %v", dramaID, epNum, vid, t3Err)
 	}
 
+	if t3Err != nil && errors.Is(t3Err, ErrDramaUnavailable) {
+		return nil, fmt.Errorf("%w: %v", ErrDramaUnavailable, t3Err)
+	}
 	return nil, fmt.Errorf("all 3 ladder tiers (L1_FAST_V5 -> L2_NATIVE_SO -> L3_GATEWAY_GRID) exhausted for drama %d ep %d", dramaID, epNum)
 }
