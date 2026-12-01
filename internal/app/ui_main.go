@@ -401,8 +401,8 @@ func (a *app) sidebar(c *ui.Context) {
 			a.navSectionHeader(c, "视界中心", "VOD·LIVE", navColorVod)
 			a.navItem(c, iconClapperboard, "微短剧场", route{page: pageDramas}, navColorVod)
 			a.navItem(c, iconSparkle, "潮流短视频", route{page: pageShortVideos}, navColorVod)
-			a.navItem(c, iconBroadcast, "互动直播", route{page: pageLive}, navColorVod)
-			a.navItem(c, iconMic, "语音空间", route{page: pageVoiceRoom}, navColorVod)
+			a.navItem(c, iconBroadcast, "高清直播", route{page: pageLive}, navColorVod)
+			a.navItem(c, iconMic, "全球电台", route{page: pageVoiceRoom}, navColorVod)
 			a.navItem(c, iconTv, "影视", route{page: pageCinema}, navColorVod)
 
 			// 专区 4: 边缘节点 (Cloud Node)

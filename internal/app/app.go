@@ -45,8 +45,8 @@ const (
 	// 视界中心 (Video & Live)
 	pageDramas      // 微短剧场
 	pageShortVideos // 潮流短视频
-	pageLive        // 互动直播
-	pageVoiceRoom   // 语音空间
+	pageLive        // 高清直播
+	pageVoiceRoom   // 全球电台
 	pageCinema      // 院线影视
 	// 边缘节点 (Cloud Node)
 	pageNodeBoard    // 节点看板

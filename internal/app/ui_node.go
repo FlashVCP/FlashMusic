@@ -455,10 +455,10 @@ func (a *app) nodeTaskHistoryTab(c *ui.Context) {
 }
 
 // -------------------------------------------------------------
-// 视界中心其他辅助页面 (互动直播, 语音空间)
+// 视界中心实时频道页面 (高清直播, 全球电台)
 // -------------------------------------------------------------
 
-// livePage renders 互动直播.
+// livePage renders 高清直播.
 func (a *app) livePage(c *ui.Context) {
 	top, bottom := a.insets(c)
 	p := a.pal
@@ -491,7 +491,7 @@ func (a *app) livePage(c *ui.Context) {
 		ui.Row(c.Key("live-header")).AlignItems(ui.Center).Gap(12).Margin(0, 0, 16, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, iconBroadcast).Size(22, 22).TextColor(p.accent)
-				ui.Text(c, "互动直播大厅").FontSize(20).FontWeight(700).TextColor(p.text)
+				ui.Text(c, "高清直播").FontSize(20).FontWeight(700).TextColor(p.text)
 			})
 			ui.Box(c).Padding(2, 8).Radius(999).Background(ui.RGBA(239, 68, 68, 0.12)).
 				Border(1, ui.RGBA(239, 68, 68, 0.3)).Children(func() {
@@ -593,7 +593,7 @@ func (a *app) livePage(c *ui.Context) {
 	})
 }
 
-// voiceRoomPage renders 语音空间.
+// voiceRoomPage renders 全球电台.
 func (a *app) voiceRoomPage(c *ui.Context) {
 	top, bottom := a.insets(c)
 	p := a.pal
@@ -623,13 +623,13 @@ func (a *app) voiceRoomPage(c *ui.Context) {
 		ui.Row(c.Key("voice-header")).AlignItems(ui.Center).Gap(12).Margin(0, 0, 16, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, iconMic).Size(22, 22).TextColor(p.accent)
-				ui.Text(c, "语音空间").FontSize(20).FontWeight(700).TextColor(p.text)
+				ui.Text(c, "全球电台").FontSize(20).FontWeight(700).TextColor(p.text)
 			})
 			ui.Box(c).Padding(2, 8).Radius(999).Background(p.press).Children(func() {
-				ui.Text(c, "3D 空间音频 · 端侧 AI 降噪").FontSize(12).FontWeight(600).TextColor(p.accent)
+				ui.Text(c, "24H 实时广播 · 全球好声音").FontSize(12).FontWeight(600).TextColor(p.accent)
 			})
 			ui.Spacer(c)
-			ui.Text(c, "随时上麦，无拘束的声音陪伴").FontSize(12).TextColor(p.muted)
+			ui.Text(c, "实时调频直播，无界限的声音陪伴").FontSize(12).TextColor(p.muted)
 		})
 
 		// Voice Spotlight Banner
