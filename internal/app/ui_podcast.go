@@ -1,11 +1,15 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
@@ -57,6 +61,9 @@ func (a *app) loadPodcast(id int64) {
 			if err != nil {
 				d.err, d.thenPlay = "播客加载失败", false
 				return
+			}
+			if a.isPodcastSubscribedLocally(pod.ID) {
+				pod.Subed = true
 			}
 			d.podcast = pod
 			a.playLoaded(d)
@@ -129,48 +136,96 @@ func (a *app) playLoaded(d *podcastData) {
 	}
 }
 
-// toggleSubscribe subscribes the listener to a podcast, or unsubscribes
-// them, at once, going back if NetEase refuses. Signed out, it asks the
-// listener to sign in.
+func subscribedPodcastsFilePath() string {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "subscribed_podcasts.json")
+}
+
+func loadLocalSubscribedPodcasts() []netease.Podcast {
+	path := subscribedPodcastsFilePath()
+	if path == "" {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var subs []netease.Podcast
+	if json.Unmarshal(b, &subs) != nil {
+		return nil
+	}
+	return subs
+}
+
+func saveLocalSubscribedPodcasts(subs []netease.Podcast) {
+	path := subscribedPodcastsFilePath()
+	if path == "" {
+		return
+	}
+	if b, err := json.Marshal(subs); err == nil {
+		_ = os.MkdirAll(filepath.Dir(path), 0o700)
+		_ = os.WriteFile(path, b, 0o600)
+	}
+}
+
+func (a *app) ensureLocalSubscribedPodcasts() {
+	if a.podcastTab == nil || a.podcastTab.localLoaded {
+		return
+	}
+	a.podcastTab.localLoaded = true
+	if local := loadLocalSubscribedPodcasts(); len(local) > 0 {
+		for _, p := range local {
+			if !slices.ContainsFunc(a.podcastTab.subs, func(ex netease.Podcast) bool { return ex.ID == p.ID }) {
+				a.podcastTab.subs = append(a.podcastTab.subs, p)
+			}
+		}
+	}
+}
+
+func (a *app) isPodcastSubscribedLocally(id int64) bool {
+	a.ensureLocalSubscribedPodcasts()
+	if a.podcastTab == nil {
+		return false
+	}
+	return slices.ContainsFunc(a.podcastTab.subs, func(p netease.Podcast) bool { return p.ID == id })
+}
+
+// toggleSubscribe subscribes the listener to a podcast, or unsubscribes them
+// using decentralized local persistence (and optionally syncs to NetEase if signed in).
 func (a *app) toggleSubscribe(d *podcastData) {
 	if d.podcast == nil || d.subscribing {
 		return
 	}
-	if a.profile == nil {
-		a.openLogin()
-		return
-	}
+	a.ensureLocalSubscribedPodcasts()
 	pod := d.podcast
 	tab := a.podcastTab
 	sub := !pod.Subed
-	pod.Subed, d.subscribing = sub, true
+	pod.Subed = sub
 	if sub {
 		pod.SubCount++
+		tab.subscribed(pod)
+		a.toast = "已订阅"
 	} else {
-		pod.SubCount--
+		if pod.SubCount > 0 {
+			pod.SubCount--
+		}
+		tab.unsubscribed(pod.ID)
+		a.toast = "已取消订阅"
 	}
-	go func() {
-		err := subscribePodcast(pod.ID, sub)
-		a.post(func() {
-			d.subscribing = false
-			switch {
-			case err != nil:
-				pod.Subed = !sub
-				if sub {
-					pod.SubCount--
-				} else {
-					pod.SubCount++
-				}
-				a.toast = "操作失败，请稍后再试"
-			case sub:
-				tab.subscribed(pod)
-				a.toast = "已订阅"
-			default:
-				tab.unsubscribed(pod.ID)
-				a.toast = "已取消订阅"
-			}
-		})
-	}()
+	saveLocalSubscribedPodcasts(tab.subs)
+
+	if a.profile != nil {
+		d.subscribing = true
+		go func() {
+			_ = subscribePodcast(pod.ID, sub)
+			a.post(func() {
+				d.subscribing = false
+			})
+		}()
+	}
 }
 
 func (a *app) podcastPage(c *ui.Context) {
@@ -320,17 +375,19 @@ func (a *app) programPane(c *ui.Context, tr *netease.Track) {
 // subscribes to, NetEase's picks, and the most popular, as far as they have
 // loaded.
 type podcastTab struct {
-	subs    []netease.Podcast // the latest subscribed first
-	picks   []netease.Podcast
-	hot     []netease.Podcast
-	hotPage paged
-	hotAt   int // how far into NetEase's list the next page starts
-	loading bool
-	err     string
+	subs        []netease.Podcast // the latest subscribed first
+	localLoaded bool
+	picks       []netease.Podcast
+	hot         []netease.Podcast
+	hotPage     paged
+	hotAt       int // how far into NetEase's list the next page starts
+	loading     bool
+	err         string
 }
 
 func (a *app) loadPodcastTab() {
 	t := a.podcastTab
+	a.ensureLocalSubscribedPodcasts()
 	if t.hotPage.loaded || t.loading {
 		return
 	}
@@ -345,11 +402,16 @@ func (a *app) loadPodcastTab() {
 		hot, more, err2 := hotPodcasts(programsPage, 0)
 		a.post(func() {
 			t.loading = false
-				if err1 != nil && err2 != nil {
-					t.err = "无法连接在线播客服务，请检查网络"
-					return
+			if err1 != nil && err2 != nil {
+				t.err = "无法连接在线播客服务，请检查网络"
+				return
+			}
+			for _, remoteSub := range subs {
+				if !slices.ContainsFunc(t.subs, func(ex netease.Podcast) bool { return ex.ID == remoteSub.ID }) {
+					t.subs = append(t.subs, remoteSub)
 				}
-			t.subs, t.picks = subs, picks
+			}
+			t.picks = picks
 			t.addHot(hot)
 			t.hotPage = paged{loaded: true, more: more && len(hot) > 0}
 			if err2 != nil {
@@ -393,12 +455,8 @@ func (t *podcastTab) addHot(page []netease.Podcast) {
 	}
 }
 
-// subscribed lists a podcast the listener just subscribed to first, once
-// the tab has loaded what they subscribe to.
+// subscribed lists a podcast the listener just subscribed to first.
 func (t *podcastTab) subscribed(pod *netease.Podcast) {
-	if !t.hotPage.loaded {
-		return
-	}
 	t.unsubscribed(pod.ID)
 	t.subs = append([]netease.Podcast{*pod}, t.subs...)
 }

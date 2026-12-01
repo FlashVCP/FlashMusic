@@ -319,10 +319,13 @@ func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntent
 
 // SearchMusic queries the server 40M+ cold catalog and VIP lines.
 func SearchMusic(query string, page, limit int) ([]MusicTrack, error) {
+	if page <= 0 {
+		page = 1
+	}
 	if limit <= 0 {
 		limit = 30
 	}
-	apiURL := fmt.Sprintf("%s/search?q=%s&limit=%d", ServerMusicBaseURL, url.QueryEscape(query), limit)
+	apiURL := fmt.Sprintf("%s/search?q=%s&page=%d&limit=%d", ServerMusicBaseURL, url.QueryEscape(query), page, limit)
 	req, err := http.NewRequest("GET", apiURL, nil)
 	if err != nil {
 		return nil, err
