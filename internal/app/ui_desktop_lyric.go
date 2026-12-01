@@ -188,22 +188,20 @@ func (a *app) desktopLyricView(c *ui.Context) {
 	light := a.settings.DesktopLyricTheme == "light"
 	locked := a.settings.DesktopLyricLock
 
-	root := ui.Box(c.Key("desktop-lyric-root")).Fill().Padding(6, 10, 6, 10)
+	root := ui.Box(c.Key("desktop-lyric-root")).Fill()
 	hovered := !locked && (root.Hovered() || a.desktopLyricPaletteOpen)
 
 	root.Children(func() {
-		panel := ui.Column(c.Key("desktop-lyric-panel")).Fill().Radius(14).Padding(10, 16, 12, 16).
+		panel := ui.Column(c.Key("desktop-lyric-panel")).Fill().Radius(14).Padding(10, 18, 12, 18).
 			AlignItems(ui.Stretch).Justify(ui.SpaceBetween)
 		if !locked {
 			panel.DragWindow()
 		}
 		if hovered {
 			if light {
-				panel.Background(ui.RGBA(255, 255, 255, 0.94)).Border(1, ui.RGBA(0, 0, 0, 0.10)).
-					Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.14))
+				panel.Background(ui.RGBA(246, 247, 249, 0.72))
 			} else {
-				panel.Background(ui.RGBA(20, 22, 28, 0.88)).Border(1, ui.RGBA(255, 255, 255, 0.16)).
-					Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.38))
+				panel.Background(ui.RGBA(30, 30, 34, 0.44))
 			}
 		}
 

@@ -175,7 +175,8 @@ func (b *Backend) NewWindow(o *platform.WindowOptions, h platform.WindowHandler)
 		return nil, errors.New("mygo: cannot create a window")
 	}
 	b.windows[w.hwnd] = w
-	if o.Panel || o.Frameless && o.CornerRadius > 0 {
+	pureTransparent := o.Frameless && o.Transparent && !w.shadow
+	if !pureTransparent && (o.Panel || o.Frameless && o.CornerRadius > 0) {
 		// Windows 11 gives tool windows the small corners of menus, and
 		// frameless windows none: rounded, they take its own corners,
 		// whatever the radius.
@@ -205,13 +206,15 @@ func (b *Backend) NewWindow(o *platform.WindowOptions, h platform.WindowHandler)
 	if w.captionless() && w.shadow && o.Flyout == nil {
 		w.SetHasShadow(true)
 	}
-	if w.captionless() {
+	if w.captionless() && !pureTransparent {
 		w.plainCaption()
 	}
 	if w.hiddenTitleBar {
 		w.caption = newCaptionBar(w)
 	}
-	w.newTopEdge()
+	if !pureTransparent {
+		w.newTopEdge()
+	}
 	if o.Surface {
 		if w.surface = newSurface(w); w.surface == nil {
 			procDestroyWindow.Call(w.hwnd)
@@ -246,7 +249,11 @@ func (b *Backend) NewWindow(o *platform.WindowOptions, h platform.WindowHandler)
 
 func (w *window) styles() (style, ex uint32) {
 	o := w.opts
-	style = wsOverlappedWindow | wsClipChildren
+	if o.Frameless && o.Transparent && !w.shadow {
+		style = wsPopup | wsClipChildren
+	} else {
+		style = wsOverlappedWindow | wsClipChildren
+	}
 	if !o.Resizable {
 		style &^= wsThickFrame | wsMaximizeBox
 	}
