@@ -213,28 +213,30 @@ func (a *app) renderStationStrip(c *ui.Context, keyPrefix string, stations []rad
 
 func (a *app) renderPlaylistGrid(c *ui.Context, keyPrefix string, list []netease.Playlist) {
 	p := a.pal
-	cols := a.columns(c, 168)
+	cols := max(4, a.columns(c, 160))
 	ui.Grid(c.Key(keyPrefix+"-pl-grid")).Columns(cols).GapX(16).GapY(20).Children(func() {
 		for _, item := range list {
 			pl := item
-			card := ui.ButtonBase(c.Key(fmt.Sprintf("%s-pl-%d", keyPrefix, pl.ID))).Column().Gap(7).AlignItems(ui.Stretch).FocusRing(false).Label(pl.Name)
+			card := ui.ButtonBase(c.Key(fmt.Sprintf("%s-pl-%d", keyPrefix, pl.ID))).Radius(10).FocusRing(false).Label(pl.Name)
 			hovered := card.Hovered()
 			card.Children(func() {
-				art := ui.Box(c).AspectRatio(1).Radius(10).Clip()
-				if hovered {
-					art.Shadow(0, 10, 20, -4, p.cardShade).Border(1.5, p.accent.Alpha(0.5))
-				} else {
-					art.Shadow(0, 2, 8, -2, p.cardShade).Border(1, p.hairline)
-				}
-				art.Children(func() {
-					a.coverFill(c, pl.Cover(), 360, 10)
-					if pl.PlayCount > 0 {
-						ui.Box(c).Absolute().Top(6).Right(6).Padding(2, 6).Radius(999).Background(ui.RGBA(0, 0, 0, 0.62)).Children(func() {
-							ui.Text(c, formatPlayCount(int64(pl.PlayCount))).FontSize(11).FontWeight(600).TextColor(white)
-						})
+				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					art := ui.Box(c).AspectRatio(1).Radius(10).Clip()
+					if hovered {
+						art.Shadow(0, 10, 20, -4, p.cardShade).Border(1.5, p.accent.Alpha(0.5))
+					} else {
+						art.Shadow(0, 2, 8, -2, p.cardShade).Border(1, p.hairline)
 					}
+					art.Children(func() {
+						a.coverFill(c, pl.Cover(), 360, 10)
+						if pl.PlayCount > 0 {
+							ui.Box(c).Absolute().Top(6).Right(6).Padding(2, 6).Radius(999).Background(ui.RGBA(0, 0, 0, 0.62)).Children(func() {
+								ui.Text(c, formatPlayCount(int64(pl.PlayCount))).FontSize(11).FontWeight(600).TextColor(white)
+							})
+						}
+					})
+					ui.Text(c, pl.Name).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(2).LineHeight(17)
 				})
-				ui.Text(c, pl.Name).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(2).LineHeight(17)
 			})
 			if card.Clicked() {
 				a.open(route{page: pagePlaylist, id: pl.ID})
@@ -326,31 +328,35 @@ func (a *app) knowledgePage(c *ui.Context) {
 
 		if len(s.knowledgePodcasts) > 0 {
 			ui.Text(c, "精选知识与人文播客").FontSize(15).FontWeight(700).TextColor(p.text).Margin(0, 0, 12, 0)
-			cols := a.columns(c, 168)
+			cols := max(4, a.columns(c, 160))
 			ui.Grid(c.Key("knowledge-pod-grid")).Columns(cols).GapX(16).GapY(20).Children(func() {
 				for _, item := range s.knowledgePodcasts {
 					pod := item
-					card := ui.ButtonBase(c.Key(fmt.Sprintf("k-pod-%d", pod.ID))).Column().Gap(7).AlignItems(ui.Stretch).FocusRing(false).Label(pod.Name)
+					card := ui.ButtonBase(c.Key(fmt.Sprintf("k-pod-%d", pod.ID))).Radius(10).FocusRing(false).Label(pod.Name)
 					hovered := card.Hovered()
 					card.Children(func() {
-						art := ui.Box(c).AspectRatio(1).Radius(10).Clip()
-						if hovered {
-							art.Shadow(0, 10, 20, -4, p.cardShade).Border(1.5, p.accent.Alpha(0.5))
-						} else {
-							art.Shadow(0, 2, 8, -2, p.cardShade).Border(1, p.hairline)
-						}
-						art.Children(func() {
-							a.coverFill(c, pod.PicURL, 360, 10)
-							if pod.Category != "" {
-								ui.Box(c).Absolute().Top(6).Left(6).Padding(2, 6).Radius(4).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
-									ui.Text(c, pod.Category).FontSize(10.5).FontWeight(600).TextColor(white)
-								})
+						ui.Column(c).FillWidth().Gap(6).Children(func() {
+							art := ui.Box(c).AspectRatio(1).Radius(10).Clip()
+							if hovered {
+								art.Shadow(0, 10, 20, -4, p.cardShade).Border(1.5, p.accent.Alpha(0.5))
+							} else {
+								art.Shadow(0, 2, 8, -2, p.cardShade).Border(1, p.hairline)
 							}
+							art.Children(func() {
+								a.coverFill(c, pod.PicURL, 360, 10)
+								if pod.Category != "" {
+									ui.Box(c).Absolute().Top(6).Left(6).Padding(2, 6).Radius(4).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
+										ui.Text(c, pod.Category).FontSize(10.5).FontWeight(600).TextColor(white)
+									})
+								}
+							})
+							ui.Column(c).FillWidth().Gap(2).Children(func() {
+								ui.Text(c, pod.Name).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(2).LineHeight(17)
+								if pod.DJ.Nickname != "" {
+									ui.Text(c, pod.DJ.Nickname).FontSize(11.5).TextColor(p.muted).SingleLine()
+								}
+							})
 						})
-						ui.Text(c, pod.Name).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(2).LineHeight(17)
-						if pod.DJ.Nickname != "" {
-							ui.Text(c, pod.DJ.Nickname).FontSize(11.5).TextColor(p.muted).SingleLine()
-						}
 					})
 					if card.Clicked() {
 						a.open(route{page: pagePodcast, id: pod.ID})
@@ -409,29 +415,33 @@ func (a *app) musicLivePage(c *ui.Context) {
 			ui.Grid(c.Key("music-live-rooms")).Columns(cols).GapX(16).GapY(18).Children(func() {
 				for _, rm := range s.liveRooms {
 					room := rm
-					card := ui.ButtonBase(c.Key(fmt.Sprintf("ml-room-%d", room.RoomID))).Column().Gap(7).AlignItems(ui.Stretch).FocusRing(false).Label(room.Title)
+					card := ui.ButtonBase(c.Key(fmt.Sprintf("ml-room-%d", room.RoomID))).Radius(10).FocusRing(false).Label(room.Title)
 					hovered := card.Hovered()
 					card.Children(func() {
-						art := ui.Box(c).AspectRatio(16.0 / 9.0).Radius(10).Clip()
-						if hovered {
-							art.Shadow(0, 10, 20, -4, p.cardShade).Border(1.5, p.accent.Alpha(0.55))
-						} else {
-							art.Shadow(0, 2, 8, -2, p.cardShade).Border(1, p.hairline)
-						}
-						art.Children(func() {
-							a.rawCoverFill(c, room.bestCover(), 10)
-							ui.Row(c).Absolute().Top(6).Left(6).Right(6).AlignItems(ui.Center).Children(func() {
-								ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(239, 68, 68, 0.88)).Children(func() {
-									ui.Text(c, "LIVE").FontSize(10.5).FontWeight(800).TextColor(white)
-								})
-								ui.Spacer(c)
-								ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
-									ui.Text(c, formatOnlineCount(room.Online)).FontSize(10.5).FontWeight(600).TextColor(white)
+						ui.Column(c).FillWidth().Gap(6).Children(func() {
+							art := ui.Box(c).AspectRatio(16.0 / 9.0).Radius(10).Clip()
+							if hovered {
+								art.Shadow(0, 10, 20, -4, p.cardShade).Border(1.5, p.accent.Alpha(0.55))
+							} else {
+								art.Shadow(0, 2, 8, -2, p.cardShade).Border(1, p.hairline)
+							}
+							art.Children(func() {
+								a.rawCoverFill(c, room.bestCover(), 10)
+								ui.Row(c).Absolute().Top(6).Left(6).Right(6).AlignItems(ui.Center).Children(func() {
+									ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(239, 68, 68, 0.88)).Children(func() {
+										ui.Text(c, "LIVE").FontSize(10.5).FontWeight(800).TextColor(white)
+									})
+									ui.Spacer(c)
+									ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
+										ui.Text(c, formatOnlineCount(room.Online)).FontSize(10.5).FontWeight(600).TextColor(white)
+									})
 								})
 							})
+							ui.Column(c).FillWidth().Gap(2).Children(func() {
+								ui.Text(c, room.Title).FontSize(13).FontWeight(600).TextColor(p.text).SingleLine()
+								ui.Text(c, room.Uname).FontSize(11.5).TextColor(p.muted).SingleLine()
+							})
 						})
-						ui.Text(c, room.Title).FontSize(13).FontWeight(600).TextColor(p.text).SingleLine()
-						ui.Text(c, room.Uname).FontSize(11.5).TextColor(p.muted).SingleLine()
 					})
 					if card.Clicked() {
 						a.open(route{page: pageLive})

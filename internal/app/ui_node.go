@@ -627,63 +627,65 @@ func (a *app) livePage(c *ui.Context) {
 
 		// Grid of Live Rooms
 		cols := a.columns(c, 240)
-		ui.Grid(c.Key("live-grid")).Columns(cols).GapX(18).GapY(22).Children(func() {
+		ui.Grid(c.Key("live-grid")).Columns(cols).GapX(18).GapY(20).Children(func() {
 			for _, rm := range s.rooms {
 				room := rm
-				card := ui.ButtonBase(c.Key(fmt.Sprintf("live-room-%d", room.RoomID))).Column().Gap(8).AlignItems(ui.Stretch).FocusRing(false).Label(room.Title)
+				card := ui.ButtonBase(c.Key(fmt.Sprintf("live-room-%d", room.RoomID))).Radius(10).FocusRing(false).Label(room.Title)
 				hovered := card.Hovered()
 
 				card.Children(func() {
-					art := ui.Box(c).AspectRatio(16.0 / 9.0).Radius(10).Clip()
-					lift := ui.Pose{}
-					if hovered {
-						lift = ui.Pose{Y: -3}
-						art.Shadow(0, 12, 24, -4, p.cardShade)
-						art.Border(1.5, p.accent.Alpha(0.6))
-					} else {
-						art.Shadow(0, 2, 8, -2, p.cardShade)
-						art.Border(1, p.hairline)
-					}
-					art.AnimatePose(lift, ui.Snappy)
+					ui.Column(c).FillWidth().Gap(6).Children(func() {
+						art := ui.Box(c).AspectRatio(16.0 / 9.0).Radius(10).Clip()
+						lift := ui.Pose{}
+						if hovered {
+							lift = ui.Pose{Y: -3}
+							art.Shadow(0, 12, 24, -4, p.cardShade)
+							art.Border(1.5, p.accent.Alpha(0.6))
+						} else {
+							art.Shadow(0, 2, 8, -2, p.cardShade)
+							art.Border(1, p.hairline)
+						}
+						art.AnimatePose(lift, ui.Snappy)
 
-					art.Children(func() {
-						a.rawCoverFill(c, room.bestCover(), 10)
+						art.Children(func() {
+							a.rawCoverFill(c, room.bestCover(), 10)
 
-						ui.Row(c).Absolute().Top(6).Left(6).Right(6).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(239, 68, 68, 0.88)).Children(func() {
-								ui.Text(c, "LIVE").FontSize(11).FontWeight(800).TextColor(white)
-							})
-							ui.Spacer(c)
-							if room.AreaName != "" {
-								ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
-									ui.Text(c, room.AreaName).FontSize(11).FontWeight(600).TextColor(white)
+							ui.Row(c).Absolute().Top(6).Left(6).Right(6).AlignItems(ui.Center).Children(func() {
+								ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(239, 68, 68, 0.88)).Children(func() {
+									ui.Text(c, "LIVE").FontSize(11).FontWeight(800).TextColor(white)
 								})
-							}
+								ui.Spacer(c)
+								if room.AreaName != "" {
+									ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
+										ui.Text(c, room.AreaName).FontSize(11).FontWeight(600).TextColor(white)
+									})
+								}
+							})
+
+							ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(32).
+								LinearGradient(ui.LinearGradient{
+									Angle: 180,
+									Stops: []ui.GradientStop{
+										{Color: ui.RGBA(0, 0, 0, 0), At: 0},
+										{Color: ui.RGBA(0, 0, 0, 0.82), At: 1},
+									},
+								}).Padding(0, 8, 5, 8).AlignItems(ui.End).Children(func() {
+								ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
+									ui.Text(c, room.Uname).FontSize(12).FontWeight(600).TextColor(white.Alpha(0.95)).SingleLine().Grow(1)
+									ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
+										ui.Icon(c, iconUser).Size(11, 11).TextColor(white)
+										ui.Text(c, formatOnlineCount(room.Online)).FontSize(11.5).FontWeight(600).TextColor(white)
+									})
+								})
+							})
 						})
 
-						ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(32).
-							LinearGradient(ui.LinearGradient{
-								Angle: 180,
-								Stops: []ui.GradientStop{
-									{Color: ui.RGBA(0, 0, 0, 0), At: 0},
-									{Color: ui.RGBA(0, 0, 0, 0.82), At: 1},
-								},
-							}).Padding(0, 8, 5, 8).AlignItems(ui.End).Children(func() {
-							ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
-								ui.Text(c, room.Uname).FontSize(12).FontWeight(600).TextColor(white.Alpha(0.95)).SingleLine().Grow(1)
-								ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
-									ui.Icon(c, iconUser).Size(11, 11).TextColor(white)
-									ui.Text(c, formatOnlineCount(room.Online)).FontSize(11.5).FontWeight(600).TextColor(white)
-								})
-							})
-						})
+						titleCol := p.text
+						if hovered {
+							titleCol = p.accent
+						}
+						ui.Text(c, room.Title).FontSize(13).FontWeight(600).TextColor(titleCol).MaxLines(2).LineHeight(17)
 					})
-
-					titleCol := p.text
-					if hovered {
-						titleCol = p.accent
-					}
-					ui.Text(c, room.Title).FontSize(13).FontWeight(600).TextColor(titleCol).MaxLines(2).LineHeight(17)
 				})
 				if card.Clicked() {
 					a.selectLiveRoom(room)
