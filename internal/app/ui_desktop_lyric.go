@@ -199,19 +199,21 @@ func (a *app) desktopLyricView(c *ui.Context) {
 		}
 		if hovered {
 			if light {
-				panel.Background(ui.RGBA(246, 247, 249, 0.88)).Border(1, ui.RGBA(0, 0, 0, 0.08))
+				panel.Background(ui.RGBA(255, 255, 255, 0.94)).Border(1, ui.RGBA(0, 0, 0, 0.10)).
+					Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.14))
 			} else {
-				panel.Background(ui.RGBA(28, 28, 32, 0.72)).Border(1, ui.RGBA(255, 255, 255, 0.14))
+				panel.Background(ui.RGBA(20, 22, 28, 0.88)).Border(1, ui.RGBA(255, 255, 255, 0.16)).
+					Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.38))
 			}
 		}
 
 		panel.Children(func() {
 			// 1. Top Control Bar (visible only on hover when unlocked; or floating unlock pill when locked & hovered)
-			ctlColor := ui.RGBA(255, 255, 255, 0.92)
-			ctlMuted := ui.RGBA(255, 255, 255, 0.72)
+			ctlColor := ui.RGB(255, 255, 255)
+			ctlMuted := ui.RGBA(255, 255, 255, 0.84)
 			if light {
-				ctlColor = ui.RGBA(28, 30, 35, 0.92)
-				ctlMuted = ui.RGBA(60, 65, 75, 0.75)
+				ctlColor = ui.RGB(24, 24, 28)
+				ctlMuted = ui.RGBA(40, 44, 52, 0.85)
 			}
 
 			if locked && a.desktopLyricLockHover {
