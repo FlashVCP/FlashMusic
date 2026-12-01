@@ -489,21 +489,59 @@ func (a *app) playerBar(c *ui.Context) {
 			})
 		})
 
-		// Lyrics, queue and inline volume slider.
+		// Desktop Lyrics, floating Queue Drawer and inline volume slider.
 		ui.Row(c).Grow(1).Basis(0).MinWidth(controls).Justify(ui.End).AlignItems(ui.Center).Gap(8).Children(func() {
-			lyr := p.muted
-			if a.nowPlaying {
-				lyr = p.accent
+			lyrColor := p.muted
+			if a.desktopLyricWin != nil {
+				lyrColor = p.accent
 			}
-			label := "歌词"
+			lyrLabel := "桌面歌词"
 			if tr != nil && tr.ProgramID != 0 {
-				label = "节目简介"
+				lyrLabel = "节目简介"
 			}
-			if iconButton(c.Key("lyrics"), iconLyrics, 16, lyr, label).Clicked() && tr != nil {
-				a.nowPlaying, a.npPane = true, a.lyricsPaneChosen()
+			lyrBtn := iconButton(c.Key("lyrics"), iconLyrics, 16, lyrColor, lyrLabel)
+			if tr == nil || tr.ProgramID == 0 {
+				lyrBtn.Menu(func(m *ui.Menu) {
+					if a.desktopLyricWin != nil {
+						if m.Item("关闭桌面歌词").Chosen() {
+							a.closeDesktopLyric()
+						}
+						if a.settings.DesktopLyricLock {
+							if m.Item("解锁桌面歌词（可拖动与调节）").Chosen() {
+								a.setDesktopLyricLock(false)
+							}
+						} else {
+							if m.Item("锁定桌面歌词（鼠标穿透）").Chosen() {
+								a.setDesktopLyricLock(true)
+							}
+						}
+					} else {
+						if m.Item("打开桌面歌词").Chosen() {
+							a.openDesktopLyric()
+						}
+					}
+					if tr != nil {
+						m.Separator()
+						if m.Item("进入全屏歌词页").Chosen() {
+							a.nowPlaying, a.npPane = true, a.lyricsPaneChosen()
+						}
+					}
+				})
 			}
-			if iconButton(c.Key("queue"), iconQueue, 16, p.muted, "播放队列").Clicked() && tr != nil {
-				a.nowPlaying, a.npPane = true, paneQueue
+			if lyrBtn.Clicked() {
+				if tr != nil && tr.ProgramID != 0 {
+					a.nowPlaying, a.npPane = true, a.lyricsPaneChosen()
+				} else {
+					a.toggleDesktopLyric()
+				}
+			}
+
+			queueColor := p.muted
+			if a.playlistDrawerOpen {
+				queueColor = p.accent
+			}
+			if iconButton(c.Key("queue"), iconQueue, 16, queueColor, "播放列表").Clicked() {
+				a.playlistDrawerOpen = !a.playlistDrawerOpen
 			}
 			a.volumeSlider(c, p.text.Alpha(0.75), p.press, 72)
 		})

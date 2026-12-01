@@ -141,6 +141,7 @@ func (a *app) view(c *ui.Context) {
 		})
 		a.nowPlayingLayer(c, npOpen, npSettled)
 		a.dramaFloatingMiniPlayer(c)
+		a.playlistDrawer(c)
 	})
 	a.unifiedLoginModal(c)
 	a.unifiedIdentityModal(c)

@@ -73,12 +73,38 @@ type settings struct {
 		EdgeNodeEnabled bool `json:"edgeNodeEnabled,omitempty"`
 		// EdgeNodeCustomPath allows overriding the default Node Agent executable path.
 		EdgeNodeCustomPath string `json:"edgeNodeCustomPath,omitempty"`
+		// DesktopLyricOpen remembers whether the floating desktop lyric window is open.
+		DesktopLyricOpen bool `json:"desktopLyricOpen,omitempty"`
+		// DesktopLyricLock makes the floating desktop lyric window click-through.
+		DesktopLyricLock bool `json:"desktopLyricLock,omitempty"`
+		// DesktopLyricFontSize is the font size of the floating desktop lyric window.
+		DesktopLyricFontSize float32 `json:"desktopLyricFontSize,omitempty"`
+		// DesktopLyricTheme is "dark" or "light" for the floating desktop lyric control panel.
+		DesktopLyricTheme string `json:"desktopLyricTheme,omitempty"`
+		// DesktopLyricColor is the hex highlight color of sung words.
+		DesktopLyricColor string `json:"desktopLyricColor,omitempty"`
+		// DesktopLyricLines controls 1, 2, or 3 visible lines on desktop lyrics.
+		DesktopLyricLines int `json:"desktopLyricLines,omitempty"`
 
 	path string // where they were loaded from, and are saved to
 }
 
 func defaultSettings() settings {
-	return settings{NotchActivity: true, Quality: "lossless", Appearance: "system", Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, Captions: true, Fog: true}
+	return settings{
+		NotchActivity:        true,
+		Quality:              "lossless",
+		Appearance:           "system",
+		Volume:               0.8,
+		Normalize:            true,
+		AppIcon:              "dock-and-menubar",
+		CacheMB:              2048,
+		Captions:             true,
+		Fog:                  true,
+		DesktopLyricFontSize: 26,
+		DesktopLyricTheme:    "dark",
+		DesktopLyricColor:    "#FF4842",
+		DesktopLyricLines:    3,
+	}
 }
 
 func settingsPath() (string, error) {

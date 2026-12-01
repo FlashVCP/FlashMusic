@@ -528,6 +528,74 @@ func (p *Player) Jump(i int) {
 	}
 }
 
+// RemoveAt removes the track at queue index i.
+func (p *Player) RemoveAt(i int) {
+	if i < 0 || i >= len(p.queue) {
+		return
+	}
+	curIdx := -1
+	if p.at >= 0 && p.at < len(p.order) {
+		curIdx = p.order[p.at]
+	}
+	p.queue = append(p.queue[:i], p.queue[i+1:]...)
+	if len(p.queue) == 0 {
+		p.ClearQueue()
+		return
+	}
+	var newOrder []int
+	newAt := 0
+	for k, v := range p.order {
+		if v == i {
+			continue
+		}
+		if v > i {
+			v--
+		}
+		if k == p.at {
+			newAt = len(newOrder)
+		} else if k < p.at && curIdx != i {
+			// Keep relative position before current
+		}
+		newOrder = append(newOrder, v)
+	}
+	if len(newOrder) == 0 {
+		p.ClearQueue()
+		return
+	}
+	if newAt >= len(newOrder) {
+		newAt = 0
+	}
+	p.order = newOrder
+	if curIdx == i {
+		p.load(newAt)
+		return
+	}
+	// Recompute p.at for curIdx (adjusted if > i)
+	target := curIdx
+	if curIdx > i {
+		target--
+	}
+	for k, v := range p.order {
+		if v == target {
+			p.at = k
+			break
+		}
+	}
+	p.sync()
+}
+
+// ClearQueue clears all tracks from the queue and stops playback.
+func (p *Player) ClearQueue() {
+	p.endRadio()
+	p.stop()
+	p.queue = nil
+	p.order = nil
+	p.at = 0
+	p.track = nil
+	p.playing = false
+	p.sync()
+}
+
 // Pause halts playback immediately without toggling.
 func (p *Player) Pause() {
 	if !p.playing {

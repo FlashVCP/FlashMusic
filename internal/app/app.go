@@ -446,9 +446,13 @@ type app struct {
 	sig                   playerSig
 	quitting              bool
 
-	settings    settings
-	settingsWin *mygo.Window
-	cacheUsed   int64 // the bytes the song cache takes, -1 until measured
+	settings        settings
+	settingsWin     *mygo.Window
+	desktopLyricWin *mygo.Window
+	desktopLyricPaletteOpen bool
+	playlistDrawerOpen      bool
+	playlistDrawerScroll    ui.ScrollState
+	cacheUsed       int64 // the bytes the song cache takes, -1 until measured
 	updates     bool  // the update plugin is used (useUpdater)
 
 	restored     bool   // playback picked up where it was left
@@ -481,6 +485,9 @@ func (a *app) redraw() {
 	}
 	if a.notch != nil && a.notch.win != nil {
 		a.notch.win.Invalidate()
+	}
+	if a.desktopLyricWin != nil {
+		a.desktopLyricWin.Invalidate()
 	}
 }
 
