@@ -276,6 +276,34 @@ func (m *LocalMediaDB) SaveDramasBatch(items []*vcp.DramaItem, board, category s
 	return tx.Commit()
 }
 
+// DeleteDramasByIDs 从本地缓存精确清理已在网关下架或失效的剧目
+func (m *LocalMediaDB) DeleteDramasByIDs(ids []int64) error {
+	if m == nil || m.db == nil || len(ids) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	tx, err := m.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare("DELETE FROM t_dramas WHERE drama_id = ?")
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, id := range ids {
+		if id > 0 {
+			_, _ = stmt.Exec(id)
+		}
+	}
+	return tx.Commit()
+}
+
 // QueryDramas 本地毫秒级按分类、流派标签、榜单与搜索词检索微短剧
 func (m *LocalMediaDB) QueryDramas(category, tag, board, query string, limit int) []*vcp.DramaItem {
 	if m == nil || m.db == nil {
@@ -284,7 +312,7 @@ func (m *LocalMediaDB) QueryDramas(category, tag, board, query string, limit int
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	sqlStr := "SELECT raw_json FROM t_dramas WHERE 1=1"
+	sqlStr := "SELECT raw_json FROM t_dramas WHERE updated_at >= strftime('%s', 'now') - 604800"
 	var args []interface{}
 
 	if category != "" && category != "全部" {

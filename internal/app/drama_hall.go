@@ -88,9 +88,15 @@ func (a *app) updateDramaHallQuery(q dramaHallQuery) {
 		return
 	}
 	// 优先从纯 Go 嵌入式 SQLite 数据库瞬间取出微短剧目 (0ms 秒开)
+	var cachedIDs []int64
 	if a.win != nil {
 		db := GetLocalMediaDB()
 		if cached := db.QueryDramas(q.category, q.tag, q.board, q.search, 30); len(cached) > 0 {
+			for _, it := range cached {
+				if it != nil && it.ID > 0 {
+					cachedIDs = append(cachedIDs, it.ID)
+				}
+			}
 			a.dramaMu.Lock()
 			a.dramaLoadedItems = cached
 			if a.dramaTotalCount == 0 {
@@ -111,7 +117,7 @@ func (a *app) updateDramaHallQuery(q dramaHallQuery) {
 	a.dramaSearchCancel = cancel
 	run := func() {
 		defer cancel()
-		a.fetchDramaHallPage(ctx, seq, q, 1)
+		a.fetchDramaHallPage(ctx, seq, q, 1, cachedIDs)
 	}
 	previous.search, previous.board = "", ""
 	filter := q
@@ -123,7 +129,7 @@ func (a *app) updateDramaHallQuery(q dramaHallQuery) {
 	}
 }
 
-func (a *app) fetchDramaHallPage(ctx context.Context, seq uint64, q dramaHallQuery, page int) {
+func (a *app) fetchDramaHallPage(ctx context.Context, seq uint64, q dramaHallQuery, page int, localCachedIDs ...[]int64) {
 	result, err := vcp.FetchStationTheaterPage(ctx, q.endpoint, q.operator, vcp.StationCatalogQuery{
 		Page: page, PageSize: dramaHallPageSize, Category: q.category, Tag: q.tag, Search: q.search,
 	}, q.board)
@@ -162,10 +168,28 @@ func (a *app) fetchDramaHallPage(ctx context.Context, seq uint64, q dramaHallQue
 				}
 			}
 		}
-		// 增量持久化至纯 Go 嵌入式 SQLite 数据库
-		go func(items []*vcp.DramaItem, board, category string) {
-			_ = GetLocalMediaDB().SaveDramasBatch(items, board, category)
-		}(result.Items, q.board, q.category)
+		// 增量持久化至纯 Go 嵌入式 SQLite 数据库，并在搜索完整返回时清理已下架过期缓存
+		var staleIDs []int64
+		if page == 1 && q.search != "" && len(localCachedIDs) > 0 && len(localCachedIDs[0]) > 0 && len(result.Items) < dramaHallPageSize {
+			liveSet := make(map[int64]bool, len(result.Items))
+			for _, it := range result.Items {
+				if it != nil {
+					liveSet[it.ID] = true
+				}
+			}
+			for _, cid := range localCachedIDs[0] {
+				if !liveSet[cid] {
+					staleIDs = append(staleIDs, cid)
+				}
+			}
+		}
+		go func(items []*vcp.DramaItem, board, category string, toDelete []int64) {
+			db := GetLocalMediaDB()
+			if len(toDelete) > 0 {
+				_ = db.DeleteDramasByIDs(toDelete)
+			}
+			_ = db.SaveDramasBatch(items, board, category)
+		}(result.Items, q.board, q.category, staleIDs)
 	}
 	a.dramaMu.Unlock()
 	a.redraw()
