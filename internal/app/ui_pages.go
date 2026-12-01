@@ -703,7 +703,7 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 		a.startMark(c)
 
 		// 1. 顶部 Header 条：歌单大标题 + 歌曲数 + 右侧操作图标组 (100% 满宽弹性排布)
-		ui.Row(c.Key("alger-pl-topbar")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Margin(0, 0, 16, 0).Children(func() {
+		ui.Row(c.Key("alger-pl-topbar")).FillWidth().Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Margin(0, 0, 16, 0).Children(func() {
 			// 左侧大标题 (带返回键与最大宽度，避免挤占功能按钮)
 			ui.Row(c).AlignItems(ui.Center).Gap(10).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				backBtn := iconButton(c.Key("pl-back"), iconBack, 18, p.muted, "返回")
@@ -795,9 +795,9 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 		})
 
 		// 2. 主体左右分栏布局 (Split Columns: Left 240px Fixed, Right Tracks Scroll 铺满右侧)
-		ui.Row(c.Key("alger-pl-body")).Fill().Gap(28).Grow(1).Shrink(1).MinHeight(0).Children(func() {
+		ui.Row(c.Key("alger-pl-body")).FillWidth().AlignItems(ui.Stretch).Gap(28).Grow(1).Shrink(1).MinHeight(0).Children(func() {
 			// 左侧固定元数据栏 (封面 + 专区 + 歌曲数 + 简介 + 快捷播放大按钮)
-			ui.Column(c.Key("alger-pl-left")).Width(240).Shrink(0).Gap(14).Children(func() {
+			ui.Column(c.Key("alger-pl-left")).Width(240).Shrink(0).AlignSelf(ui.Start).Gap(14).Children(func() {
 				// 240x240 大正方形圆角大封面 (1:1 比例)
 				ui.Box(c).Width(240).Height(240).Radius(12).Shadow(0, 10, 24, 0, p.cardShade).Clip().Children(func() {
 					a.coverFill(c, pl.Cover(), 600, 12)
@@ -872,8 +872,8 @@ func (a *app) algerPlaylistPage(c *ui.Context, pl *netease.Playlist) {
 					})
 				}
 
-				// 列表滚动容器 (铺满横向所有可用宽度)
-				ui.Scroll(c.Key("alger-pl-tracks-scroll")).TrackScroll(&a.plScroll).Grow(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+				// 列表滚动容器 (铺满横向所有可用宽度，并严格裁剪防止滚动溢出遮挡顶栏)
+				ui.Scroll(c.Key("alger-pl-tracks-scroll")).TrackScroll(&a.plScroll).Grow(1).FillWidth().MinHeight(0).Clip().AlignItems(ui.Stretch).Children(func() {
 					ui.Column(c).FillWidth().AlignItems(ui.Stretch).Gap(4).Children(func() {
 						for i := range filtered {
 							tr := &filtered[i]

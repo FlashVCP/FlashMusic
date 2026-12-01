@@ -107,7 +107,7 @@ func (a *app) historyPage(c *ui.Context) {
 							a.toast = "已清空短剧观看历史"
 						case 2:
 							a.cinema.clearRecords()
-							a.toast = "已清空院线影视历史"
+							a.toast = "已清空影视历史"
 						case 3:
 							a.recentReadingHistory = nil
 							a.saveRecentHistory()
@@ -129,7 +129,7 @@ func (a *app) historyPage(c *ui.Context) {
 				}{
 					{0, iconNote, fmt.Sprintf("最近听歌 (%d)", len(a.recentPlayHistory))},
 					{1, iconClapperboard, fmt.Sprintf("微短剧 (%d)", dramaCount)},
-					{2, iconTv, fmt.Sprintf("院线影视 (%d)", cinemaCount)},
+					{2, iconTv, fmt.Sprintf("影视 (%d)", cinemaCount)},
 					{3, iconBookOpen, fmt.Sprintf("阅读与听书 (%d)", len(a.recentReadingHistory))},
 				}
 				for _, tab := range tabs {
@@ -611,11 +611,11 @@ func (a *app) renderCinemaHistory(c *ui.Context) {
 			ui.Box(c).Size(68, 68).Radius(34).Background(p.accent.Alpha(0.1)).Center().Children(func() {
 				ui.Icon(c, iconTv).Size(34, 34).TextColor(p.accent)
 			})
-			ui.Text(c, "暂无院线影视观看记录").FontSize(17).FontWeight(700).TextColor(p.text)
-			ui.Text(c, "前往【院线影视】探索海量超清电影、热门电视剧、动漫与高分纪录片").FontSize(13).TextColor(p.muted)
+			ui.Text(c, "暂无影视观看记录").FontSize(17).FontWeight(700).TextColor(p.text)
+			ui.Text(c, "前往【影视】探索海量超清电影、热门电视剧、动漫与高分纪录片").FontSize(13).TextColor(p.muted)
 
 			ui.Row(c).Gap(12).Margin(8, 0, 0, 0).Children(func() {
-				btnCinema := pillButton(c.Key("btn-go-cinema"), iconTv, "📺 前往院线影视", p.accent, p.onAccent)
+				btnCinema := pillButton(c.Key("btn-go-cinema"), iconTv, "📺 前往影视", p.accent, p.onAccent)
 				if btnCinema.Clicked() {
 					a.open(route{page: pageCinema})
 				}

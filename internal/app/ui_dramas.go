@@ -512,7 +512,7 @@ func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
 				ui.Text(c, desc).FontSize(12.5).TextColor(p.muted).LineHeight(1.4)
 
 				ui.Row(c).AlignItems(ui.Center).Gap(12).Margin(4, 0, 0, 0).Children(func() {
-					playBtn := pillButton(c.Key("hero-play"), iconPlay, "立即播放（PC 宽屏影院）", p.accent, p.onAccent)
+					playBtn := pillButton(c.Key("hero-play"), iconPlay, "立即播放（PC 宽屏剧场）", p.accent, p.onAccent)
 					if playBtn.Clicked() {
 						a.dramaWidescreenMode = true
 						a.openDrama(hero)
@@ -715,7 +715,7 @@ func (a *app) dramaTheater(c *ui.Context) {
 					wsTab.Background(ui.RGBA(0, 0, 0, 0)).TextColor(p.muted)
 				}
 				wsTab.Children(func() {
-					ui.Text(c, "🖥️ 16:9 影院大屏").FontSize(12).FontWeight(map[bool]int{true: 700, false: 500}[a.dramaWidescreenMode])
+					ui.Text(c, "🖥️ 16:9 宽屏剧场").FontSize(12).FontWeight(map[bool]int{true: 700, false: 500}[a.dramaWidescreenMode])
 				})
 				if wsTab.Clicked() {
 					a.dramaWidescreenMode = true
@@ -758,7 +758,7 @@ func (a *app) dramaTheater(c *ui.Context) {
 			fsBtn := ui.ButtonBase(c.Key("th-fs-top")).Height(30).PaddingX(12).Radius(15).
 				Background(p.accent).AlignItems(ui.Center).Gap(6).FocusRing(false)
 			fsBtn.Children(func() {
-				ui.Text(c, "⛶ 全屏影院").FontSize(12).FontWeight(700).TextColor(p.onAccent)
+				ui.Text(c, "⛶ 全屏播放").FontSize(12).FontWeight(700).TextColor(p.onAccent)
 			})
 			if fsBtn.Clicked() {
 				if a.win != nil {

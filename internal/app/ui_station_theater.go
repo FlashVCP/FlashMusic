@@ -40,7 +40,7 @@ func (a *app) stationTheater(c *ui.Context) {
 
 				ui.Spacer(c)
 
-				modeLabel, modeBadge := "PC 宽屏影院 (默认)", "16:9"
+				modeLabel, modeBadge := "PC 宽屏剧场 (默认)", "16:9"
 
 				if !a.dramaWidescreenMode {
 
@@ -66,7 +66,7 @@ func (a *app) stationTheater(c *ui.Context) {
 
 				}
 
-				expandLabel := "影院放大"
+				expandLabel := "剧场放大"
 
 				if a.dramaTheaterExpanded {
 
@@ -74,7 +74,7 @@ func (a *app) stationTheater(c *ui.Context) {
 
 				}
 
-				expand := ui.ButtonBase(c.Key("toggle-theater-expand")).Label("Station 影院放大").Height(30).PaddingX(10).Radius(15).Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(6).FocusRing(false)
+				expand := ui.ButtonBase(c.Key("toggle-theater-expand")).Label("Station 剧场放大").Height(30).PaddingX(10).Radius(15).Background(p.card).Border(1, p.hairline).AlignItems(ui.Center).Gap(6).FocusRing(false)
 
 				expand.Children(func() { ui.Text(c, expandLabel).FontSize(12).FontWeight(600).TextColor(p.text) })
 

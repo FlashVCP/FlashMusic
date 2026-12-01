@@ -887,7 +887,7 @@ func (a *app) renderIdentityReferralTab(c *ui.Context, p palette) {
 				ui.Box(c).Width(barW).Height(6).Radius(3).Background(p.accent)
 			}
 		})
-		ui.Text(c, "短剧 · 短视频 · 院线影视 · 音乐全品类均计入，免手机/邮箱防刷分").FontSize(11).TextColor(p.muted)
+		ui.Text(c, "短剧 · 短视频 · 影视 · 音乐全品类均计入，免手机/邮箱防刷分").FontSize(11).TextColor(p.muted)
 	})
 
 	// 推广统计与绑定卡片

@@ -1688,7 +1688,7 @@ const theaterHTMLTemplate = `<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>__TITLE__ - 闪影至臻影院</title>
+  <title>__TITLE__ - 闪播影视</title>
   <script src="/rules/engine-rules.js"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }

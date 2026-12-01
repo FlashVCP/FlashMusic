@@ -445,14 +445,14 @@ func TestStationTheaterInteractionFailClosed(t *testing.T) {
 	if !a.dramaWidescreenMode {
 		t.Fatal("aspect not restored")
 	}
-	click("Station 影院放大")
+	click("Station 剧场放大")
 	if !a.dramaTheaterExpanded {
 		t.Fatal("not expanded")
 	}
 	if err := tt.Click("Station 剧集 real-id-1"); err == nil {
 		t.Fatal("hidden drawer interactive")
 	}
-	click("Station 影院放大")
+	click("Station 剧场放大")
 	if a.dramaTheaterExpanded {
 		t.Fatal("not restored")
 	}
