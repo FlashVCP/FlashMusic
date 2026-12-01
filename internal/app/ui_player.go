@@ -314,19 +314,23 @@ func (a *app) volumeSlider(c *ui.Context, color, track ui.Color, width float32) 
 func (a *app) transport(c *ui.Context, color, dim, on ui.Color, size float32) {
 	pl := a.pl
 	ui.Row(c).Gap(size * 0.55).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		shuffle := dim
+		shuffle, shuffleTip := dim, "随机播放：关闭"
 		if pl.Shuffle() {
-			shuffle = on
+			shuffle, shuffleTip = on, "随机播放：开启"
 		}
-		if iconButton(c.Key("shuffle"), iconShuffle, size*0.62, shuffle, "随机播放").Clicked() {
+		if iconButton(c.Key("shuffle"), iconShuffle, size*0.62, shuffle, shuffleTip).Clicked() {
 			pl.ToggleShuffle()
 		}
 		if iconButton(c.Key("prev"), iconPrev, size*0.85, color, "上一首").Clicked() {
 			pl.Prev()
 		}
 		// Modern circular glowing play button (FlashVCP Brand Style)
+		playTip := "播放"
+		if pl.Playing() {
+			playTip = "暂停"
+		}
 		playBtn := ui.ButtonBase(c.Key("play")).Size(size*1.48, size*1.48).Radius(size*0.74).
-			Background(on).Center().Shadow(0, 3, 10, 0, on.Alpha(0.32)).FocusRing(false).Label("播放/暂停")
+			Background(on).Center().Shadow(0, 3, 10, 0, on.Alpha(0.32)).FocusRing(false).Label("播放/暂停").Tooltip(playTip)
 		if playBtn.Hovered() {
 			playBtn.Background(on.Alpha(0.85))
 		}
@@ -349,14 +353,14 @@ func (a *app) transport(c *ui.Context, color, dim, on ui.Color, size float32) {
 			}
 			pl.Next()
 		}
-		repeat, ricon := dim, iconRepeat
+		repeat, ricon, repeatTip := dim, iconRepeat, "顺序播放（不循环）"
 		switch pl.Repeat() {
 		case player.RepeatAll:
-			repeat = on
+			repeat, repeatTip = on, "列表循环"
 		case player.RepeatOne:
-			repeat, ricon = on, iconRepeat1
+			repeat, ricon, repeatTip = on, iconRepeat1, "单曲循环"
 		}
-		if iconButton(c.Key("repeat"), ricon, size*0.62, repeat, "循环").Clicked() {
+		if iconButton(c.Key("repeat"), ricon, size*0.62, repeat, repeatTip).Clicked() {
 			pl.CycleRepeat()
 		}
 	})
