@@ -468,6 +468,7 @@ func GetLocalStreamServer() *LocalStreamServer {
 		mux.HandleFunc("/stream/cache_set", s.handleStreamCacheSet)
 		mux.HandleFunc("/stream/preload", s.handleStreamPreload)
 		mux.HandleFunc("/stream/cenc", s.handleCencStream)
+		mux.HandleFunc("/stream/whitenoise", s.handleWhiteNoiseStream)
 		mux.HandleFunc("/stream/station-playback", s.handleTheaterGatewayPlayback)
 		mux.HandleFunc("/stream/station-ticket", s.handleTheaterGatewayTicket)
 		mux.HandleFunc("/stream/station-media", s.handleTheaterGatewayMedia)

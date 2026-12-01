@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
+	"netease-music-mygo/internal/vcp"
 )
 
 type musicSubState struct {
@@ -45,7 +46,7 @@ func (a *app) ensureSleepRelax() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		stations, _ := fetchRadioStations(ctx, "tag=ambient", 0)
+		stations, _ := fetchRadioStations(ctx, "tag=nature", 0)
 		if len(stations) > 8 {
 			stations = stations[:8]
 		}
@@ -379,15 +380,74 @@ func (a *app) sleepRelaxPage(c *ui.Context) {
 
 		a.renderInlineRadioBanner(c)
 
+		// Built-in zero-latency synthesized white noise presets
+		type whiteNoisePreset struct {
+			Scene string
+			Title string
+			Desc  string
+		}
+		presets := []whiteNoisePreset{
+			{Scene: "rain", Title: "🌧️ 细雨滴落", Desc: "绵密雨声 · 遮蔽环境杂音"},
+			{Scene: "ocean", Title: "🌊 海浪潮汐", Desc: "舒缓海浪 · 深度放松助眠"},
+			{Scene: "pink", Title: "🎧 粉红噪音", Desc: "均衡暖调 · 专注学习与睡眠"},
+			{Scene: "brown", Title: "🪵 深棕暖噪", Desc: "低频沉稳 · 缓解焦虑耳鸣"},
+			{Scene: "wind", Title: "🌲 森林微风", Desc: "林间轻风 · 自然呼吸节奏"},
+			{Scene: "fire", Title: "🔥 深夜壁炉", Desc: "炭火微响 · 温暖陪伴入眠"},
+		}
+		ui.Text(c, "纯净白噪音（本地合成 · 秒开无延迟）").FontSize(15).FontWeight(700).TextColor(p.text).Margin(0, 0, 10, 0)
+		wnCols := a.columns(c, 220)
+		ui.Grid(c.Key("sleep-wn-grid")).Columns(wnCols).GapX(14).GapY(12).Children(func() {
+			for _, wp := range presets {
+				preset := wp
+				uid := "wn-" + preset.Scene
+				isPlaying := a.radio.playing != nil && a.radio.playing.StationUUID == uid
+				card := ui.ButtonBase(c.Key("wn-"+preset.Scene)).Padding(12).Radius(10).
+					Background(p.card).Border(1, p.hairline).FocusRing(false).Label(preset.Title)
+				if isPlaying {
+					card.Border(1.5, navColorHall).Background(navColorHall.Alpha(0.08))
+				} else if card.Hovered() {
+					card.Background(p.hover).Border(1, navColorHall.Alpha(0.45))
+				}
+				card.Children(func() {
+					ui.Row(c).Fill().AlignItems(ui.Center).Gap(10).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+							ui.Text(c, preset.Title).FontSize(13.5).FontWeight(700).TextColor(p.text).SingleLine()
+							ui.Text(c, preset.Desc).FontSize(11.5).TextColor(p.muted).SingleLine()
+						})
+						lbl := "播放"
+						if isPlaying {
+							lbl = "播放中"
+						}
+						ui.Box(c).Padding(3, 8, 3, 8).Radius(999).Background(navColorHall.Alpha(0.14)).Children(func() {
+							ui.Text(c, lbl).FontSize(11).FontWeight(700).TextColor(navColorHall)
+						})
+					})
+				})
+				if card.Clicked() {
+					if srv := vcp.GetLocalStreamServer(); srv != nil && srv.GetBaseURL() != "" {
+						a.playRadioStation(radioStation{
+							StationUUID: uid,
+							Name:        preset.Title,
+							URLResolved: srv.GetBaseURL() + "/stream/whitenoise?scene=" + preset.Scene,
+							Country:     "本地纯净合成",
+							Language:    "PCM 无损",
+							Tags:        preset.Desc,
+						})
+					}
+				}
+			}
+		})
+		ui.Box(c).Height(22)
+
 		if s.sleepLoading && !s.sleepLoaded {
 			ui.Box(c).Padding(40, 0, 40, 0).Center().Children(func() {
-				ui.Text(c, "正在加载助眠环境音与轻音乐歌单…").FontSize(13.5).TextColor(p.muted)
+				ui.Text(c, "正在加载自然白噪音电台与轻音乐歌单…").FontSize(13.5).TextColor(p.muted)
 			})
 			return
 		}
 
 		if len(s.sleepStations) > 0 {
-			ui.Text(c, "24H 实时环境音 / 白噪音电台").FontSize(15).FontWeight(700).TextColor(p.text).Margin(0, 0, 10, 0)
+			ui.Text(c, "24H 实时自然声 / 白噪音电台").FontSize(15).FontWeight(700).TextColor(p.text).Margin(0, 0, 10, 0)
 			a.renderStationStrip(c, "sleep-st", s.sleepStations)
 			ui.Box(c).Height(22)
 		}
