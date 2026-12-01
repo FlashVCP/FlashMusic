@@ -145,6 +145,22 @@ func RunEdgePrewarmLoop(ctx context.Context, cardID string, nodeID string, gatew
 	client := &http.Client{Timeout: 10 * time.Second}
 	log.Printf("[Tier3-Prewarm] 桌面端异步算力节点已接入统一队列: cardId=%s nodeId=%s gateway=%s", cardID, nodeID, base)
 
+	// 启动时同步一次该身份卡今日已入库的真实账本数，避免重开软件归零
+	if statsResp, err := client.Get(base + "/api/v1/edge/card-stats?cardId=" + url.QueryEscape(cardID)); err == nil {
+		var cs struct {
+			Code int `json:"code"`
+			Data struct {
+				CardStats *struct {
+					TodayAccepted int64 `json:"today_accepted"`
+				} `json:"cardStats"`
+			} `json:"data"`
+		}
+		if json.NewDecoder(statsResp.Body).Decode(&cs) == nil && cs.Data.CardStats != nil && cs.Data.CardStats.TodayAccepted > 0 {
+			edgePrewarmSuccessCount.Store(cs.Data.CardStats.TodayAccepted)
+		}
+		statsResp.Body.Close()
+	}
+
 	consecutiveFailures := 0
 
 	for {
@@ -209,11 +225,21 @@ func RunEdgePrewarmLoop(ctx context.Context, cardID string, nodeID string, gatew
 				postReq.Header.Set("Content-Type", "application/json")
 				attachEdgeAuthHeaders(postReq, cardID, id, bodyBytes)
 				if postResp, err := client.Do(postReq); err == nil {
-					postResp.Body.Close()
-					if postResp.StatusCode >= 200 && postResp.StatusCode < 300 {
-						edgePrewarmSuccessCount.Add(int64(len(items)))
+					var ack struct {
+						Code int `json:"code"`
+						Data struct {
+							Accepted      int64 `json:"accepted"`
+							TodayAccepted int64 `json:"todayAccepted"`
+						} `json:"data"`
 					}
-					log.Printf("[Tier3-Prewarm] ✅ 已向网关交卷 %d 条预热结果", len(items))
+					_ = json.NewDecoder(postResp.Body).Decode(&ack)
+					postResp.Body.Close()
+					if ack.Data.TodayAccepted > 0 {
+						edgePrewarmSuccessCount.Store(ack.Data.TodayAccepted)
+					} else if ack.Data.Accepted > 0 {
+						edgePrewarmSuccessCount.Add(ack.Data.Accepted)
+					}
+					log.Printf("[Tier3-Prewarm] ✅ 已向网关交卷 %d 条预热结果 (今日入库=%d)", len(items), edgePrewarmSuccessCount.Load())
 				}
 			}
 		}
