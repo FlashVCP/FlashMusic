@@ -251,9 +251,7 @@ func (a *app) shortVideoCard(c *ui.Context, item *vcp.ShortVideoItem, next *vcp.
 	if card.Clicked() {
 		a.activeSVID = item.ID
 		a.svPlaying = true
-		if a.pl != nil && a.pl.Playing() {
-			a.pl.TogglePlay()
-		}
+		a.stopOtherAudioSources("drama")
 		playURL := vcp.GetShortVideoEmbedURLWithNext(item, next)
 		a.playVideo(playURL)
 	}

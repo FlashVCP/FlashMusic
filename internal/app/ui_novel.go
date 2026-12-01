@@ -758,9 +758,7 @@ func (a *app) novelCard(c *ui.Context, book NovelItem) {
 
 // playCurrentNovelChapterAudio triggers high-fidelity CENC TTS audio playback for the active chapter.
 func (a *app) playCurrentNovelChapterAudio() {
-	if a.pl != nil {
-		a.pl.Pause()
-	}
+	a.stopOtherAudioSources("audiobook")
 	if a.novelActiveBook == nil || a.novelActiveChapter == nil {
 		a.toast = "未选择有效小说章节"
 		return

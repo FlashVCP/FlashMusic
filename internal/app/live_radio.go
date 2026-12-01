@@ -409,13 +409,8 @@ func (a *app) ensureDirectMPV() *dramaMPVPlayer {
 
 func (a *app) selectLiveRoom(rm biliLiveRoom) {
 	s := &a.live
-	// Stop any active audio / radio / cinema playback cleanly
-	if a.pl != nil && a.pl.Playing() {
-		a.pl.Pause()
-	}
-	a.radio.playing = nil
-	a.radio.status = ""
-	a.cinema.selected = nil
+	// 严格音频焦点互斥：进入直播前停止所有其他音视频源（含听书、小说、音乐、短剧等）
+	a.stopOtherAudioSources("live")
 
 	cp := rm
 	s.selected = &cp

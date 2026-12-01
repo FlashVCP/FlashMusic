@@ -583,6 +583,9 @@ func Run() error {
 			a.pl.Normalize = func() bool { return a.settings.Normalize }
 			a.pl.Cache = newSongCache(a.settings.CacheMB)
 			a.pl.Changed = func() {
+				if a.pl.Playing() {
+					a.stopOtherAudioSources("music")
+				}
 				if cur := a.pl.Current(); cur != nil {
 					a.recordTrackHistory(*cur)
 				}

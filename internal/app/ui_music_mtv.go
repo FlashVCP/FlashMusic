@@ -56,9 +56,7 @@ func (a *app) loadMusicMtv() {
 
 // playMtvIntent requests the direct playback stream and opens the video view.
 func (a *app) playMtvIntent(mv MTVItem) {
-	if a.pl != nil {
-		a.pl.Pause()
-	}
+	a.stopOtherAudioSources("mtv")
 	a.mtvCurrentMv = &mv
 	a.mtvPlaying = true
 

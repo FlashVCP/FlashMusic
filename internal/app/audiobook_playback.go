@@ -80,13 +80,29 @@ func (a *app) ensureAudiobookWeb() (*mygo.WebView, error) {
 	return v, nil
 }
 
-// stopOtherAudioSources ensures strict single-channel audio isolation across music, radio, audiobook, short drama, and cinema.
+// stopOtherAudioSources ensures strict single-channel audio isolation across music, radio, live, audiobook, short drama, mtv, and cinema.
 func (a *app) stopOtherAudioSources(keep string) {
 	if keep != "music" && a.pl != nil && a.pl.Playing() {
 		a.pl.Pause()
 	}
 	if keep != "radio" && a.radio.playing != nil {
-		a.stopRadio()
+		a.radio.playing = nil
+		a.radio.token = ""
+		a.radio.status = ""
+		a.radio.paused = false
+		if keep != "cinema" && keep != "live" && a.cinemaMPV != nil {
+			a.cinemaMPV.Stop()
+		}
+	}
+	if keep != "live" && (a.live.selected != nil || a.live.token != "") {
+		a.live.selected = nil
+		a.live.token = ""
+		a.live.streamURL = ""
+		a.live.paused = false
+		a.live.streamBusy = false
+		if keep != "cinema" && keep != "radio" && a.cinemaMPV != nil {
+			a.cinemaMPV.Stop()
+		}
 	}
 	if keep != "audiobook" && a.audiobookPlaying {
 		a.stopAudiobook()
@@ -95,8 +111,20 @@ func (a *app) stopOtherAudioSources(keep string) {
 		a.dramaMiniPiP = false
 		a.stopVideo()
 	}
-	if keep != "cinema" && a.cinemaMPV != nil && a.cinema.token != "" {
-		a.cinemaMPV.Stop()
+	if keep != "mtv" && a.mtvPlaying {
+		a.mtvPlaying = false
+		a.stopVideo()
+	}
+	if keep != "cinema" && (a.cinema.selected != nil || a.cinema.token != "") {
+		a.captureCinemaProgress()
+		a.cinema.token = ""
+		if a.cinema.web != nil {
+			a.cinema.web.Destroy()
+			a.cinema.web = nil
+		}
+		if keep != "live" && keep != "radio" && a.cinemaMPV != nil {
+			a.cinemaMPV.Stop()
+		}
 	}
 }
 

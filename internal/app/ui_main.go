@@ -763,11 +763,17 @@ func (a *app) hidePlayerBar() bool {
 		a.route.page == pageCharts || a.route.page == pageAudiobook || a.route.page == pageNovel {
 		return false
 	}
-	// 在全屏视频、短视频、短剧场、沉浸刷歌或 MTV 沉浸模式时隐藏底栏
+	// 在全屏视频、短视频、短剧场、沉浸刷歌、MTV、或视频直播/影视播放中自动隐藏底部音乐状态条
 	if a.route.page == pageShortVideos || a.route.page == pageDramas || a.route.page == pageMusicMtv || a.route.page == pageMusicSwipe {
 		return true
 	}
 	if a.dramaPlaying || a.svPlaying || a.mtvPlaying {
+		return true
+	}
+	if a.route.page == pageLive && (a.live.selected != nil || a.live.token != "") {
+		return true
+	}
+	if a.route.page == pageCinema && (a.cinema.selected != nil || a.cinema.token != "") {
 		return true
 	}
 	return false
@@ -786,6 +792,14 @@ func (a *app) handleSpace() {
 		return // Space never initiates an unauthenticated media preparation.
 	}
 	if a.route.page == pageShortVideos && a.svPlaying {
+		return
+	}
+	if a.audiobookPlaying {
+		a.toggleAudiobookPlay()
+		return
+	}
+	if a.route.page == pageLive && a.live.selected != nil && a.cinemaMPV != nil {
+		a.cinemaMPV.TogglePause()
 		return
 	}
 	if a.radio.playing != nil && a.cinemaMPV != nil {

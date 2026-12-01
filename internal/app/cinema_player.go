@@ -64,6 +64,10 @@ func (a *app) playCinemaLine(line int) {
 	token := hex.EncodeToString(nonce[:])
 	paused := s.playback.episode == s.episode && s.playback.paused
 
+	if !paused {
+		a.stopOtherAudioSources("cinema")
+	}
+
 	// Prefer native libmpv dual-slot player (HEVC/4K/fast HLS seek & standby preloading)
 	if a.cinemaMPV == nil {
 		if p, err := newDramaMPVPlayer(a); err == nil {
@@ -71,9 +75,6 @@ func (a *app) playCinemaLine(line int) {
 		}
 	}
 	if a.cinemaMPV != nil {
-		if !paused {
-			a.stopOtherAudioSources("cinema")
-		}
 		if s.web != nil {
 			s.web.Destroy()
 			s.web = nil
