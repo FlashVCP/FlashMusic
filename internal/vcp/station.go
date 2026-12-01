@@ -93,7 +93,7 @@ var (
 		StorageDir:  `FlashVCP Cloud Storage`,
 	}
 	httpClient = &http.Client{
-		Timeout: 5000 * time.Millisecond,
+		Timeout: 15 * time.Second,
 	}
 )
 

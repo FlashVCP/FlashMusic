@@ -347,7 +347,7 @@ func (a *app) dramasHall(c *ui.Context) {
 			a.dramaHeroBanner(c, hero)
 		}
 
-		if loadFailed {
+		if loadFailed && (len(displayList) == 0 || q.extended) {
 			ui.Row(c.Key("drama-load-error")).AlignItems(ui.Center).Gap(10).Children(func() {
 				message := "站点暂时无法加载剧目"
 				if q.extended {
