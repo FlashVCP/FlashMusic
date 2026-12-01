@@ -385,9 +385,9 @@ func (a *app) sidebar(c *ui.Context) {
 		a.sidebarUserHeader(c)
 
 		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).MinHeight(0).Margin(0, -6).Padding(0, 6).Gap(3).Children(func() {
-			// 专区 1: 音乐视界 (MUSIC) - 全面深度对齐手机端 5 大频道
+			// 专区 1: 音乐视界 (MUSIC) - 全面深度对齐手机端 5 大频道 + 音乐二级栏目
 			a.navSectionHeader(c, "音乐视界", "MUSIC", navColorHall)
-			a.navItem(c, iconHome, "音乐大馆", route{page: pageHome}, navColorHall)
+			a.musicHallNavGroup(c)
 			a.navItem(c, iconDisc, "精选歌单", route{page: pageMusicSwipe}, navColorSwipe)
 			a.navItem(c, iconFilm, "音乐 MTV", route{page: pageMusicMtv}, navColorMtv)
 			a.navItem(c, iconHeadset, "智能听书", route{page: pageAudiobook}, navColorAudio)
@@ -407,7 +407,6 @@ func (a *app) sidebar(c *ui.Context) {
 			// 专区 3: 视界中心 (Video & Live)
 			a.navSectionHeader(c, "视界中心", "VOD·LIVE", navColorVod)
 			a.navItem(c, iconClapperboard, "微短剧场", route{page: pageDramas}, navColorVod)
-			a.navItem(c, iconSparkle, "潮流短视频", route{page: pageShortVideos}, navColorVod)
 			a.navItem(c, iconBroadcast, "高清直播", route{page: pageLive}, navColorVod)
 			a.navItem(c, iconMic, "全球电台", route{page: pageVoiceRoom}, navColorVod)
 			a.navItem(c, iconTv, "影视大厅", route{page: pageCinema}, navColorVod)
@@ -480,6 +479,105 @@ func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route, itemCo
 	})
 	if b.Clicked() {
 		a.open(r)
+	}
+}
+
+func (a *app) musicHallNavGroup(c *ui.Context) {
+	p := a.pal
+	selectedParent := a.route.page == pageHome && !a.nowPlaying
+
+	b := ui.ButtonBase(c.Key("nav-music-hall")).Height(35).PaddingX(8).Gap(8).Radius(8).
+		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Role(ui.RoleDisclosure).Label("音乐大馆")
+
+	bg := ui.Transparent
+	border := ui.Transparent
+	if selectedParent {
+		bg = navColorHall.Alpha(0.12)
+		border = navColorHall.Alpha(0.25)
+	} else if b.Hovered() {
+		bg = navColorHall.Alpha(0.06)
+	}
+	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+	if selectedParent {
+		b.Border(1, border)
+	}
+
+	textColor := p.text
+	iconColor := navColorHall.Mix(p.text, 0.4)
+	fontWeight := 500
+	if selectedParent {
+		textColor = navColorHall
+		iconColor = navColorHall
+		fontWeight = 700
+	}
+
+	b.Children(func() {
+		if selectedParent {
+			ui.Box(c).Width(3.5).Height(16).Radius(2).Background(navColorHall)
+		} else {
+			ui.Box(c).Width(3.5).Height(16)
+		}
+		ui.Icon(c, iconHome).Size(17, 17).TextColor(iconColor)
+		ui.Text(c, "音乐大馆").FontSize(13.5).FontWeight(fontWeight).TextColor(textColor).Grow(1)
+		arrow := iconDown
+		if a.musicSubCollapsed {
+			arrow = iconForward
+		}
+		ui.Icon(c, arrow).Size(12, 12).TextColor(p.faint)
+	})
+
+	if b.Clicked() {
+		if a.route.page != pageHome {
+			a.open(route{page: pageHome})
+		} else {
+			a.musicSubCollapsed = !a.musicSubCollapsed
+		}
+	}
+
+	if !a.musicSubCollapsed {
+		type musicSubItem struct {
+			r     route
+			label string
+			icon  *ui.SVG
+		}
+		items := []musicSubItem{
+			{route{page: pageSleepRelax}, "助眠解压", iconHeadset},
+			{route{page: pageKnowledge}, "知识百科", iconBookOpen},
+			{route{page: pageMusicLive}, "音乐现场", iconSparkle},
+		}
+		for _, item := range items {
+			subSelected := a.route.page == item.r.page && !a.nowPlaying
+			sub := ui.ButtonBase(c.Key(fmt.Sprintf("nav-music-sub-%d", item.r.page))).Height(28).Padding(0, 10, 0, 26).Gap(8).
+				Radius(7).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(item.label)
+
+			subBg := ui.Transparent
+			if subSelected {
+				subBg = navColorHall.Alpha(0.10)
+			} else if sub.Hovered() {
+				subBg = p.hover
+			}
+			sub.Background(subBg)
+
+			subText := p.muted
+			subIcon := p.faint
+			subWeight := 500
+			if subSelected {
+				subText = navColorHall
+				subIcon = navColorHall
+				subWeight = 700
+			} else if sub.Hovered() {
+				subText = p.text
+				subIcon = p.muted
+			}
+
+			sub.Children(func() {
+				ui.Icon(c, item.icon).Size(13, 13).TextColor(subIcon)
+				ui.Text(c, item.label).FontSize(12.5).FontWeight(subWeight).TextColor(subText).SingleLine()
+			})
+			if sub.Clicked() {
+				a.open(item.r)
+			}
+		}
 	}
 }
 
@@ -886,6 +984,12 @@ func (a *app) content(c *ui.Context) {
 		a.historyPage(c)
 	case pageFavorites:
 		a.favoritesPage(c)
+	case pageSleepRelax:
+		a.sleepRelaxPage(c)
+	case pageKnowledge:
+		a.knowledgePage(c)
+	case pageMusicLive:
+		a.musicLivePage(c)
 	// 视界中心 (Video & Live)
 	case pageDramas:
 		a.dramasPage(c)

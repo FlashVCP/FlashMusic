@@ -42,6 +42,9 @@ const (
 	pageNovel      // 随心小说 (网文电子书 · 追更书架 · 最近阅读)
 	pageHistory    // 最近播放 / 最近阅读 (与手机端云端资产完全同步)
 	pageFavorites  // 我喜欢的音乐 (独立资产专辑页 · 100% 同步手机端资产)
+	pageSleepRelax // 助眠解压 (音乐二级栏目)
+	pageKnowledge  // 知识百科 (音乐二级栏目)
+	pageMusicLive  // 音乐现场 (音乐二级栏目)
 	// 视界中心 (Video & Live)
 	pageDramas      // 微短剧场
 	pageShortVideos // 潮流短视频
@@ -191,6 +194,8 @@ type app struct {
 		localQuery         string
 		localSearchBox     ui.Handle
 		localCollapsed     bool
+		musicSubCollapsed  bool
+		musicSub           musicSubState
 		localFilterType    string
 		localFilterName    string
 		localFilterSongs   []netease.Track
@@ -529,6 +534,7 @@ func Run() error {
 		podcasts:   map[int64]*podcastData{},
 		podcastTab: &podcastTab{},
 		route:      route{page: pageHome},
+		localCollapsed:      true,
 		activeDramaTab:      0,
 		dramaPage:           1,
 			nowPlaying:          false,
