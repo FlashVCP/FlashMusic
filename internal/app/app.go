@@ -47,7 +47,7 @@ const (
 	pageShortVideos // 潮流短视频
 	pageLive        // 高清直播
 	pageVoiceRoom   // 全球电台
-	pageCinema      // 院线影视
+	pageCinema      // 影视大厅
 	// 边缘节点 (Cloud Node)
 	pageNodeBoard    // 节点看板
 	pageNodeStorage  // 缓存空间

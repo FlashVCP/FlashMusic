@@ -403,7 +403,7 @@ func (a *app) sidebar(c *ui.Context) {
 			a.navItem(c, iconSparkle, "潮流短视频", route{page: pageShortVideos}, navColorVod)
 			a.navItem(c, iconBroadcast, "高清直播", route{page: pageLive}, navColorVod)
 			a.navItem(c, iconMic, "全球电台", route{page: pageVoiceRoom}, navColorVod)
-			a.navItem(c, iconTv, "影视", route{page: pageCinema}, navColorVod)
+			a.navItem(c, iconTv, "影视大厅", route{page: pageCinema}, navColorVod)
 
 			// 专区 4: 边缘节点 (Cloud Node)
 			a.navSectionHeader(c, "边缘节点", "NODE", navColorNode)

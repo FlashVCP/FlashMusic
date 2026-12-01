@@ -30,7 +30,7 @@ func (a *app) cinemaPage(c *ui.Context) {
 		ui.Row(c.Key("cinema-header")).FillWidth().Gap(14).AlignItems(ui.Center).Margin(0, 0, 16, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 				ui.Icon(c, iconTv).Size(24, 24).TextColor(p.accent)
-				ui.Text(c, "影视").FontSize(23).FontWeight(800).TextColor(p.text)
+				ui.Text(c, "影视大厅").FontSize(23).FontWeight(800).TextColor(p.text)
 
 				// 体验品质标识胶囊
 				ui.Box(c.Key("cinema-quality-badge")).Padding(3, 8, 3, 8).Radius(6).
