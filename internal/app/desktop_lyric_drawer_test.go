@@ -67,3 +67,18 @@ func TestPlaylistDrawerRenderingAndQueueOps(t *testing.T) {
 		t.Fatalf("expected empty queue and nil current after ClearQueue")
 	}
 }
+
+func TestSidebarIdentityHeaderClick(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+
+	tt := ui.NewTester(a.view, 1280, 800)
+	tt.Frame()
+
+	if err := tt.Click("已激活 · 云同步 / 备份"); err != nil {
+		t.Fatalf("failed to click identity card row: %v", err)
+	}
+	if !a.cloudIdentityOpen {
+		t.Fatalf("expected cloudIdentityOpen to be true after clicking identity card row")
+	}
+}

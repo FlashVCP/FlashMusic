@@ -66,9 +66,9 @@ func (a *app) sidebarUserHeader(c *ui.Context) {
 
 	ui.Row(c.Key("sidebar-user-header")).FillWidth().Height(42).Padding(2, 4, 2, 4).
 		AlignItems(ui.Center).Gap(8).Children(func() {
-		// Left: clickable circular avatar (custom local image -> default software logo)
-		avatarBtn := ui.ButtonBase(c.Key("sidebar-avatar-btn")).Size(34, 34).Radius(17).
-			Center().Clip().FocusRing(false).Label("更换头像").Tooltip("点击更换头像")
+		// Left: clickable Apple-style rounded-rect avatar (custom local image -> default software logo)
+		avatarBtn := ui.ButtonBase(c.Key("sidebar-avatar-btn")).Size(36, 36).Radius(9).
+			Shadow(0, 2, 6, 0, p.cardShade).Center().Clip().FocusRing(false).Label("更换头像").Tooltip("点击更换头像")
 		if avatarBtn.Hovered() {
 			avatarBtn.Border(1.5, p.accent)
 		}
@@ -81,9 +81,9 @@ func (a *app) sidebarUserHeader(c *ui.Context) {
 				bmp = brandLogoBitmap()
 			}
 			if bmp != nil {
-				ui.Image(c, bmp).Fill().Fit(ui.Cover).Radius(17)
+				ui.Image(c, bmp).Fill().Fit(ui.Cover).Radius(9)
 			} else {
-				a.cover(c, "flashmusic://brand/logo", 80, 34, 17)
+				a.cover(c, "flashmusic://brand/logo", 80, 36, 9)
 			}
 		})
 		if avatarBtn.Clicked() {

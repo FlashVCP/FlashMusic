@@ -122,7 +122,6 @@ func (a *app) view(c *ui.Context) {
 				side.Background(p.sidebar)
 			}
 			side.Children(func() {
-				ui.Box(c.Key("sidebar-top-drag-layer")).Absolute().Top(0).Left(0).Right(0).Height(topBar(c)).DragWindow()
 				a.sidebar(c)
 			})
 			// Keyed, so that a popover of the sidebar opening or closing
@@ -368,7 +367,7 @@ var (
 
 func (a *app) sidebar(c *ui.Context) {
 	// 侧边栏顶部高度与主界面顶栏高度对齐，为左上角提供舒适的窗口拖拽手柄
-	top := float32(10)
+	top := float32(14)
 	if c.TitleBar().Left > 0 {
 		top = topBar(c) + 4
 	}
