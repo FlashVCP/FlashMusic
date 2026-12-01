@@ -274,14 +274,23 @@ func queryDirectPlayIntent(trackID, quality string) (*MusicPlayIntentResult, err
 // ResolvePlayIntent requests the server dedicated line routing for a track.
 // Handles both 64-bit server track IDs and legacy third-party IDs seamlessly.
 func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntentResult, error) {
+	triedIDs := make(map[string]bool)
+	tryDirect := func(id, q string) (*MusicPlayIntentResult, error) {
+		if id == "" || triedIDs[id+":"+q] {
+			return nil, fmt.Errorf("skipped")
+		}
+		triedIDs[id+":"+q] = true
+		return queryDirectPlayIntent(id, q)
+	}
+
 	// 1. 若 trackID 是服务端标准 64 位数字 ID (长度通常 >= 18)，优先直接请求
 	if len(trackID) >= 18 {
-		if res, err := queryDirectPlayIntent(trackID, quality); err == nil && res != nil && res.URL != "" {
+		if res, err := tryDirect(trackID, quality); err == nil && res != nil && res.URL != "" {
 			return res, nil
 		}
 	}
 
-	// 2. 若 trackID 缺失、或者为较短的第三方老 ID、或者直接查 404，通过全网统一倒排引擎智能匹配
+	// 2. 若 trackID 缺失、或者为较短的第三方老 ID、或者直接查 404，通过全网统一倒排引擎智能匹配多候选
 	var searchQueries []string
 	cleanT := cleanMusicTitle(title)
 	if title != "" && artist != "" {
@@ -297,12 +306,21 @@ func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntent
 	}
 
 	for _, q := range searchQueries {
-		tracks, err := SearchMusic(q, 1, 3)
+		tracks, err := SearchMusic(q, 1, 5)
 		if err == nil && len(tracks) > 0 {
 			for _, tr := range tracks {
 				if tr.TrackID != "" {
-					if res, err := queryDirectPlayIntent(tr.TrackID, quality); err == nil && res != nil && res.URL != "" {
+					if res, err := tryDirect(tr.TrackID, quality); err == nil && res != nil && res.URL != "" {
 						return res, nil
+					}
+				}
+			}
+			if quality != "standard" {
+				for _, tr := range tracks {
+					if tr.TrackID != "" {
+						if res, err := tryDirect(tr.TrackID, "standard"); err == nil && res != nil && res.URL != "" {
+							return res, nil
+						}
 					}
 				}
 			}
@@ -311,7 +329,7 @@ func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntent
 
 	// 3. 兜底尝试原始 trackID
 	if trackID != "" {
-		return queryDirectPlayIntent(trackID, quality)
+		return tryDirect(trackID, quality)
 	}
 
 	return nil, fmt.Errorf("no matching stream found for title=%q artist=%q", title, artist)

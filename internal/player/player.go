@@ -1041,10 +1041,18 @@ func (p *Player) open(t netease.Track, level string) (*netease.Stream, stream, e
 					if artists := t.ArtistNames(); artists != "" {
 						q += " " + artists
 					}
-					if sRes, sErr := vcp.SearchMusic(q, 1, 1); sErr == nil && len(sRes) > 0 {
-						intent, _ = vcp.ResolvePlayIntent(sRes[0].TrackID, sRes[0].Title, sRes[0].Artist, level)
-						if (intent == nil || intent.URL == "") && level != "standard" {
-							intent, _ = vcp.ResolvePlayIntent(sRes[0].TrackID, sRes[0].Title, sRes[0].Artist, "standard")
+					if sRes, sErr := vcp.SearchMusic(q, 1, 5); sErr == nil && len(sRes) > 0 {
+						for _, cand := range sRes {
+							if cand.TrackID == "" || cand.TrackID == trackIDStr {
+								continue
+							}
+							intent, _ = vcp.ResolvePlayIntent(cand.TrackID, cand.Title, cand.Artist, level)
+							if (intent == nil || intent.URL == "") && level != "standard" {
+								intent, _ = vcp.ResolvePlayIntent(cand.TrackID, cand.Title, cand.Artist, "standard")
+							}
+							if intent != nil && intent.URL != "" {
+								break
+							}
 						}
 					}
 				}

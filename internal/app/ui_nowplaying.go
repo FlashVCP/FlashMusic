@@ -134,14 +134,31 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 		a.wallState.track = 0
 	}
 	{
-		// The top strip drags the window; the chevron closes the view,
-		// showing only while the pointer is in the window, as the pane tabs do.
-		ui.Row(c).Height(topBar(c)).Justify(ui.Center).AlignItems(ui.Center).DragWindow().Children(func() {
+		// The top strip drags the window; keep a clear back/collapse pill on the left
+		// plus the centered chevron so users always see how to return.
+		ui.Row(c).Height(topBar(c)).Padding(0, 18, 0, 18).AlignItems(ui.Center).DragWindow().Children(func() {
+			backBg := ui.RGBA(0, 0, 0, 0.34)
+			backBtn := ui.ButtonBase(c.Key("np-back-pill")).Height(28).Padding(0, 12, 0, 10).Radius(14).
+				AlignItems(ui.Center).Gap(5).Border(1, white.Alpha(0.24)).FocusRing(false).Label("返回上级")
+			if backBtn.Hovered() {
+				backBg = ui.RGBA(0, 0, 0, 0.56)
+			}
+			backBtn.Background(backBg)
+			backBtn.Children(func() {
+				ui.Icon(c, iconDown).Size(14, 14).TextColor(white.Alpha(0.92))
+				ui.Text(c, "收起").FontSize(12).FontWeight(650).TextColor(white.Alpha(0.95))
+			})
+			if backBtn.Clicked() {
+				a.nowPlaying = false
+			}
+			ui.Spacer(c)
 			reveal(ui.Box(c.Key("close-reveal")), pointerIn).Children(func() {
-				if iconButton(c.Key("close"), iconDown, 22, white.Alpha(0.7), "关闭").Clicked() {
+				if iconButton(c.Key("close"), iconDown, 22, white.Alpha(0.75), "收起播放页").Clicked() {
 					a.nowPlaying = false
 				}
 			})
+			ui.Spacer(c)
+			ui.Box(c).Width(64)
 		})
 		if a.npPane == paneStage {
 			// The stage takes the whole view: the lyrics are the show, the
