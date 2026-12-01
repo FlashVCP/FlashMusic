@@ -499,36 +499,7 @@ func (a *app) playerBar(c *ui.Context) {
 			if tr != nil && tr.ProgramID != 0 {
 				lyrLabel = "节目简介"
 			}
-			lyrBtn := iconButton(c.Key("lyrics"), iconLyrics, 16, lyrColor, lyrLabel)
-			if tr == nil || tr.ProgramID == 0 {
-				lyrBtn.Menu(func(m *ui.Menu) {
-					if a.desktopLyricWin != nil {
-						if m.Item("关闭桌面歌词").Chosen() {
-							a.closeDesktopLyric()
-						}
-						if a.settings.DesktopLyricLock {
-							if m.Item("解锁桌面歌词（可拖动与调节）").Chosen() {
-								a.setDesktopLyricLock(false)
-							}
-						} else {
-							if m.Item("锁定桌面歌词（鼠标穿透）").Chosen() {
-								a.setDesktopLyricLock(true)
-							}
-						}
-					} else {
-						if m.Item("打开桌面歌词").Chosen() {
-							a.openDesktopLyric()
-						}
-					}
-					if tr != nil {
-						m.Separator()
-						if m.Item("进入全屏歌词页").Chosen() {
-							a.nowPlaying, a.npPane = true, a.lyricsPaneChosen()
-						}
-					}
-				})
-			}
-			if lyrBtn.Clicked() {
+			if iconButton(c.Key("lyrics"), iconDesktopLyric, 17, lyrColor, lyrLabel).Clicked() {
 				if tr != nil && tr.ProgramID != 0 {
 					a.nowPlaying, a.npPane = true, a.lyricsPaneChosen()
 				} else {

@@ -17,7 +17,8 @@ var (
 	iconLyricPallet = strokeIcon(`<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>`)
 	iconLyricLock   = strokeIcon(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`)
 	iconLyricUnlock = strokeIcon(`<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>`)
-	iconLyricLines  = strokeIcon(`<path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/>`)
+	iconLyricLines    = strokeIcon(`<path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/>`)
+	iconDesktopLyric  = strokeIcon(`<path d="M12.5 4.2a4.5 4.5 0 0 1 3.7 2"/><path d="M12 4v8.2a2.6 2.6 0 1 1-2.6-2.6c.4 0 .8.1 1.2.3"/><path d="M16.9 6.6A7.5 7.5 0 1 1 8 5.2"/><path d="M14.8 11.4a3.2 3.2 0 1 1-5.6 1.2"/>`)
 )
 
 type lyricColorPreset struct {
@@ -329,15 +330,17 @@ func (a *app) renderDesktopLyricLines(c *ui.Context) {
 }
 
 func (a *app) renderDesktopActiveLine(c *ui.Context, l lyrics.Line, pos time.Duration, size float32, hiColor, unlitColor ui.Color) {
-	outlineColor := ui.RGBA(0, 0, 0, 0.78)
-	ui.Box(c.Key("dl-active-wrap")).Center().Children(func() {
-		// Outline layer behind active text
-		for i, off := range [][2]float32{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {1, 1}} {
-			ui.Box(c.Key(i)).Absolute().Translate(off[0], off[1]).Children(func() {
-				ui.Text(c, l.Text).FontSize(size).FontWeight(800).TextColor(outlineColor).SingleLine()
-			})
-		}
+	shadowColor := ui.RGBA(0, 0, 0, 0.52)
+	ui.Box(c.Key("dl-active-wrap")).FillWidth().Center().Children(func() {
 		if len(l.Words) > 0 {
+			// Pixel-identical shadow layer strictly aligned via Fill().Center()
+			ui.Box(c.Key("dl-active-shadow")).Absolute().Fill().Center().Translate(0, 1.5).Children(func() {
+				ui.RichText(c.Key("dl-active-words-shadow")).FontSize(size).FontWeight(800).SingleLine().Children(func() {
+					for wi, wd := range l.Words {
+						ui.Text(c.Key(wi), wd.Text).TextColor(shadowColor)
+					}
+				})
+			})
 			ui.RichText(c.Key("dl-active-words")).FontSize(size).FontWeight(800).SingleLine().Children(func() {
 				for wi, wd := range l.Words {
 					dur := max(0.04, (wd.End - wd.Start).Seconds())
@@ -352,19 +355,20 @@ func (a *app) renderDesktopActiveLine(c *ui.Context, l lyrics.Line, pos time.Dur
 				}
 			})
 		} else {
+			ui.Box(c.Key("dl-active-solid-shadow")).Absolute().Fill().Center().Translate(0, 1.5).Children(func() {
+				ui.Text(c, l.Text).FontSize(size).FontWeight(800).TextColor(shadowColor).SingleLine()
+			})
 			ui.Text(c.Key("dl-active-solid"), l.Text).FontSize(size).FontWeight(800).TextColor(hiColor).SingleLine()
 		}
 	})
 }
 
 func outlinedLyricText(c *ui.Context, keyName string, txt string, size float32, weight int, color ui.Color) {
-	outline := ui.RGBA(0, 0, 0, 0.72)
-	ui.Box(c.Key(keyName)).Center().Children(func() {
-		for i, off := range [][2]float32{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {1, 1}} {
-			ui.Box(c.Key(i)).Absolute().Translate(off[0], off[1]).Children(func() {
-				ui.Text(c, txt).FontSize(size).FontWeight(weight).TextColor(outline).SingleLine()
-			})
-		}
+	shadow := ui.RGBA(0, 0, 0, 0.48)
+	ui.Box(c.Key(keyName)).FillWidth().Center().Children(func() {
+		ui.Box(c.Key("shadow")).Absolute().Fill().Center().Translate(0, 1.5).Children(func() {
+			ui.Text(c, txt).FontSize(size).FontWeight(weight).TextColor(shadow).SingleLine()
+		})
 		ui.Text(c, txt).FontSize(size).FontWeight(weight).TextColor(color).SingleLine()
 	})
 }
