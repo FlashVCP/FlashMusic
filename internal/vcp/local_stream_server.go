@@ -4322,11 +4322,13 @@ func (s *LocalStreamServer) handleTheaterPage(w http.ResponseWriter, r *http.Req
 			// Ensure headCache starts warming immediately in parallel with browser page parse.
 			if cands, keyHex := pickPreloadCandidateURLs(streamRes); len(cands) > 0 {
 				_, pbCtx := s.PlaybackContext()
-				go func(ctx context.Context, urls []string, key string) {
+				go func(ctx context.Context, urls []string, key string, sidStr string, ep int) {
 					pCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 					defer cancel()
-					_, _ = s.PreloadCencHead(pCtx, urls, key, 2<<20)
-				}(pbCtx, cands, keyHex)
+					if _, err := s.PreloadCencHead(pCtx, urls, key, 2<<20); err != nil && sidStr != "" {
+						ReportBadGatewayStream(sidStr, ep, "")
+					}
+				}(pbCtx, cands, keyHex, sid, epNum)
 			}
 		}
 	}

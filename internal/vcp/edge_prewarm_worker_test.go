@@ -112,7 +112,31 @@ func TestEdgePrewarmLiveRoundTrip(t *testing.T) {
 		t.Fatalf("expected accepted=1, got %+v", submitOut)
 	}
 
-	// 4. 查询统一身份卡数据库账本
+	// 4. 验证同一 taskToken 重放必须被网关拦截 (rejected=1, accepted=0)
+	replayReq, _ := http.NewRequest(http.MethodPost, gateway+"/api/v1/edge/prewarm-result", bytes.NewReader(b))
+	replayReq.Header.Set("Content-Type", "application/json")
+	attachEdgeAuthHeaders(replayReq, cardID, id, b)
+	replayResp, err := (&http.Client{Timeout: 10 * time.Second}).Do(replayReq)
+	if err != nil {
+		t.Fatalf("replay prewarm-result failed: %v", err)
+	}
+	defer replayResp.Body.Close()
+	var replayOut struct {
+		Code int `json:"code"`
+		Data struct {
+			Accepted int `json:"accepted"`
+			Rejected int `json:"rejected"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(replayResp.Body).Decode(&replayOut); err != nil {
+		t.Fatalf("decode replayOut failed: %v", err)
+	}
+	t.Logf("Replay test response: accepted=%d rejected=%d", replayOut.Data.Accepted, replayOut.Data.Rejected)
+	if replayOut.Data.Accepted != 0 || replayOut.Data.Rejected != 1 {
+		t.Fatalf("expected replay rejected=1, got %+v", replayOut)
+	}
+
+	// 5. 查询统一身份卡数据库账本
 	statsResp, err := http.Get(gateway + "/api/v1/edge/card-stats?cardId=" + cardID)
 	if err != nil {
 		t.Fatalf("get card-stats failed: %v", err)

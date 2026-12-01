@@ -26,6 +26,31 @@ func GetEdgePrewarmSuccessCount() int64 {
 	return edgePrewarmSuccessCount.Load()
 }
 
+// ReportBadGatewayStream 在客户端检测到网关下发的缓存链接不可播时，异步通知网关双删 L1/L2 缓存并重入 P0。
+func ReportBadGatewayStream(seriesID string, episodeNumber int, cardID string) {
+	if strings.TrimSpace(seriesID) == "" || episodeNumber <= 0 {
+		return
+	}
+	go func() {
+		payload := map[string]interface{}{
+			"seriesId":      strings.TrimSpace(seriesID),
+			"episodeNumber": episodeNumber,
+			"cardId":        strings.TrimSpace(cardID),
+		}
+		b, _ := json.Marshal(payload)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://149.88.82.48:18902/api/v1/stream/report-bad", bytes.NewReader(b))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if resp, err := (&http.Client{Timeout: 4 * time.Second}).Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+}
+
 type edgePrewarmPolicy struct {
 	BatchSize     int `json:"batchSize"`
 	IntervalMinMs int `json:"intervalMinMs"`
