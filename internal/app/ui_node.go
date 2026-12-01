@@ -690,6 +690,18 @@ func (a *app) livePage(c *ui.Context) {
 				}
 			}
 		})
+
+		if s.hasMore {
+			ui.Row(c).FillWidth().Center().Margin(22, 0, 0, 0).Children(func() {
+				lbl := "加载更多直播间"
+				if s.loading {
+					lbl = "正在加载…"
+				}
+				if pillButton(c.Key("live-load-more"), nil, lbl, p.card, p.text).Border(1, p.hairline).Clicked() && !s.loading {
+					a.loadMoreLiveRooms()
+				}
+			})
+		}
 	})
 }
 
@@ -890,5 +902,17 @@ func (a *app) voiceRoomPage(c *ui.Context) {
 				}
 			}
 		})
+
+		if s.hasMore {
+			ui.Row(c).FillWidth().Center().Margin(22, 0, 0, 0).Children(func() {
+				lbl := "加载更多电台"
+				if s.loading {
+					lbl = "正在加载…"
+				}
+				if pillButton(c.Key("radio-load-more"), nil, lbl, p.card, p.text).Border(1, p.hairline).Clicked() && !s.loading {
+					a.loadMoreRadioStations()
+				}
+			})
+		}
 	})
 }

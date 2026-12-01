@@ -37,7 +37,7 @@ func TestLiveBilibiliAndRadioBrowserAPIs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 
-	rooms, err := fetchBiliLiveRooms(ctx, 5, 0)
+	rooms, err := fetchBiliLiveRooms(ctx, 5, 0, 1)
 	if err != nil {
 		t.Fatalf("fetchBiliLiveRooms failed: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestLiveBilibiliAndRadioBrowserAPIs(t *testing.T) {
 		t.Fatal("expected non-empty Bilibili live stream URL")
 	}
 
-	stations, err := fetchRadioStations(ctx, "tag=talk")
+	stations, err := fetchRadioStations(ctx, "tag=talk", 0)
 	if err != nil {
 		t.Fatalf("fetchRadioStations(tag=talk) failed: %v", err)
 	}

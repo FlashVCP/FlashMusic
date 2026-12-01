@@ -31,23 +31,61 @@ func (a *app) loadCategoryPlaylists(cat string) {
 	if a.catPlaylists == nil {
 		a.catPlaylists = make(map[string][]netease.Playlist)
 	}
+	if a.catHasMore == nil {
+		a.catHasMore = make(map[string]bool)
+	}
 	if len(a.catPlaylists[cat]) > 0 {
 		return
 	}
 	a.catLoading = true
 	go func() {
 		var list []netease.Playlist
+		var more bool
 		var err error
 		if cat == "每日推荐" {
 			list, err = netease.FeaturedPlaylists(40)
 		} else {
-			list, _, err = netease.PlaylistsByCat(cat, "hot", 40, 0)
+			list, more, err = netease.PlaylistsByCat(cat, "hot", 40, 0)
 		}
 		a.post(func() {
 			a.catLoading = false
 			if err == nil && len(list) > 0 {
 				a.catPlaylists[cat] = list
+				a.catHasMore[cat] = more
 			}
+		})
+	}()
+}
+
+func (a *app) loadMoreCategoryPlaylists(cat string) {
+	if a.catLoading || cat == "每日推荐" {
+		return
+	}
+	if a.catHasMore != nil && !a.catHasMore[cat] {
+		return
+	}
+	offset := len(a.catPlaylists[cat])
+	a.catLoading = true
+	go func() {
+		list, more, err := netease.PlaylistsByCat(cat, "hot", 40, offset)
+		a.post(func() {
+			a.catLoading = false
+			if err != nil {
+				return
+			}
+			existing := a.catPlaylists[cat]
+			seen := make(map[int64]bool, len(existing))
+			for _, pl := range existing {
+				seen[pl.ID] = true
+			}
+			for _, pl := range list {
+				if !seen[pl.ID] {
+					seen[pl.ID] = true
+					existing = append(existing, pl)
+				}
+			}
+			a.catPlaylists[cat] = existing
+			a.catHasMore[cat] = more && len(list) > 0
 		})
 	}()
 }
@@ -122,6 +160,19 @@ func (a *app) musicSwipePage(c *ui.Context) {
 				a.algerPlaylistCard(c, &pl)
 			}
 		})
+
+		if a.searchCat != "每日推荐" && a.catHasMore[a.searchCat] {
+			ui.Row(c).FillWidth().Center().Margin(22, 0, 0, 0).Children(func() {
+				lbl := "加载更多歌单"
+				if a.catLoading {
+					lbl = "正在加载…"
+				}
+				btn := pillButton(c.Key("alger-load-more"), nil, lbl, p.card, p.text).Border(1, p.hairline)
+				if btn.Clicked() && !a.catLoading {
+					a.loadMoreCategoryPlaylists(a.searchCat)
+				}
+			})
+		}
 	})
 }
 

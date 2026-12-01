@@ -12,18 +12,25 @@ import (
 )
 
 type musicSubState struct {
-	sleepStations []radioStation
+	sleepStations  []radioStation
 	sleepPlaylists []netease.Playlist
-	sleepLoading  bool
-	sleepLoaded   bool
+	sleepHasMore   bool
+	sleepMoreBusy  bool
+	sleepLoading   bool
+	sleepLoaded    bool
 
 	knowledgePodcasts []netease.Podcast
 	knowledgeStations []radioStation
+	knowledgeHasMore  bool
+	knowledgeMoreBusy bool
 	knowledgeLoading  bool
 	knowledgeLoaded   bool
 
 	liveRooms     []biliLiveRoom
 	livePlaylists []netease.Playlist
+	livePlCat     string
+	livePlHasMore bool
+	livePlBusy    bool
 	liveLoading   bool
 	liveLoaded    bool
 }
@@ -38,11 +45,11 @@ func (a *app) ensureSleepRelax() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		stations, _ := fetchRadioStations(ctx, "tag=ambient")
+		stations, _ := fetchRadioStations(ctx, "tag=ambient", 0)
 		if len(stations) > 8 {
 			stations = stations[:8]
 		}
-		playlists, _, _ := netease.PlaylistsByCat("轻音乐", "hot", 18, 0)
+		playlists, more, _ := netease.PlaylistsByCat("轻音乐", "hot", 18, 0)
 		if win == nil || win.IsDestroyed() {
 			return
 		}
@@ -51,6 +58,31 @@ func (a *app) ensureSleepRelax() {
 			a.musicSub.sleepLoaded = true
 			a.musicSub.sleepStations = stations
 			a.musicSub.sleepPlaylists = playlists
+			a.musicSub.sleepHasMore = more && len(playlists) > 0
+		})
+	}()
+}
+
+func (a *app) loadMoreSleepPlaylists() {
+	s := &a.musicSub
+	if s.sleepMoreBusy || !s.sleepHasMore {
+		return
+	}
+	s.sleepMoreBusy = true
+	offset := len(s.sleepPlaylists)
+	win := a.win
+	go func() {
+		playlists, more, err := netease.PlaylistsByCat("轻音乐", "hot", 18, offset)
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.musicSub.sleepMoreBusy = false
+			if err != nil {
+				return
+			}
+			a.musicSub.sleepPlaylists = appendUniquePlaylists(a.musicSub.sleepPlaylists, playlists)
+			a.musicSub.sleepHasMore = more && len(playlists) > 0
 		})
 	}()
 }
@@ -65,11 +97,11 @@ func (a *app) ensureKnowledge() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		pods, _, _ := netease.HotPodcasts(18, 0)
+		pods, more, _ := netease.HotPodcasts(18, 0)
 		if len(pods) == 0 {
 			pods, _ = netease.RecommendedPodcasts()
 		}
-		stations, _ := fetchRadioStations(ctx, "tag=news")
+		stations, _ := fetchRadioStations(ctx, "tag=news", 0)
 		if len(stations) > 8 {
 			stations = stations[:8]
 		}
@@ -80,7 +112,41 @@ func (a *app) ensureKnowledge() {
 			a.musicSub.knowledgeLoading = false
 			a.musicSub.knowledgeLoaded = true
 			a.musicSub.knowledgePodcasts = pods
+			a.musicSub.knowledgeHasMore = more && len(pods) > 0
 			a.musicSub.knowledgeStations = stations
+		})
+	}()
+}
+
+func (a *app) loadMoreKnowledgePodcasts() {
+	s := &a.musicSub
+	if s.knowledgeMoreBusy || !s.knowledgeHasMore {
+		return
+	}
+	s.knowledgeMoreBusy = true
+	offset := len(s.knowledgePodcasts)
+	win := a.win
+	go func() {
+		pods, more, err := netease.HotPodcasts(18, offset)
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.musicSub.knowledgeMoreBusy = false
+			if err != nil {
+				return
+			}
+			seen := make(map[int64]bool, len(a.musicSub.knowledgePodcasts))
+			for _, p := range a.musicSub.knowledgePodcasts {
+				seen[p.ID] = true
+			}
+			for _, p := range pods {
+				if !seen[p.ID] {
+					seen[p.ID] = true
+					a.musicSub.knowledgePodcasts = append(a.musicSub.knowledgePodcasts, p)
+				}
+			}
+			a.musicSub.knowledgeHasMore = more && len(pods) > 0
 		})
 	}()
 }
@@ -95,13 +161,15 @@ func (a *app) ensureMusicLive() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		rooms, _ := fetchBiliLiveRooms(ctx, 5, 190)
+		rooms, _ := fetchBiliLiveRooms(ctx, 5, 190, 1)
 		if len(rooms) > 8 {
 			rooms = rooms[:8]
 		}
-		playlists, _, _ := netease.PlaylistsByCat("现场", "hot", 18, 0)
+		cat := "现场"
+		playlists, more, _ := netease.PlaylistsByCat(cat, "hot", 18, 0)
 		if len(playlists) == 0 {
-			playlists, _, _ = netease.PlaylistsByCat("摇滚", "hot", 18, 0)
+			cat = "摇滚"
+			playlists, more, _ = netease.PlaylistsByCat(cat, "hot", 18, 0)
 		}
 		if win == nil || win.IsDestroyed() {
 			return
@@ -111,8 +179,49 @@ func (a *app) ensureMusicLive() {
 			a.musicSub.liveLoaded = true
 			a.musicSub.liveRooms = rooms
 			a.musicSub.livePlaylists = playlists
+			a.musicSub.livePlCat = cat
+			a.musicSub.livePlHasMore = more && len(playlists) > 0
 		})
 	}()
+}
+
+func (a *app) loadMoreMusicLivePlaylists() {
+	s := &a.musicSub
+	if s.livePlBusy || !s.livePlHasMore || s.livePlCat == "" {
+		return
+	}
+	s.livePlBusy = true
+	offset := len(s.livePlaylists)
+	cat := s.livePlCat
+	win := a.win
+	go func() {
+		playlists, more, err := netease.PlaylistsByCat(cat, "hot", 18, offset)
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.musicSub.livePlBusy = false
+			if err != nil {
+				return
+			}
+			a.musicSub.livePlaylists = appendUniquePlaylists(a.musicSub.livePlaylists, playlists)
+			a.musicSub.livePlHasMore = more && len(playlists) > 0
+		})
+	}()
+}
+
+func appendUniquePlaylists(dst, src []netease.Playlist) []netease.Playlist {
+	seen := make(map[int64]bool, len(dst))
+	for _, pl := range dst {
+		seen[pl.ID] = true
+	}
+	for _, pl := range src {
+		if !seen[pl.ID] {
+			seen[pl.ID] = true
+			dst = append(dst, pl)
+		}
+	}
+	return dst
 }
 
 func (a *app) renderInlineRadioBanner(c *ui.Context) {
@@ -286,6 +395,17 @@ func (a *app) sleepRelaxPage(c *ui.Context) {
 		if len(s.sleepPlaylists) > 0 {
 			ui.Text(c, "轻音乐 · 晚安助眠精选歌单").FontSize(15).FontWeight(700).TextColor(p.text).Margin(0, 0, 12, 0)
 			a.renderPlaylistGrid(c, "sleep", s.sleepPlaylists)
+			if s.sleepHasMore {
+				ui.Row(c).FillWidth().Center().Margin(20, 0, 0, 0).Children(func() {
+					lbl := "加载更多歌单"
+					if s.sleepMoreBusy {
+						lbl = "正在加载…"
+					}
+					if pillButton(c.Key("sleep-load-more"), nil, lbl, p.card, p.text).Border(1, p.hairline).Clicked() && !s.sleepMoreBusy {
+						a.loadMoreSleepPlaylists()
+					}
+				})
+			}
 		}
 	})
 }
@@ -357,6 +477,17 @@ func (a *app) knowledgePage(c *ui.Context) {
 					}
 				}
 			})
+			if s.knowledgeHasMore {
+				ui.Row(c).FillWidth().Center().Margin(20, 0, 0, 0).Children(func() {
+					lbl := "加载更多播客"
+					if s.knowledgeMoreBusy {
+						lbl = "正在加载…"
+					}
+					if pillButton(c.Key("know-load-more"), nil, lbl, p.card, p.text).Border(1, p.hairline).Clicked() && !s.knowledgeMoreBusy {
+						a.loadMoreKnowledgePodcasts()
+					}
+				})
+			}
 			ui.Box(c).Height(22)
 		}
 
@@ -445,6 +576,17 @@ func (a *app) musicLivePage(c *ui.Context) {
 		if len(s.livePlaylists) > 0 {
 			ui.Text(c, "演唱会与 Live 现场精选歌单").FontSize(15).FontWeight(700).TextColor(p.text).Margin(0, 0, 12, 0)
 			a.renderPlaylistGrid(c, "ml", s.livePlaylists)
+			if s.livePlHasMore {
+				ui.Row(c).FillWidth().Center().Margin(20, 0, 0, 0).Children(func() {
+					lbl := "加载更多歌单"
+					if s.livePlBusy {
+						lbl = "正在加载…"
+					}
+					if pillButton(c.Key("ml-load-more"), nil, lbl, p.card, p.text).Border(1, p.hairline).Clicked() && !s.livePlBusy {
+						a.loadMoreMusicLivePlaylists()
+					}
+				})
+			}
 		}
 	})
 }

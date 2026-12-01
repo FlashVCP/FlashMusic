@@ -67,6 +67,8 @@ type liveState struct {
 	category   string
 	rooms      []biliLiveRoom
 	cache      map[string]liveCacheEntry
+	page       int
+	hasMore    bool
 	loading    bool
 	err        string
 	seq        uint64
@@ -79,8 +81,10 @@ type liveState struct {
 }
 
 type liveCacheEntry struct {
-	rooms []biliLiveRoom
-	at    time.Time
+	rooms   []biliLiveRoom
+	page    int
+	hasMore bool
+	at      time.Time
 }
 
 type radioCategorySpec struct {
@@ -122,6 +126,7 @@ func (s radioStation) streamURL() string {
 
 type radioCacheEntry struct {
 	stations []radioStation
+	hasMore  bool
 	at       time.Time
 }
 
@@ -129,6 +134,7 @@ type radioState struct {
 	category string
 	stations []radioStation
 	cache    map[string]radioCacheEntry
+	hasMore  bool
 	loading  bool
 	err      string
 	seq      uint64
@@ -140,10 +146,13 @@ type radioState struct {
 
 var liveRadioHTTP = &http.Client{Timeout: 10 * time.Second}
 
-func fetchBiliLiveRooms(ctx context.Context, parentAreaID, areaID int) ([]biliLiveRoom, error) {
+func fetchBiliLiveRooms(ctx context.Context, parentAreaID, areaID, page int) ([]biliLiveRoom, error) {
+	if page < 1 {
+		page = 1
+	}
 	endpoint := fmt.Sprintf(
-		"https://api.live.bilibili.com/room/v3/area/getRoomList?platform=web&parent_area_id=%d&cate_id=0&area_id=%d&sort_type=online&page=1&page_size=24",
-		parentAreaID, areaID,
+		"https://api.live.bilibili.com/room/v3/area/getRoomList?platform=web&parent_area_id=%d&cate_id=0&area_id=%d&sort_type=online&page=%d&page_size=24",
+		parentAreaID, areaID, page,
 	)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -220,12 +229,15 @@ var radioBrowserHosts = []string{
 	"https://at1.api.radio-browser.info",
 }
 
-func fetchRadioStations(ctx context.Context, queryParam string) ([]radioStation, error) {
+func fetchRadioStations(ctx context.Context, queryParam string, offset int) ([]radioStation, error) {
+	if offset < 0 {
+		offset = 0
+	}
 	var lastErr error
 	for _, host := range radioBrowserHosts {
 		endpoint := fmt.Sprintf(
-			"%s/json/stations/search?limit=24&hidebroken=true&order=clickcount&reverse=true&%s",
-			host, queryParam,
+			"%s/json/stations/search?limit=24&offset=%d&hidebroken=true&order=clickcount&reverse=true&%s",
+			host, offset, queryParam,
 		)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
@@ -290,6 +302,8 @@ func (a *app) loadLiveCategory(cat string, force bool) {
 	if !force {
 		if cached, ok := s.cache[cat]; ok && time.Since(cached.at) < 25*time.Second {
 			s.rooms = cached.rooms
+			s.page = cached.page
+			s.hasMore = cached.hasMore
 			s.err = ""
 			s.loading = false
 			return
@@ -310,7 +324,7 @@ func (a *app) loadLiveCategory(cat string, force bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		rooms, err := fetchBiliLiveRooms(ctx, spec.ParentAreaID, spec.AreaID)
+		rooms, err := fetchBiliLiveRooms(ctx, spec.ParentAreaID, spec.AreaID, 1)
 		if win == nil || win.IsDestroyed() {
 			return
 		}
@@ -325,7 +339,61 @@ func (a *app) loadLiveCategory(cat string, force bool) {
 			}
 			a.live.err = ""
 			a.live.rooms = rooms
-			a.live.cache[cat] = liveCacheEntry{rooms: rooms, at: time.Now()}
+			a.live.page = 1
+			a.live.hasMore = len(rooms) >= 24
+			a.live.cache[cat] = liveCacheEntry{rooms: rooms, page: 1, hasMore: a.live.hasMore, at: time.Now()}
+		})
+	}()
+}
+
+func (a *app) loadMoreLiveRooms() {
+	s := &a.live
+	if s.loading || !s.hasMore {
+		return
+	}
+	cat := s.category
+	spec := liveCategories[0]
+	for _, c := range liveCategories {
+		if c.Label == cat {
+			spec = c
+			break
+		}
+	}
+	nextPage := s.page + 1
+	if nextPage < 2 {
+		nextPage = 2
+	}
+	s.loading = true
+	seq := s.seq
+	win := a.win
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		moreRooms, err := fetchBiliLiveRooms(ctx, spec.ParentAreaID, spec.AreaID, nextPage)
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			if a.live.seq != seq {
+				return
+			}
+			a.live.loading = false
+			if err != nil {
+				return
+			}
+			seen := make(map[int64]bool, len(a.live.rooms))
+			for _, r := range a.live.rooms {
+				seen[r.RoomID] = true
+			}
+			for _, r := range moreRooms {
+				if !seen[r.RoomID] {
+					seen[r.RoomID] = true
+					a.live.rooms = append(a.live.rooms, r)
+				}
+			}
+			a.live.page = nextPage
+			a.live.hasMore = len(moreRooms) >= 24
+			a.live.cache[cat] = liveCacheEntry{rooms: a.live.rooms, page: nextPage, hasMore: a.live.hasMore, at: time.Now()}
 		})
 	}()
 }
@@ -442,6 +510,7 @@ func (a *app) loadRadioCategory(cat string, force bool) {
 	if !force {
 		if cached, ok := s.cache[cat]; ok && time.Since(cached.at) < 60*time.Second {
 			s.stations = cached.stations
+			s.hasMore = cached.hasMore
 			s.err = ""
 			s.loading = false
 			return
@@ -462,7 +531,7 @@ func (a *app) loadRadioCategory(cat string, force bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		stations, err := fetchRadioStations(ctx, query)
+		stations, err := fetchRadioStations(ctx, query, 0)
 		if win == nil || win.IsDestroyed() {
 			return
 		}
@@ -477,7 +546,56 @@ func (a *app) loadRadioCategory(cat string, force bool) {
 			}
 			a.radio.err = ""
 			a.radio.stations = stations
-			a.radio.cache[cat] = radioCacheEntry{stations: stations, at: time.Now()}
+			a.radio.hasMore = len(stations) >= 24
+			a.radio.cache[cat] = radioCacheEntry{stations: stations, hasMore: a.radio.hasMore, at: time.Now()}
+		})
+	}()
+}
+
+func (a *app) loadMoreRadioStations() {
+	s := &a.radio
+	if s.loading || !s.hasMore {
+		return
+	}
+	cat := s.category
+	query := radioCategories[0].Query
+	for _, c := range radioCategories {
+		if c.Label == cat {
+			query = c.Query
+			break
+		}
+	}
+	offset := len(s.stations)
+	s.loading = true
+	seq := s.seq
+	win := a.win
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		moreStations, err := fetchRadioStations(ctx, query, offset)
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			if a.radio.seq != seq {
+				return
+			}
+			a.radio.loading = false
+			if err != nil {
+				return
+			}
+			seen := make(map[string]bool, len(a.radio.stations))
+			for _, st := range a.radio.stations {
+				seen[st.StationUUID] = true
+			}
+			for _, st := range moreStations {
+				if !seen[st.StationUUID] {
+					seen[st.StationUUID] = true
+					a.radio.stations = append(a.radio.stations, st)
+				}
+			}
+			a.radio.hasMore = len(moreStations) >= 24
+			a.radio.cache[cat] = radioCacheEntry{stations: a.radio.stations, hasMore: a.radio.hasMore, at: time.Now()}
 		})
 	}()
 }

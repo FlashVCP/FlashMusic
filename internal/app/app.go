@@ -408,6 +408,7 @@ type app struct {
 	searchCat     string                        // 当前选中的歌单分类，默认 "每日推荐"
 	searchCatList []string                      // 歌单分类标签列表 (来自 /api/playlist/catalogue)
 	catPlaylists  map[string][]netease.Playlist // 按分类缓存的歌单列表
+	catHasMore    map[string]bool               // 各分类是否还有下一页
 	catLoading    bool                          // 是否正在加载分类歌单
 	catErr        string                        // 分类歌单加载错误
 	catScroll     ui.ScrollState                // 歌单分类横向滑动状态
