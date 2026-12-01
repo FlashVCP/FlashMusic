@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/nodesession"
+	"netease-music-mygo/internal/vcp"
 	"netease-music-mygo/internal/vcp/goodpay"
 	"netease-music-mygo/internal/vcp/identity"
 )
@@ -634,6 +635,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 								ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 									ui.Text(c, fmt.Sprintf("📦 分片出流: %.1f GB (%.2f GCNH)", todayTrafficGB, todayTrafficGB*0.06)).FontSize(12).TextColor(pal.muted)
 									ui.Text(c, fmt.Sprintf("🎙️ RTC中继: %d 分钟 (%.2f GCNH)", todayRelayMins, float64(todayRelayMins)*0.01)).FontSize(12).TextColor(pal.muted)
+									ui.Text(c, fmt.Sprintf("⚡ 边缘索引加速: %d 次", vcp.GetEdgePrewarmSuccessCount())).FontSize(12).TextColor(pal.accent)
 									ui.Spacer(c)
 									ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 										ui.Text(c, "今日预估日结:").FontSize(12).TextColor(pal.text)
@@ -1443,12 +1445,16 @@ func (a *app) runNodeAction(action string) {
 			p.web3NodeSharing = true
 			p.web3NodeSessionID = fmt.Sprintf("sess-0x%s-%d", p.activeIdentity.Address[2:10], time.Now().Unix())
 			p.web3StartedAt = time.Now()
+			a.settings.AutoStartNode = true
+			_ = a.settings.save()
 			a.startNodeHeartbeatDaemon(p)
-			p.message = "主权节点已双擎自适应启动！正在参与分片缓存与实时媒体中继贡献。"
-			a.toast = "🟢 节点已双擎自适应启动并开始贡献流量"
+			p.message = "主权节点已双擎自适应启动！正在参与边缘索引加速、分片缓存与媒体中继贡献（仅占用闲置轻量算力，不影响观看）。"
+			a.toast = "🟢 节点已双擎自适应启动并开始贡献算力"
 			return
 		} else if action == "stop" {
 			p.web3NodeSharing = false
+			a.settings.AutoStartNode = false
+			_ = a.settings.save()
 			a.stopNodeHeartbeatDaemon(p)
 			p.message = "节点已安全停止共享"
 			a.toast = "节点已停止共享"
@@ -1760,6 +1766,22 @@ func (a *app) startNodeHeartbeatDaemon(p *nodeServicePanel) {
 	ctx, cancel := context.WithCancel(context.Background())
 	p.heartbeatCancel = cancel
 
+	// 同步启动 Tier 3 异步预热领单协程（开启节点即自动领单，停止节点即随 ctx 退出）
+	endpoint := os.Getenv("FLASHMUSIC_NODE_GATEWAY_ENDPOINT")
+	if endpoint == "" {
+		endpoint = "http://149.88.82.48:18902"
+	}
+	nodeID := "desktop-anon"
+	if p.activeIdentity != nil {
+		addr := p.activeIdentity.Address
+		if len(addr) >= 10 {
+			nodeID = "web3-node-" + addr[2:10]
+		} else if addr != "" {
+			nodeID = "web3-node-" + addr
+		}
+	}
+	go vcp.RunEdgePrewarmLoop(ctx, nodeID, endpoint)
+
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
@@ -1787,6 +1809,27 @@ func (a *app) stopNodeHeartbeatDaemon(p *nodeServicePanel) {
 		p.heartbeatCancel()
 		p.heartbeatCancel = nil
 	}
+}
+
+// autoResumeNodeServiceIfAuthorized 在用户曾主动授权启动节点后，下次开软件时自动静默恢复节点共享与 Tier 3 领单。
+func (a *app) autoResumeNodeServiceIfAuthorized() {
+	if !a.settings.AutoStartNode {
+		return
+	}
+	p := a.getNodeService()
+	if p == nil || p.activeIdentity == nil || p.web3NodeSharing {
+		return
+	}
+	addr := p.activeIdentity.Address
+	shortAddr := addr
+	if len(addr) >= 10 {
+		shortAddr = addr[2:10]
+	}
+	p.web3NodeSharing = true
+	p.web3NodeSessionID = fmt.Sprintf("sess-0x%s-%d", shortAddr, time.Now().Unix())
+	p.web3StartedAt = time.Now()
+	p.message = "主权节点已自动恢复运行，正在持续贡献边缘索引加速与缓存。"
+	a.startNodeHeartbeatDaemon(p)
 }
 
 func (a *app) sendNodeHeartbeat(p *nodeServicePanel, sharing bool) {

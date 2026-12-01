@@ -324,9 +324,9 @@ func (a *app) transport(c *ui.Context, color, dim, on ui.Color, size float32) {
 		if iconButton(c.Key("prev"), iconPrev, size*0.85, color, "上一首").Clicked() {
 			pl.Prev()
 		}
-		// Modern circular glowing play button (Alger / Apple Music style)
-		playBtn := ui.ButtonBase(c.Key("play")).Size(size*1.35, size*1.35).Radius(size*0.675).
-			Background(on).Center().Shadow(0, 4, 14, 0, on.Alpha(0.45)).FocusRing(false).Label("播放/暂停")
+		// Modern circular glowing play button (FlashVCP Brand Style)
+		playBtn := ui.ButtonBase(c.Key("play")).Size(size*1.48, size*1.48).Radius(size*0.74).
+			Background(on).Center().Shadow(0, 3, 10, 0, on.Alpha(0.32)).FocusRing(false).Label("播放/暂停")
 		if playBtn.Hovered() {
 			playBtn.Background(on.Alpha(0.85))
 		}
@@ -378,18 +378,22 @@ func (a *app) playerBar(c *ui.Context) {
 		// Played, or gone: it says what it is again.
 		a.picked = pickedUp{}
 	}
-	// Obsidian frosted glass background bar with hairline border & floating shadow
+	// Clean adaptive frosted glass background bar with subtle border & light-aware shadow
+	barShadow := ui.RGBA(0, 0, 0, 0.07)
+	if p.dark {
+		barShadow = ui.RGBA(0, 0, 0, 0.35)
+	}
 	ui.Box(c.Key("playerbar-bg")).Absolute().Left(0).Right(0).Bottom(0).Height(playerBarHeight).
-		Background(p.card.Alpha(0.96)).Border(1, p.hairline.Alpha(0.35)).
-		Shadow(0, -6, 24, 0, ui.RGBA(0, 0, 0, 0.35))
+		Background(p.card.Alpha(0.97)).Border(1, p.hairline.Alpha(0.55)).
+		Shadow(0, -4, 16, 0, barShadow)
 
-	const controls = 3*32 + 2*4 // lyrics, queue and the speaker
+	const controls = 2*32 + 104 + 24 // lyrics, queue and inline volume slider
 	ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Height(playerBarHeight).PaddingX(24).Gap(20).AlignItems(ui.Center).Children(func() {
 		// What plays.
-		ui.Row(c).Grow(1).Basis(0).MinWidth(150).Children(func() {
+		ui.Row(c).Grow(1).Basis(0).MinWidth(180).Children(func() {
 			if tr == nil {
 				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(48, 48).Radius(8).Background(p.hover).Center().Children(func() {
+					ui.Box(c).Size(52, 52).Radius(10).Background(p.hover).Center().Children(func() {
 						ui.Icon(c, iconNote).Size(18, 18).TextColor(p.faint)
 					})
 					ui.Text(c, "未在播放").FontSize(13).TextColor(p.muted)
@@ -398,20 +402,24 @@ func (a *app) playerBar(c *ui.Context) {
 			}
 			info := ui.ButtonBase(c.Key("info")).Gap(12).AlignItems(ui.Center).FocusRing(false).Shrink(1).MinWidth(0).Label("打开正在播放")
 			hovered := info.Hovered()
+			coverShadow := ui.RGBA(0, 0, 0, 0.12)
+			if p.dark {
+				coverShadow = ui.RGBA(0, 0, 0, 0.4)
+			}
 			info.Children(func() {
-				ui.Box(c).Size(50, 50).Radius(10).Clip().Border(1, ui.RGBA(255, 255, 255, 0.12)).
-					Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.4)).Children(func() {
-					a.cover(c, tr.Album.PicURL, 120, 50, 10)
+				ui.Box(c).Size(52, 52).Radius(10).Clip().Border(1, p.hairline.Alpha(0.7)).
+					Shadow(0, 2, 8, 0, coverShadow).Children(func() {
+					a.cover(c, tr.Album.PicURL, 120, 52, 10)
 					if hovered {
 						ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(10).Center().
-							Background(ui.RGBA(0, 0, 0, 0.45)).TextColor(white).Children(func() {
+							Background(ui.RGBA(0, 0, 0, 0.42)).TextColor(white).Children(func() {
 							ui.Icon(c, iconDown).Size(20, 20).Rotate(180)
 						})
 					}
 				})
-				ui.Column(c).Shrink(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Column(c).Shrink(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Text(c, tr.Name).FontSize(13.5).FontWeight(600).SingleLine()
+						ui.Text(c, tr.Name).FontSize(14).FontWeight(650).SingleLine()
 						
 						// 动态专线与音质真实徽标
 						badgeLabel := "SQ 320K"
@@ -441,9 +449,9 @@ func (a *app) playerBar(c *ui.Context) {
 								badgeBg = p.accent.Alpha(0.15)
 							}
 						}
-						ui.Box(c).Padding(1, 5, 1, 5).Radius(4).Background(badgeBg).
-							Border(0.8, badgeFg.Alpha(0.4)).Children(func() {
-							ui.Text(c, badgeLabel).FontSize(12).FontWeight(750).TextColor(badgeFg)
+						ui.Box(c).Padding(1, 5, 1, 5).Radius(5).Background(badgeBg).
+							Border(0.8, badgeFg.Alpha(0.35)).Children(func() {
+							ui.Text(c, badgeLabel).FontSize(10.5).FontWeight(700).TextColor(badgeFg)
 						})
 					})
 					// What it is waiting on shows in place of the artists.
@@ -472,17 +480,17 @@ func (a *app) playerBar(c *ui.Context) {
 		})
 
 		// Controls over the progress.
-		ui.Column(c).Width(440).Shrink(1).MinWidth(300).Gap(0).AlignItems(ui.Stretch).Children(func() {
-			a.transport(c, p.text, p.muted, p.accent, 18)
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(-2, 0, 0, 0).Children(func() {
-				ui.Text(c, clock(pl.Position())).FontSize(12).FontFeatures("tnum").TextColor(p.faint).Width(34).TextAlign(ui.End)
+		ui.Column(c).Width(460).Shrink(1).MinWidth(300).Gap(4).AlignItems(ui.Stretch).Children(func() {
+			a.transport(c, p.text, p.muted, p.accent, 21)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, clock(pl.Position())).FontSize(11.5).FontFeatures("tnum").TextColor(p.faint).Width(38).TextAlign(ui.End)
 				a.scrubber(c.Key("bar-scrub"), &a.barScrub, p.press, p.text.Alpha(0.75), 14, p.accent).Grow(1)
-				ui.Text(c, clock(pl.Duration())).FontSize(12).FontFeatures("tnum").TextColor(p.faint).Width(34)
+				ui.Text(c, clock(pl.Duration())).FontSize(11.5).FontFeatures("tnum").TextColor(p.faint).Width(38)
 			})
 		})
 
-		// Lyrics and volume.
-		ui.Row(c).Grow(1).Basis(0).MinWidth(controls).Justify(ui.End).AlignItems(ui.Center).Gap(4).Children(func() {
+		// Lyrics, queue and inline volume slider.
+		ui.Row(c).Grow(1).Basis(0).MinWidth(controls).Justify(ui.End).AlignItems(ui.Center).Gap(8).Children(func() {
 			lyr := p.muted
 			if a.nowPlaying {
 				lyr = p.accent
@@ -497,7 +505,7 @@ func (a *app) playerBar(c *ui.Context) {
 			if iconButton(c.Key("queue"), iconQueue, 16, p.muted, "播放队列").Clicked() && tr != nil {
 				a.nowPlaying, a.npPane = true, paneQueue
 			}
-			a.volumeButton(c, p.text.Alpha(0.75))
+			a.volumeSlider(c, p.text.Alpha(0.75), p.press, 72)
 		})
 	})
 }

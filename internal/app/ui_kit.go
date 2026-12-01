@@ -52,7 +52,7 @@ func paletteFor(t *ui.Theme) palette {
 			hover:     ui.RGBA(255, 255, 255, 0.06),
 			press:     ui.RGBA(255, 255, 255, 0.1),
 			card:      ui.Hex("#1a1a1e"),
-			accent:    ui.Hex("#22c55e"), // Alger Primary Emerald Green
+			accent:    ui.Hex("#FF5722"), // FlashVCP Brand Flame Orange-Red
 			onAccent:  ui.Hex("#ffffff"),
 			cardShade: ui.RGBA(0, 0, 0, 0.5),
 		}
@@ -67,7 +67,7 @@ func paletteFor(t *ui.Theme) palette {
 		hover:     ui.Hex("#f3f4f6"),
 		press:     ui.Hex("#e5e7eb"),
 		card:      ui.Hex("#f9fafb"),
-		accent:    ui.Hex("#22c55e"), // Alger Primary Emerald Green
+		accent:    ui.Hex("#F94A29"), // FlashVCP Brand Flame Orange-Red
 		onAccent:  ui.Hex("#ffffff"),
 		cardShade: ui.RGBA(0, 0, 0, 0.08),
 	}

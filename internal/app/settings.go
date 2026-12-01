@@ -63,6 +63,8 @@ type settings struct {
 		CacheMB int `json:"cacheMB"`
 		// CloseAction determines behavior when closing the window: "ask", "minimize", or "close" (referencing AlgerMusicPlayer)
 		CloseAction string `json:"closeAction,omitempty"`
+		// AutoStartNode remembers whether the user authorized the edge node service to auto-resume on launch.
+		AutoStartNode bool `json:"autoStartNode"`
 		// SearchHistory keeps submitted keywords, most recent first.
 		SearchHistory []string `json:"searchHistory,omitempty"`
 		// LocalDirs keeps user-selected directories for local music scanning.
