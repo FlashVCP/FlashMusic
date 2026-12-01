@@ -3,15 +3,20 @@ package vcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
 	"math/rand"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"netease-music-mygo/internal/vcp/identity"
 )
 
 var edgePrewarmSuccessCount atomic.Int64
@@ -32,6 +37,7 @@ type edgePrewarmTask struct {
 	EpisodeNumber int    `json:"episodeNumber"`
 	Vid           string `json:"vid"`
 	DramaTitle    string `json:"dramaTitle"`
+	TaskToken     string `json:"taskToken"`
 }
 
 type edgePrewarmTaskResponse struct {
@@ -46,6 +52,7 @@ type edgePrewarmResultItem struct {
 	SeriesID      string   `json:"seriesId"`
 	EpisodeNumber int      `json:"episodeNumber"`
 	Vid           string   `json:"vid,omitempty"`
+	TaskToken     string   `json:"taskToken,omitempty"`
 	PlayUrl       string   `json:"playUrl"`
 	BackupUrls    []string `json:"backupUrls,omitempty"`
 	KeyHex        string   `json:"keyHex,omitempty"`
@@ -100,8 +107,26 @@ func ResolveEdgePrewarmLocalOnly(ctx context.Context, seriesID string, epNum int
 	return nil, fmt.Errorf("local L1/L2 exhausted for series=%s ep=%d", seriesID, epNum)
 }
 
+func attachEdgeAuthHeaders(req *http.Request, cardID string, id *identity.Identity, bodyBytes []byte) {
+	if id == nil || len(id.PrivateKey) != 32 || len(id.PublicKey) == 0 {
+		return
+	}
+	tsStr := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	nonce := fmt.Sprintf("%d-%d", time.Now().UnixNano(), rand.Intn(100000))
+	bodySum := sha256.Sum256(bodyBytes)
+	msg := fmt.Sprintf("%s:%s:%s:%s", cardID, tsStr, nonce, hex.EncodeToString(bodySum[:]))
+	digest := sha256.Sum256([]byte(msg))
+	if sig, err := id.SignHash(digest[:]); err == nil && len(sig) >= 64 {
+		req.Header.Set("X-Edge-Card", cardID)
+		req.Header.Set("X-Edge-PubKey", hex.EncodeToString(id.PublicKey))
+		req.Header.Set("X-Edge-Ts", tsStr)
+		req.Header.Set("X-Edge-Nonce", nonce)
+		req.Header.Set("X-Edge-Sig", hex.EncodeToString(sig[:64]))
+	}
+}
+
 // RunEdgePrewarmLoop 在桌面端节点开启服务期间，自动向网关领取异步预热任务、平滑解析并交卷入库。
-func RunEdgePrewarmLoop(ctx context.Context, nodeID string, gatewayBaseURL string) {
+func RunEdgePrewarmLoop(ctx context.Context, cardID string, nodeID string, gatewayBaseURL string, id *identity.Identity) {
 	base := strings.TrimRight(strings.TrimSpace(gatewayBaseURL), "/")
 	if base == "" {
 		base = "http://149.88.82.48:18902"
@@ -109,27 +134,35 @@ func RunEdgePrewarmLoop(ctx context.Context, nodeID string, gatewayBaseURL strin
 	if strings.TrimSpace(nodeID) == "" {
 		nodeID = "desktop-anon"
 	}
+	if strings.TrimSpace(cardID) == "" {
+		if id != nil && id.Address != "" {
+			cardID = id.Address
+		} else {
+			cardID = nodeID
+		}
+	}
 
 	client := &http.Client{Timeout: 10 * time.Second}
-	log.Printf("[Tier3-Prewarm] 桌面端异步算力节点已接入领单队列: nodeId=%s gateway=%s", nodeID, base)
+	log.Printf("[Tier3-Prewarm] 桌面端异步算力节点已接入统一队列: cardId=%s nodeId=%s gateway=%s", cardID, nodeID, base)
 
 	consecutiveFailures := 0
 
 	for {
 		select {
 		case <-ctx.Done():
-			log.Printf("[Tier3-Prewarm] 节点服务已停止，退出异步领单协程: nodeId=%s", nodeID)
+			log.Printf("[Tier3-Prewarm] 节点服务已停止，退出异步领单协程: cardId=%s", cardID)
 			return
 		default:
 		}
 
 		// 1. 向网关领取一批任务
-		taskURL := fmt.Sprintf("%s/api/v1/edge/prewarm-task?nodeId=%s", base, url.QueryEscape(nodeID))
+		taskURL := fmt.Sprintf("%s/api/v1/edge/prewarm-task?cardId=%s&nodeId=%s", base, url.QueryEscape(cardID), url.QueryEscape(nodeID))
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, taskURL, nil)
 		if err != nil {
 			sleepWithContext(ctx, 30*time.Second)
 			continue
 		}
+		attachEdgeAuthHeaders(req, cardID, id, nil)
 
 		resp, err := client.Do(req)
 		if err != nil {
@@ -164,6 +197,7 @@ func RunEdgePrewarmLoop(ctx context.Context, nodeID string, gatewayBaseURL strin
 				return
 			}
 			payload := map[string]interface{}{
+				"cardId":  cardID,
 				"nodeId":  nodeID,
 				"results": items,
 			}
@@ -173,6 +207,7 @@ func RunEdgePrewarmLoop(ctx context.Context, nodeID string, gatewayBaseURL strin
 			postReq, err := http.NewRequestWithContext(submitCtx, http.MethodPost, base+"/api/v1/edge/prewarm-result", bytes.NewReader(bodyBytes))
 			if err == nil {
 				postReq.Header.Set("Content-Type", "application/json")
+				attachEdgeAuthHeaders(postReq, cardID, id, bodyBytes)
 				if postResp, err := client.Do(postReq); err == nil {
 					postResp.Body.Close()
 					if postResp.StatusCode >= 200 && postResp.StatusCode < 300 {
@@ -221,6 +256,7 @@ func RunEdgePrewarmLoop(ctx context.Context, nodeID string, gatewayBaseURL strin
 						SeriesID:      task.SeriesID,
 						EpisodeNumber: task.EpisodeNumber,
 						Vid:           task.Vid,
+						TaskToken:     task.TaskToken,
 						PlayUrl:       playURL,
 						BackupUrls:    backups,
 						KeyHex:        sr.ContentKeyHex,

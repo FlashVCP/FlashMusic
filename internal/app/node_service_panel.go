@@ -1772,7 +1772,9 @@ func (a *app) startNodeHeartbeatDaemon(p *nodeServicePanel) {
 		endpoint = "http://149.88.82.48:18902"
 	}
 	nodeID := "desktop-anon"
+	cardID := ""
 	if p.activeIdentity != nil {
+		cardID = p.activeIdentity.Address
 		addr := p.activeIdentity.Address
 		if len(addr) >= 10 {
 			nodeID = "web3-node-" + addr[2:10]
@@ -1780,7 +1782,7 @@ func (a *app) startNodeHeartbeatDaemon(p *nodeServicePanel) {
 			nodeID = "web3-node-" + addr
 		}
 	}
-	go vcp.RunEdgePrewarmLoop(ctx, nodeID, endpoint)
+	go vcp.RunEdgePrewarmLoop(ctx, cardID, nodeID, endpoint, p.activeIdentity)
 
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
