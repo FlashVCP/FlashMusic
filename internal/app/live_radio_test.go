@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"netease-music-mygo/internal/vcp"
 )
 
 func TestLiveAndRadioHelpers(t *testing.T) {
@@ -63,5 +65,16 @@ func TestLiveBilibiliAndRadioBrowserAPIs(t *testing.T) {
 	}
 	if stations[0].Name == "" || stations[0].streamURL() == "" {
 		t.Fatalf("unexpected station payload: %+v", stations[0])
+	}
+
+	tvChannels, err := vcp.FetchVodLive(ctx, "https://open.flashvcp.org")
+	if err != nil {
+		t.Fatalf("vcp.FetchVodLive failed: %v", err)
+	}
+	if len(tvChannels) == 0 {
+		t.Fatal("expected at least 1 TV live channel from gateway")
+	}
+	if tvChannels[0].ChannelID == "" || tvChannels[0].Title == "" || tvChannels[0].StreamURL == "" {
+		t.Fatalf("gateway TV channel fields failed to unmarshal: %+v", tvChannels[0])
 	}
 }

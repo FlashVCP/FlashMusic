@@ -458,21 +458,35 @@ func (a *app) selectCinemaLive(ch vcp.LiveChannelItem) {
 	if ch.CurrentProgram != "" {
 		title = fmt.Sprintf("%s · %s", ch.Title, ch.CurrentProgram)
 	}
+	sources := []vcp.VodLine{
+		{
+			Site: "live",
+			Name: "高清直播主线",
+			Episodes: []vcp.VodEpisode{
+				{Number: 1, Title: "实时直播", URL: ch.StreamURL},
+			},
+		},
+	}
+	for i, bu := range ch.BackupURLs {
+		bu = strings.TrimSpace(bu)
+		if bu == "" || bu == ch.StreamURL {
+			continue
+		}
+		sources = append(sources, vcp.VodLine{
+			Site: fmt.Sprintf("live-backup-%d", i+1),
+			Name: fmt.Sprintf("备用直播线路 %d", i+1),
+			Episodes: []vcp.VodEpisode{
+				{Number: 1, Title: "实时直播", URL: bu},
+			},
+		})
+	}
 	item := vcp.VodItem{
 		ID:       "live:" + ch.ChannelID,
 		Title:    title,
 		Cover:    ch.LogoURL,
 		Category: "电视直播",
 		Remarks:  ch.Category,
-		Sources: []vcp.VodLine{
-			{
-				Site: "live",
-				Name: "高清直播专线",
-				Episodes: []vcp.VodEpisode{
-					{Number: 1, Title: "实时直播", URL: ch.StreamURL},
-				},
-			},
-		},
+		Sources:  sources,
 	}
 	s.selected = &item
 	s.detail = &item

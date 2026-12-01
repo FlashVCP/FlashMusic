@@ -51,12 +51,56 @@ type VodItem struct {
 }
 
 type LiveChannelItem struct {
-	ChannelID      string `json:"channelId"`
-	Title          string `json:"title"`
-	LogoURL        string `json:"logoUrl"`
-	Category       string `json:"category"`
-	CurrentProgram string `json:"currentProgram,omitempty"`
-	StreamURL      string `json:"streamUrl"`
+	ChannelID      string   `json:"id"`
+	ChannelNumber  int      `json:"channelNumber,omitempty"`
+	Title          string   `json:"name"`
+	LogoURL        string   `json:"logo"`
+	Category       string   `json:"category"`
+	Badge          string   `json:"badge,omitempty"`
+	CurrentProgram string   `json:"currentProgram,omitempty"`
+	StreamURL      string   `json:"streamUrl"`
+	BackupURLs     []string `json:"backupUrls,omitempty"`
+}
+
+// UnmarshalJSON accepts both canonical gateway fields (id/name/logo) and legacy aliases (channelId/title/logoUrl).
+func (c *LiveChannelItem) UnmarshalJSON(data []byte) error {
+	type rawLive struct {
+		ID             string   `json:"id"`
+		ChannelID      string   `json:"channelId"`
+		ChannelNumber  int      `json:"channelNumber"`
+		Name           string   `json:"name"`
+		Title          string   `json:"title"`
+		Logo           string   `json:"logo"`
+		LogoURL        string   `json:"logoUrl"`
+		Category       string   `json:"category"`
+		Badge          string   `json:"badge"`
+		CurrentProgram string   `json:"currentProgram"`
+		StreamURL      string   `json:"streamUrl"`
+		BackupURLs     []string `json:"backupUrls"`
+	}
+	var raw rawLive
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	c.ChannelID = raw.ID
+	if c.ChannelID == "" {
+		c.ChannelID = raw.ChannelID
+	}
+	c.ChannelNumber = raw.ChannelNumber
+	c.Title = raw.Name
+	if c.Title == "" {
+		c.Title = raw.Title
+	}
+	c.LogoURL = raw.Logo
+	if c.LogoURL == "" {
+		c.LogoURL = raw.LogoURL
+	}
+	c.Category = raw.Category
+	c.Badge = raw.Badge
+	c.CurrentProgram = raw.CurrentProgram
+	c.StreamURL = raw.StreamURL
+	c.BackupURLs = raw.BackupURLs
+	return nil
 }
 
 type VodPage struct {

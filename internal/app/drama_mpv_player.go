@@ -787,7 +787,7 @@ func (p *dramaMPVPlayer) PlayDirectStream(
 			return
 		}
 		finalTarget := playTarget
-		isLiveStream := strings.HasPrefix(vodID, "live-") || strings.HasPrefix(vodID, "radio-")
+		isLiveStream := strings.HasPrefix(vodID, "live-") || strings.HasPrefix(vodID, "live:") || strings.HasPrefix(vodID, "radio-")
 		if !isLocal && !isLiveStream && hlsProxy != nil && strings.Contains(strings.ToLower(playTarget), ".m3u8") {
 			pctx, pcancel := context.WithTimeout(context.Background(), 12*time.Second)
 			if proxied, pErr := hlsProxy.Prepare(pctx, playTarget); pErr == nil && proxied != "" {
