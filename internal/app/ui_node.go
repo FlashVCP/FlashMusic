@@ -458,28 +458,75 @@ func (a *app) nodeTaskHistoryTab(c *ui.Context) {
 // 视界中心实时频道页面 (高清直播, 全球电台)
 // -------------------------------------------------------------
 
-// livePage renders 高清直播.
+func (a *app) liveMPVStage(c *ui.Context) {
+	a.mpvStage(c, a.cinemaMPV, &a.cinemaScrub, mpvStageOpts{
+		keyPrefix:    "live",
+		mini:         false,
+		allowPiP:     false,
+		isFullscreen: a.cinema.fullscreen || (a.win != nil && a.win.IsFullScreen()),
+		onRetry: func(_ float64) {
+			if a.live.selected != nil {
+				a.selectLiveRoom(*a.live.selected)
+			}
+		},
+		onToggleFS: func() {
+			a.setCinemaFullscreen(!(a.cinema.fullscreen || (a.win != nil && a.win.IsFullScreen())))
+		},
+	})
+}
+
+// livePage renders 高清直播 (Bilibili 直播公开 API).
 func (a *app) livePage(c *ui.Context) {
+	a.ensureLive()
+	s := &a.live
 	top, bottom := a.insets(c)
 	p := a.pal
 
-	type LiveRoom struct {
-		ID       string
-		Title    string
-		Host     string
-		Category string
-		Cover    string
-		Viewers  string
-		Tag      string
-	}
+	if s.selected != nil {
+		rm := s.selected
+		ui.Column(c.Key("live-player-page")).Grow(1).MinHeight(0).Gap(12).
+			Padding(top+pageGap, pagePad, bottom+16, pagePad).Children(func() {
+			ui.Row(c.Key("live-player-header")).AlignItems(ui.Center).Gap(10).Children(func() {
+				a.cinemaButton(c.Key("live-back"), "返回大厅", false).OnClick(func() {
+					a.closeLiveRoom()
+				})
+				ui.Box(c).Padding(2, 7).Radius(4).Background(ui.Hex("#ef4444")).Children(func() {
+					ui.Text(c, "LIVE").FontSize(11).FontWeight(800).TextColor(white)
+				})
+				ui.Text(c, rm.Title).FontSize(18).FontWeight(700).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, fmt.Sprintf("%s · %s · %s 人气", rm.Uname, rm.AreaName, formatOnlineCount(rm.Online))).
+					FontSize(12.5).TextColor(p.muted).SingleLine()
+				ui.Spacer(c)
+				a.cinemaButton(c.Key("live-reload-stream"), "刷新线路", false).OnClick(func() {
+					a.selectLiveRoom(*rm)
+				})
+				a.cinemaButton(c.Key("live-fs-btn"), "⛶ 全屏播放", false).OnClick(func() {
+					a.setCinemaFullscreen(true)
+				})
+			})
 
-	rooms := []LiveRoom{
-		{ID: "live-1", Title: "全网首播 · 《和离后我带女儿横扫魔域》主创见面会", Host: "短剧主创连麦组", Category: "短剧主创", Cover: "https://p3.douyinpic.com/img/tos-cn-i-0813c001/oAABz9fEEe94j94g8oB9", Viewers: "4.8万", Tag: "HOT 爆款"},
-		{ID: "live-2", Title: "吉他弹唱与点歌深夜电台 · 经典民谣专场", Host: "民谣诗人老陈", Category: "民谣弹唱", Cover: "https://p3.douyinpic.com/img/tos-cn-i-0813c001/o4ABz9fEEe94j94g8oB9", Viewers: "2.1万", Tag: "推荐"},
-		{ID: "live-3", Title: "电子迷幻夜 · 4K 蓝光杜比全景声 DJ 现场", Host: "DJ SonicWave", Category: "电音现场", Cover: "https://p3.douyinpic.com/img/tos-cn-i-0813c001/o8ABz9fEEe94j94g8oB9", Viewers: "1.9万", Tag: "杜比全景声"},
-		{ID: "live-4", Title: "钢琴纯音疗愈 · 晚安世界，愿好梦常伴", Host: "钢琴少女林林", Category: "治愈钢琴", Cover: "https://p3.douyinpic.com/img/tos-cn-i-0813c001/oAABz9fEEe94j94g8oB8", Viewers: "1.4万", Tag: "晚安治愈"},
-		{ID: "live-5", Title: "千禧年华语流行金曲点唱 · 那些年我们听过的歌", Host: "岁月留声", Category: "经典华语", Cover: "https://p3.douyinpic.com/img/tos-cn-i-0813c001/oCABz9fEEe94j94g8oB7", Viewers: "3.2万", Tag: "金曲回忆"},
-		{ID: "live-6", Title: "国风戏腔与古筝跨界合奏 · 盛世长安夜", Host: "国风弄潮儿", Category: "国风新声", Cover: "https://p3.douyinpic.com/img/tos-cn-i-0813c001/oDABz9fEEe94j94g8oB6", Viewers: "1.6万", Tag: "国风"},
+			_, height := c.Size()
+			videoHeight := max(220, height-top-bottom-pageGap-110)
+			ui.Box(c.Key("live-video-box")).FillWidth().Height(videoHeight).Radius(12).Clip().Background(ui.RGB(14, 14, 18)).Children(func() {
+				if s.streamBusy {
+					ui.Box(c).Fill().Center().Children(func() {
+						ui.Text(c, "正在解析 Bilibili 高清直播流…").FontSize(14).TextColor(white.Alpha(0.85))
+					})
+				} else if s.streamErr != "" {
+					ui.Box(c).Fill().Center().Children(func() {
+						ui.Column(c).AlignItems(ui.Center).Gap(10).Children(func() {
+							ui.Text(c, s.streamErr).FontSize(13.5).TextColor(white.Alpha(0.9))
+							if pillButton(c.Key("live-retry-btn"), iconPlay, "重试连接", p.accent, p.onAccent).Clicked() {
+								a.selectLiveRoom(*rm)
+							}
+						})
+					})
+				} else if a.cinemaMPV != nil && s.token != "" {
+					a.liveMPVStage(c)
+				}
+			})
+		})
+		return
 	}
 
 	ui.Scroll(c.Key("live-scroll-page")).TrackScroll(&a.pageScroll).Grow(1).
@@ -488,7 +535,7 @@ func (a *app) livePage(c *ui.Context) {
 		defer a.endMark(c)
 
 		// Header
-		ui.Row(c.Key("live-header")).AlignItems(ui.Center).Gap(12).Margin(0, 0, 16, 0).Children(func() {
+		ui.Row(c.Key("live-header")).AlignItems(ui.Center).Gap(12).Margin(0, 0, 14, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, iconBroadcast).Size(22, 22).TextColor(p.accent)
 				ui.Text(c, "高清直播").FontSize(20).FontWeight(700).TextColor(p.text)
@@ -497,45 +544,96 @@ func (a *app) livePage(c *ui.Context) {
 				Border(1, ui.RGBA(239, 68, 68, 0.3)).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 					ui.Box(c).Size(6, 6).Radius(3).Background(ui.Hex("#ef4444"))
-					ui.Text(c, "LIVE NOW 实时开播中").FontSize(12).FontWeight(700).TextColor(ui.Hex("#ef4444"))
+					ui.Text(c, "LIVE NOW · B站实时直播").FontSize(12).FontWeight(700).TextColor(ui.Hex("#ef4444"))
 				})
 			})
-
 			ui.Spacer(c)
-			ui.Text(c, "高保真低延迟音频 · 实时互动点歌").FontSize(12).TextColor(p.muted)
+			if pillButton(c.Key("live-refresh-btn"), nil, "刷新房间", p.card, p.text).Border(1, p.hairline).Clicked() {
+				a.loadLiveCategory(s.category, true)
+			}
+		})
+
+		// Category Pills
+		ui.Row(c.Key("live-cats")).Wrap().Gap(8).Margin(0, 0, 16, 0).Children(func() {
+			for _, cat := range liveCategories {
+				active := s.category == cat.Label
+				bg, fg := p.card, p.text
+				if active {
+					bg, fg = p.accent, p.onAccent
+				}
+				b := ui.ButtonBase(c.Key("live-cat-"+cat.Label)).Padding(6, 14, 6, 14).Radius(999).
+					Background(bg).TextColor(fg).FocusRing(false)
+				if !active {
+					b.Border(1, p.hairline)
+					if b.Hovered() {
+						b.Background(p.hover)
+					}
+				}
+				b.Children(func() {
+					ui.Text(c, cat.Label).FontSize(12.5).FontWeight(600)
+				})
+				if b.Clicked() && !active {
+					a.loadLiveCategory(cat.Label, false)
+				}
+			}
 		})
 
 		// Live Hero Spotlight Banner
-		ui.Box(c.Key("live-hero-banner")).Height(160).Radius(14).Background(p.card).
-			Border(1, p.hairline).Padding(20).Margin(0, 0, 20, 0).Children(func() {
-			ui.Row(c).Fill().AlignItems(ui.Center).Gap(20).Children(func() {
-				ui.Box(c).Size(60, 60).Radius(30).Background(p.accent.Alpha(0.15)).Center().Children(func() {
-					ui.Icon(c, iconBroadcast).Size(28, 28).TextColor(p.accent)
+		heroTitle := "Bilibili 实时高清音乐与电台直播"
+		heroSub := "本地直连获取最新开播列表与原画 HLS 直播流，支持内置播放器秒开与全屏观看"
+		if len(s.rooms) > 0 {
+			topRoom := s.rooms[0]
+			heroTitle = fmt.Sprintf("正在热播：%s · %s", topRoom.Title, topRoom.Uname)
+			heroSub = fmt.Sprintf("分区：%s  ·  当前人气 %s  ·  点击右侧按钮立即进入直播间", topRoom.AreaName, formatOnlineCount(topRoom.Online))
+		}
+		ui.Box(c.Key("live-hero-banner")).Height(112).Radius(14).Background(p.card).
+			Border(1, p.hairline).Padding(18).Margin(0, 0, 20, 0).Children(func() {
+			ui.Row(c).Fill().AlignItems(ui.Center).Gap(18).Children(func() {
+				ui.Box(c).Size(54, 54).Radius(14).Background(p.accent.Alpha(0.14)).Center().Children(func() {
+					ui.Icon(c, iconBroadcast).Size(26, 26).TextColor(p.accent)
 				})
-				ui.Column(c).Grow(1).Gap(6).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Box(c).Padding(2, 6).Radius(4).Background(p.accent).Children(func() {
-							ui.Text(c, "焦点直通").FontSize(12).FontWeight(700).TextColor(p.onAccent)
+							ui.Text(c, "实时推荐").FontSize(11.5).FontWeight(700).TextColor(p.onAccent)
 						})
-						ui.Text(c, "FlashMusic 音乐人与短剧主创连麦直播间").FontSize(16).FontWeight(700).TextColor(p.text)
+						ui.Text(c, heroTitle).FontSize(15.5).FontWeight(700).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
 					})
-					ui.Text(c, "高保真低延迟音频传输，支持与全网主播实时互动、点歌送礼与弹幕共鸣").
-						FontSize(12.5).TextColor(p.muted)
+					ui.Text(c, heroSub).FontSize(12.5).TextColor(p.muted).SingleLine()
 				})
-				pillButton(c.Key("hero-enter-live"), iconPlay, "进入主直播间", p.accent, p.onAccent)
+				if pillButton(c.Key("hero-enter-live"), iconPlay, "进入主直播间", p.accent, p.onAccent).Clicked() && len(s.rooms) > 0 {
+					a.selectLiveRoom(s.rooms[0])
+				}
 			})
 		})
 
+		if s.loading && len(s.rooms) == 0 {
+			ui.Box(c).Padding(40, 0, 40, 0).Center().Children(func() {
+				ui.Text(c, "正在加载实时直播间列表…").FontSize(13.5).TextColor(p.muted)
+			})
+			return
+		}
+		if s.err != "" && len(s.rooms) == 0 {
+			ui.Box(c).Padding(24).Radius(12).Background(p.card).Border(1, p.hairline).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+					ui.Text(c, s.err).FontSize(13).TextColor(p.muted).Grow(1)
+					if pillButton(c.Key("live-err-retry"), nil, "重新加载", p.accent, p.onAccent).Clicked() {
+						a.loadLiveCategory(s.category, true)
+					}
+				})
+			})
+			return
+		}
+
 		// Grid of Live Rooms
 		cols := a.columns(c, 240)
-		ui.Grid(c.Key("live-grid")).Columns(cols).GapX(18).GapY(24).Children(func() {
-			for _, rm := range rooms {
+		ui.Grid(c.Key("live-grid")).Columns(cols).GapX(18).GapY(22).Children(func() {
+			for _, rm := range s.rooms {
 				room := rm
-				card := ui.ButtonBase(c.Key(room.ID)).Column().Gap(8).AlignItems(ui.Stretch).FocusRing(false).Label(room.Title)
+				card := ui.ButtonBase(c.Key(fmt.Sprintf("live-room-%d", room.RoomID))).Column().Gap(8).AlignItems(ui.Stretch).FocusRing(false).Label(room.Title)
 				hovered := card.Hovered()
 
 				card.Children(func() {
-					// 16:9 Cover Frame
 					art := ui.Box(c).AspectRatio(16.0 / 9.0).Radius(10).Clip()
 					lift := ui.Pose{}
 					if hovered {
@@ -549,151 +647,247 @@ func (a *app) livePage(c *ui.Context) {
 					art.AnimatePose(lift, ui.Snappy)
 
 					art.Children(func() {
-						a.coverFill(c, room.Cover, 400, 10)
+						a.rawCoverFill(c, room.bestCover(), 10)
 
-						// Top Badges
 						ui.Row(c).Absolute().Top(6).Left(6).Right(6).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(239, 68, 68, 0.85)).Children(func() {
-								ui.Text(c, "LIVE").FontSize(12).FontWeight(800).TextColor(white)
+							ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(239, 68, 68, 0.88)).Children(func() {
+								ui.Text(c, "LIVE").FontSize(11).FontWeight(800).TextColor(white)
 							})
 							ui.Spacer(c)
-							ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
-								ui.Text(c, room.Tag).FontSize(12).FontWeight(600).TextColor(white)
-							})
+							if room.AreaName != "" {
+								ui.Box(c).Padding(2, 6).Radius(4).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
+									ui.Text(c, room.AreaName).FontSize(11).FontWeight(600).TextColor(white)
+								})
+							}
 						})
 
-						// Bottom Viewers Overlay
-						ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(30).
+						ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(32).
 							LinearGradient(ui.LinearGradient{
 								Angle: 180,
 								Stops: []ui.GradientStop{
 									{Color: ui.RGBA(0, 0, 0, 0), At: 0},
-									{Color: ui.RGBA(0, 0, 0, 0.8), At: 1},
+									{Color: ui.RGBA(0, 0, 0, 0.82), At: 1},
 								},
-							}).Padding(0, 8, 4, 8).AlignItems(ui.End).Children(func() {
+							}).Padding(0, 8, 5, 8).AlignItems(ui.End).Children(func() {
 							ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
-								ui.Text(c, room.Host).FontSize(12).FontWeight(500).TextColor(white.Alpha(0.9)).SingleLine().Grow(1)
+								ui.Text(c, room.Uname).FontSize(12).FontWeight(600).TextColor(white.Alpha(0.95)).SingleLine().Grow(1)
 								ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
 									ui.Icon(c, iconUser).Size(11, 11).TextColor(white)
-									ui.Text(c, room.Viewers).FontSize(12).FontWeight(600).TextColor(white)
+									ui.Text(c, formatOnlineCount(room.Online)).FontSize(11.5).FontWeight(600).TextColor(white)
 								})
 							})
 						})
 					})
 
-					// Title
 					titleCol := p.text
 					if hovered {
 						titleCol = p.accent
 					}
-					ui.Text(c, room.Title).FontSize(13).FontWeight(600).TextColor(titleCol).MaxLines(1)
+					ui.Text(c, room.Title).FontSize(13).FontWeight(600).TextColor(titleCol).MaxLines(2).LineHeight(17)
 				})
+				if card.Clicked() {
+					a.selectLiveRoom(room)
+				}
 			}
 		})
 	})
 }
 
-// voiceRoomPage renders 全球电台.
+// voiceRoomPage renders 全球电台 (Radio Browser API).
 func (a *app) voiceRoomPage(c *ui.Context) {
+	a.ensureRadio()
+	s := &a.radio
 	top, bottom := a.insets(c)
 	p := a.pal
 
-	type VoiceRoom struct {
-		ID     string
-		Title  string
-		Topic  string
-		Host   string
-		Seats  int
-		Online int
-		Tag    string
-	}
-
-	vrooms := []VoiceRoom{
-		{ID: "vr-1", Title: "深夜留声机 · 治愈你的每一份孤独", Topic: "情感夜话", Host: "晚安电台", Seats: 8, Online: 1420, Tag: "热门夜话"},
-		{ID: "vr-2", Title: "华语老歌对唱麦 · 一人一句唱出你的故事", Topic: "K歌对唱", Host: "麦霸俱乐部", Seats: 8, Online: 890, Tag: "欢乐麦房"},
-		{ID: "vr-3", Title: "短剧爆款拆解与剧本杀讨论会", Topic: "创作交流", Host: "剧本工坊", Seats: 6, Online: 640, Tag: "行业沙龙"},
-		{ID: "vr-4", Title: "端侧 AI 音效与空间音频试听交流", Topic: "声学极客", Host: "AudioLab", Seats: 8, Online: 520, Tag: "极客声学"},
-	}
-
-	ui.Scroll(c.Key("voice-scroll-page")).TrackScroll(&a.pageScroll).Grow(1).
+	ui.Scroll(c.Key("radio-scroll-page")).TrackScroll(&a.pageScroll).Grow(1).
 		Padding(top+pageGap, pagePad-8, bottom+32, pagePad-8).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
 		a.startMark(c)
 		defer a.endMark(c)
 
-		ui.Row(c.Key("voice-header")).AlignItems(ui.Center).Gap(12).Margin(0, 0, 16, 0).Children(func() {
+		ui.Row(c.Key("radio-header")).AlignItems(ui.Center).Gap(12).Margin(0, 0, 14, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, iconMic).Size(22, 22).TextColor(p.accent)
 				ui.Text(c, "全球电台").FontSize(20).FontWeight(700).TextColor(p.text)
 			})
-			ui.Box(c).Padding(2, 8).Radius(999).Background(p.press).Children(func() {
-				ui.Text(c, "24H 实时广播 · 全球好声音").FontSize(12).FontWeight(600).TextColor(p.accent)
+			ui.Box(c).Padding(2, 8).Radius(999).Background(p.accent.Alpha(0.12)).Children(func() {
+				ui.Text(c, "24H 实时广播 · 主持谈话与音乐电台").FontSize(12).FontWeight(600).TextColor(p.accent)
 			})
 			ui.Spacer(c)
-			ui.Text(c, "实时调频直播，无界限的声音陪伴").FontSize(12).TextColor(p.muted)
+			if pillButton(c.Key("radio-refresh-btn"), nil, "刷新台表", p.card, p.text).Border(1, p.hairline).Clicked() {
+				a.loadRadioCategory(s.category, true)
+			}
 		})
 
-		// Voice Spotlight Banner
-		ui.Box(c.Key("voice-banner")).Height(130).Radius(14).Background(p.card).
+		// Category Pills
+		ui.Row(c.Key("radio-cats")).Wrap().Gap(8).Margin(0, 0, 16, 0).Children(func() {
+			for _, cat := range radioCategories {
+				active := s.category == cat.Label
+				bg, fg := p.card, p.text
+				if active {
+					bg, fg = p.accent, p.onAccent
+				}
+				b := ui.ButtonBase(c.Key("radio-cat-"+cat.Label)).Padding(6, 14, 6, 14).Radius(999).
+					Background(bg).TextColor(fg).FocusRing(false)
+				if !active {
+					b.Border(1, p.hairline)
+					if b.Hovered() {
+						b.Background(p.hover)
+					}
+				}
+				b.Children(func() {
+					ui.Text(c, cat.Label).FontSize(12.5).FontWeight(600)
+				})
+				if b.Clicked() && !active {
+					a.loadRadioCategory(cat.Label, false)
+				}
+			}
+		})
+
+		// Now Playing / Spotlight Radio Banner
+		ui.Box(c.Key("radio-banner")).Height(112).Radius(14).Background(p.card).
 			Border(1, p.hairline).Padding(18).Margin(0, 0, 20, 0).Children(func() {
-			ui.Row(c).Fill().AlignItems(ui.Center).Gap(18).Children(func() {
-				ui.Box(c).Size(54, 54).Radius(27).Background(p.accent.Alpha(0.15)).Center().Children(func() {
-					ui.Icon(c, iconMic).Size(26, 26).TextColor(p.accent)
-				})
-				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					ui.Text(c, "开启你的专属语音房间").FontSize(15.5).FontWeight(700).TextColor(p.text)
-					ui.Text(c, "支持最高 8 人高清连麦与千人同时收听，端侧 AI 智能降噪，告别杂音喧嚣").
-						FontSize(12).TextColor(p.muted)
-				})
-				pillButton(c.Key("create-voice-room"), iconPlus, "立即开麦建房", p.accent, p.onAccent)
+			ui.Row(c).Fill().AlignItems(ui.Center).Gap(16).Children(func() {
+				if s.playing != nil {
+					st := s.playing
+					ui.Box(c).Size(54, 54).Radius(12).Background(p.accent.Alpha(0.14)).Clip().Center().Children(func() {
+						if st.Favicon != "" {
+							a.rawCoverFill(c, st.Favicon, 12)
+						} else {
+							ui.Icon(c, iconMic).Size(24, 24).TextColor(p.accent)
+						}
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
+						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+							ui.Box(c).Padding(2, 6).Radius(4).Background(ui.Hex("#10b981")).Children(func() {
+								ui.Text(c, "LIVE RADIO").FontSize(11).FontWeight(800).TextColor(white)
+							})
+							ui.Text(c, st.Name).FontSize(15.5).FontWeight(700).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
+						})
+						metaParts := []string{s.status}
+						if st.Country != "" {
+							metaParts = append(metaParts, st.Country)
+						}
+						if st.Bitrate > 0 {
+							metaParts = append(metaParts, fmt.Sprintf("%d kbps %s", st.Bitrate, st.Codec))
+						}
+						ui.Text(c, strings.Join(metaParts, "  ·  ")).FontSize(12.5).TextColor(p.muted).SingleLine()
+					})
+					toggleLabel := "暂停"
+					toggleIcon := iconPause
+					if s.paused {
+						toggleLabel = "继续"
+						toggleIcon = iconPlay
+					}
+					if pillButton(c.Key("radio-toggle"), toggleIcon, toggleLabel, p.accent, p.onAccent).Clicked() {
+						if a.cinemaMPV != nil {
+							a.cinemaMPV.TogglePause()
+						}
+					}
+					if pillButton(c.Key("radio-stop"), nil, "停止", p.hover, p.text).Border(1, p.hairline).Clicked() {
+						a.stopRadio()
+					}
+				} else {
+					ui.Box(c).Size(54, 54).Radius(12).Background(p.accent.Alpha(0.14)).Center().Children(func() {
+						ui.Icon(c, iconMic).Size(26, 26).TextColor(p.accent)
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
+						ui.Text(c, "全球 24 小时实时主持与音乐电台").FontSize(15.5).FontWeight(700).TextColor(p.text)
+						ui.Text(c, "接入 Radio Browser 全球公开广播库，覆盖主持谈话、华语广播、新闻访谈及多风格音乐电台").
+							FontSize(12.5).TextColor(p.muted).SingleLine()
+					})
+					if pillButton(c.Key("radio-play-first"), iconPlay, "立即收听首台", p.accent, p.onAccent).Clicked() && len(s.stations) > 0 {
+						a.playRadioStation(s.stations[0])
+					}
+				}
 			})
 		})
 
-		// Voice Room Cards
-		ui.Grid(c.Key("voice-grid")).Columns(2).GapX(20).GapY(16).Children(func() {
-			for _, vr := range vrooms {
-				v := vr
-				card := ui.ButtonBase(c.Key(v.ID)).Padding(16).Radius(14).
-					Background(p.card).Border(1, p.hairline).FocusRing(false).Label(v.Title)
-				if card.Hovered() {
-					card.Background(p.hover).Border(1, p.accent.Alpha(0.4)).Shadow(0, 4, 16, -2, p.cardShade)
+		if s.loading && len(s.stations) == 0 {
+			ui.Box(c).Padding(40, 0, 40, 0).Center().Children(func() {
+				ui.Text(c, "正在连接全球电台目录…").FontSize(13.5).TextColor(p.muted)
+			})
+			return
+		}
+		if s.err != "" && len(s.stations) == 0 {
+			ui.Box(c).Padding(24).Radius(12).Background(p.card).Border(1, p.hairline).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+					ui.Text(c, s.err).FontSize(13).TextColor(p.muted).Grow(1)
+					if pillButton(c.Key("radio-err-retry"), nil, "重试", p.accent, p.onAccent).Clicked() {
+						a.loadRadioCategory(s.category, true)
+					}
+				})
+			})
+			return
+		}
+
+		// Radio Station Cards
+		cols := a.columns(c, 320)
+		ui.Grid(c.Key("radio-grid")).Columns(cols).GapX(16).GapY(14).Children(func() {
+			for _, st := range s.stations {
+				station := st
+				isPlaying := s.playing != nil && s.playing.StationUUID == station.StationUUID
+				card := ui.ButtonBase(c.Key("radio-st-"+station.StationUUID)).Padding(14).Radius(12).
+					Background(p.card).Border(1, p.hairline).FocusRing(false).Label(station.Name)
+				if isPlaying {
+					card.Border(1.5, p.accent).Background(p.accent.Alpha(0.06))
+				} else if card.Hovered() {
+					card.Background(p.hover).Border(1, p.accent.Alpha(0.45)).Shadow(0, 4, 14, -2, p.cardShade)
 				}
 				card.Children(func() {
-					ui.Column(c).Fill().Gap(10).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Padding(2, 6).Radius(4).Background(p.hover).Children(func() {
-								ui.Text(c, v.Topic).FontSize(12).FontWeight(600).TextColor(p.accent)
-							})
-							ui.Spacer(c)
-							ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-								ui.Icon(c, iconHeadset).Size(12, 12).TextColor(p.muted)
-								ui.Textf(c, "%d 人在线", v.Online).FontSize(12).TextColor(p.muted)
-							})
-						})
-
-						ui.Text(c, v.Title).FontSize(14).FontWeight(700).TextColor(p.text).MaxLines(1)
-
-						// 8 Mic Seats Representation
-						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-							for s := 0; s < 8; s++ {
-								seatActive := s < 3
-								circleColor := p.press
-								if seatActive {
-									circleColor = p.accent.Alpha(0.2)
-								}
-								ui.Box(c.Key(fmt.Sprintf("%s-seat-%d", v.ID, s))).Size(28, 28).Radius(14).
-									Background(circleColor).Center().Children(func() {
-									if seatActive {
-										ui.Icon(c, iconMic).Size(13, 13).TextColor(p.accent)
-									} else {
-										ui.Box(c).Size(6, 6).Radius(3).Background(p.hairline)
-									}
-								})
+					ui.Row(c).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
+						ui.Box(c).Size(48, 48).Radius(10).Background(p.hover).Clip().Center().Children(func() {
+							if station.Favicon != "" {
+								a.rawCoverFill(c, station.Favicon, 10)
+							} else {
+								ui.Icon(c, iconBroadcast).Size(20, 20).TextColor(p.accent)
 							}
-							ui.Spacer(c)
-							ui.Text(c, "点击加入 >").FontSize(12).FontWeight(600).TextColor(p.accent)
+						})
+						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+								nameColor := p.text
+								if isPlaying {
+									nameColor = p.accent
+								}
+								ui.Text(c, station.Name).FontSize(14).FontWeight(700).TextColor(nameColor).SingleLine().Shrink(1).MinWidth(0)
+								if station.Bitrate > 0 {
+									ui.Box(c).Padding(1, 5, 1, 5).Radius(3).Background(p.hover).Children(func() {
+										ui.Textf(c, "%dK", station.Bitrate).FontSize(10.5).FontWeight(700).TextColor(p.muted)
+									})
+								}
+							})
+							sub := station.Country
+							if station.Language != "" {
+								if sub != "" {
+									sub += " · " + station.Language
+								} else {
+									sub = station.Language
+								}
+							}
+							if station.Tags != "" {
+								if sub != "" {
+									sub += " · " + station.Tags
+								} else {
+									sub = station.Tags
+								}
+							}
+							if sub == "" {
+								sub = "24H 实时广播流"
+							}
+							ui.Text(c, sub).FontSize(12).TextColor(p.muted).SingleLine()
+						})
+						actionText := "收听"
+						if isPlaying {
+							actionText = "播放中"
+						}
+						ui.Box(c).Padding(4, 10, 4, 10).Radius(999).Background(p.accent.Alpha(0.12)).Children(func() {
+							ui.Text(c, actionText).FontSize(11.5).FontWeight(700).TextColor(p.accent)
 						})
 					})
 				})
+				if card.Clicked() {
+					a.playRadioStation(station)
+				}
 			}
 		})
 	})

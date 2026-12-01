@@ -47,6 +47,7 @@ func (a *app) view(c *ui.Context) {
 		// 全屏沉浸播放：当处于视频/短剧/影院全屏模式时，画面铺满整个屏幕，并配备右上角安全退出全屏通道
 		winFull := a.win != nil && a.win.IsFullScreen()
 		isCinemaMPVFullscreen := a.route.page == pageCinema && a.cinema.selected != nil && a.cinemaMPV != nil && a.cinema.token != "" && (a.cinema.fullscreen || winFull)
+		isLiveMPVFullscreen := a.route.page == pageLive && a.live.selected != nil && a.cinemaMPV != nil && a.live.token != "" && (a.cinema.fullscreen || winFull)
 		isCinemaFullscreen := a.route.page == pageCinema && a.cinema.selected != nil && a.cinema.web != nil && !a.cinema.web.IsDestroyed() && (a.cinema.fullscreen || winFull)
 		isStationFullscreen := winFull && a.stationCatalog != nil && a.stationCatalog.playbackReady && a.stationWeb != nil && !a.stationWeb.IsDestroyed()
 		isDramaMPVFullscreen := winFull && a.dramaPlaying && a.dramaMPV != nil
@@ -61,6 +62,12 @@ func (a *app) view(c *ui.Context) {
 		if isCinemaMPVFullscreen {
 			ui.Box(c.Key("fullscreen-cinema-mpv-container")).Fill().Background(ui.Hex("#000")).Children(func() {
 				a.cinemaMPVStage(c)
+			})
+			return
+		}
+		if isLiveMPVFullscreen {
+			ui.Box(c.Key("fullscreen-live-mpv-container")).Fill().Background(ui.Hex("#000")).Children(func() {
+				a.liveMPVStage(c)
 			})
 			return
 		}

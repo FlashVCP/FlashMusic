@@ -787,7 +787,8 @@ func (p *dramaMPVPlayer) PlayDirectStream(
 			return
 		}
 		finalTarget := playTarget
-		if !isLocal && hlsProxy != nil && strings.Contains(strings.ToLower(playTarget), ".m3u8") {
+		isLiveStream := strings.HasPrefix(vodID, "live-") || strings.HasPrefix(vodID, "radio-")
+		if !isLocal && !isLiveStream && hlsProxy != nil && strings.Contains(strings.ToLower(playTarget), ".m3u8") {
 			pctx, pcancel := context.WithTimeout(context.Background(), 12*time.Second)
 			if proxied, pErr := hlsProxy.Prepare(pctx, playTarget); pErr == nil && proxied != "" {
 				finalTarget = proxied
@@ -799,6 +800,12 @@ func (p *dramaMPVPlayer) PlayDirectStream(
 		p.mu.Unlock()
 		if !stillValid {
 			return
+		}
+		if strings.Contains(playTarget, "bilivideo.com") {
+			_ = active.client.SetPropertyString("referrer", "https://live.bilibili.com/")
+			_ = active.client.SetPropertyString("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+		} else {
+			_ = active.client.SetPropertyString("referrer", "")
 		}
 		_ = active.client.SetPropertyInt64("demuxer-max-bytes", mpvMainCacheBytes)
 		_ = active.client.SetPropertyDouble("volume", vol)

@@ -242,8 +242,12 @@ type app struct {
 			dramaQuerySeq         uint64           // 单调递增检索序号，丢弃过期响应
 			dramaSearchTimer      *time.Timer      // 搜索输入防抖定时器
 
-			// 院线影视 (Cinema) 状态
+			// 影视大厅 (Cinema) 状态
 			cinema cinemaState
+
+			// 高清直播 (Bilibili Live) & 全球电台 (Radio Browser) 状态
+			live  liveState
+			radio radioState
 
 			// 潮流短视频 (Short Video) 状态 - 对齐母带中心与选品池
 			svCategory   string // 归档分类：全部 / 潮流舞蹈 / 魅惑性感 / 颜值变装 / 秘境探险...
