@@ -11,32 +11,47 @@ import (
 	"netease-music-mygo/internal/netease"
 )
 
+const sleepNoisePageSize = 24
+
 var sleepNoiseCategories = []struct {
+	Icon  string
 	Label string
 	Query string
 }{
-	{"🌧️ 细雨", "白噪音 雨声"},
-	{"⛈️ 雷雨", "白噪音 雷雨"},
-	{"🌊 海浪", "白噪音 海浪"},
-	{"🏞️ 溪流", "白噪音 溪流"},
-	{"🌲 森林", "白噪音 森林"},
-	{"🌙 虫鸣", "白噪音 虫鸣"},
-	{"🔥 壁炉", "白噪音 壁炉"},
-	{"🚂 火车", "白噪音 火车"},
-	{"☕ 咖啡馆", "白噪音 咖啡馆"},
-	{"🎧 ASMR", "ASMR 助眠"},
+	{"🌧️", "🌧️ 细雨", "白噪音 雨声"},
+	{"⛈️", "⛈️ 雷雨", "白噪音 雷雨"},
+	{"🌊", "🌊 海浪", "白噪音 海浪"},
+	{"🏞️", "🏞️ 溪流", "白噪音 溪流"},
+	{"🌲", "🌲 森林", "白噪音 森林"},
+	{"🌙", "🌙 虫鸣", "白噪音 虫鸣"},
+	{"🔥", "🔥 壁炉", "白噪音 壁炉"},
+	{"🚂", "🚂 火车", "白噪音 火车"},
+	{"☕", "☕ 咖啡馆", "白噪音 咖啡馆"},
+	{"🎧", "🎧 ASMR", "ASMR 助眠"},
+}
+
+func sleepNoiseCategoryInfo(label string) (icon string, query string) {
+	for _, c := range sleepNoiseCategories {
+		if c.Label == label {
+			return c.Icon, c.Query
+		}
+	}
+	return sleepNoiseCategories[0].Icon, sleepNoiseCategories[0].Query
 }
 
 type musicSubState struct {
-	sleepNoiseCat     string
-	sleepNoiseTracks  map[string][]netease.Track
-	sleepNoiseLoading bool
-	sleepStations     []radioStation
-	sleepPlaylists    []netease.Playlist
-	sleepHasMore      bool
-	sleepMoreBusy     bool
-	sleepLoading      bool
-	sleepLoaded       bool
+	sleepNoiseCat      string
+	sleepNoiseTracks   map[string][]netease.Track
+	sleepNoisePage     map[string]int
+	sleepNoiseHasMore  map[string]bool
+	sleepNoiseLoading  bool
+	sleepNoiseMoreBusy bool
+	sleepStations      []radioStation
+	sleepPlaylists     []netease.Playlist
+	sleepHasMore       bool
+	sleepMoreBusy      bool
+	sleepLoading       bool
+	sleepLoaded        bool
 
 	knowledgePodcasts []netease.Podcast
 	knowledgeStations []radioStation
@@ -63,7 +78,7 @@ func (a *app) ensureSleepRelax() {
 		s.sleepNoiseTracks = make(map[string][]netease.Track)
 	}
 	if len(s.sleepNoiseTracks[s.sleepNoiseCat]) == 0 && !s.sleepNoiseLoading {
-		a.loadSleepNoiseCategory(s.sleepNoiseCat)
+		a.loadSleepNoiseCategory(s.sleepNoiseCat, false)
 	}
 	if s.sleepLoaded || s.sleepLoading {
 		return
@@ -91,35 +106,94 @@ func (a *app) ensureSleepRelax() {
 	}()
 }
 
-func (a *app) loadSleepNoiseCategory(cat string) {
+func (a *app) ensureSleepNoiseMaps() {
 	s := &a.musicSub
-	s.sleepNoiseCat = cat
 	if s.sleepNoiseTracks == nil {
 		s.sleepNoiseTracks = make(map[string][]netease.Track)
 	}
-	if len(s.sleepNoiseTracks[cat]) > 0 {
+	if s.sleepNoisePage == nil {
+		s.sleepNoisePage = make(map[string]int)
+	}
+	if s.sleepNoiseHasMore == nil {
+		s.sleepNoiseHasMore = make(map[string]bool)
+	}
+}
+
+func (a *app) loadSleepNoiseCategory(cat string, forceRefresh bool) {
+	s := &a.musicSub
+	s.sleepNoiseCat = cat
+	a.ensureSleepNoiseMaps()
+	if !forceRefresh && len(s.sleepNoiseTracks[cat]) > 0 {
 		return
 	}
-	query := sleepNoiseCategories[0].Query
-	for _, c := range sleepNoiseCategories {
-		if c.Label == cat {
-			query = c.Query
-			break
-		}
+	if s.sleepNoiseLoading {
+		return
 	}
+	_, query := sleepNoiseCategoryInfo(cat)
+	nextPage := 1
+	if forceRefresh && len(s.sleepNoiseTracks[cat]) > 0 && s.sleepNoiseHasMore[cat] {
+		nextPage = s.sleepNoisePage[cat] + 1
+	}
+	offset := (nextPage - 1) * sleepNoisePageSize
 	s.sleepNoiseLoading = true
 	win := a.win
 	go func() {
-		tracks, _ := netease.Search(query, 18)
+		res, err := netease.SearchPage(query, netease.SearchSongs, sleepNoisePageSize, offset)
+		if err != nil && offset > 0 {
+			offset = 0
+			nextPage = 1
+			res, _ = netease.SearchPage(query, netease.SearchSongs, sleepNoisePageSize, 0)
+		}
 		if win == nil || win.IsDestroyed() {
 			return
 		}
 		win.Update(func() {
 			a.musicSub.sleepNoiseLoading = false
-			if a.musicSub.sleepNoiseTracks == nil {
-				a.musicSub.sleepNoiseTracks = make(map[string][]netease.Track)
+			a.ensureSleepNoiseMaps()
+			a.musicSub.sleepNoiseTracks[cat] = res.Songs
+			a.musicSub.sleepNoisePage[cat] = nextPage
+			a.musicSub.sleepNoiseHasMore[cat] = len(res.Songs) >= sleepNoisePageSize && (res.Total == 0 || offset+len(res.Songs) < res.Total)
+		})
+	}()
+}
+
+func (a *app) loadMoreSleepNoise() {
+	s := &a.musicSub
+	cat := s.sleepNoiseCat
+	a.ensureSleepNoiseMaps()
+	if s.sleepNoiseMoreBusy || s.sleepNoiseLoading || !s.sleepNoiseHasMore[cat] {
+		return
+	}
+	_, query := sleepNoiseCategoryInfo(cat)
+	nextPage := s.sleepNoisePage[cat] + 1
+	if nextPage < 2 {
+		nextPage = 2
+	}
+	offset := (nextPage - 1) * sleepNoisePageSize
+	s.sleepNoiseMoreBusy = true
+	win := a.win
+	go func() {
+		res, _ := netease.SearchPage(query, netease.SearchSongs, sleepNoisePageSize, offset)
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.musicSub.sleepNoiseMoreBusy = false
+			a.ensureSleepNoiseMaps()
+			existing := a.musicSub.sleepNoiseTracks[cat]
+			seen := make(map[int64]bool, len(existing))
+			for _, tr := range existing {
+				seen[tr.ID] = true
 			}
-			a.musicSub.sleepNoiseTracks[cat] = tracks
+			for _, tr := range res.Songs {
+				if !seen[tr.ID] {
+					seen[tr.ID] = true
+					existing = append(existing, tr)
+				}
+			}
+			a.musicSub.sleepNoiseTracks[cat] = existing
+			a.musicSub.sleepNoisePage[cat] = nextPage
+			a.musicSub.sleepNoiseHasMore[cat] = len(res.Songs) >= sleepNoisePageSize && (res.Total == 0 || offset+len(res.Songs) < res.Total)
 		})
 	}()
 }
@@ -402,7 +476,23 @@ func (a *app) sleepRelaxPage(c *ui.Context) {
 
 		a.renderInlineRadioBanner(c)
 
-		ui.Text(c, "真实白噪音曲库（按场景分类 · 统一底部播放器循环播放）").FontSize(15).FontWeight(700).TextColor(p.text).Margin(0, 0, 10, 0)
+		ui.Row(c.Key("sleep-noise-title")).AlignItems(ui.Center).Gap(10).Margin(0, 0, 10, 0).Children(func() {
+			ui.Text(c, "真实白噪音曲库（按场景分类 · 统一底部播放器循环播放）").FontSize(15).FontWeight(700).TextColor(p.text)
+			noiseCount := len(s.sleepNoiseTracks[s.sleepNoiseCat])
+			if noiseCount > 0 {
+				ui.Box(c).Padding(2, 8).Radius(999).Background(navColorHall.Alpha(0.1)).Children(func() {
+					ui.Text(c, fmt.Sprintf("已加载 %d 首", noiseCount)).FontSize(11).FontWeight(600).TextColor(navColorHall)
+				})
+			}
+			ui.Spacer(c)
+			refreshLabel := "换一批"
+			if s.sleepNoiseLoading {
+				refreshLabel = "刷新中…"
+			}
+			if pillButton(c.Key("sleep-noise-refresh"), nil, refreshLabel, p.card, p.text).Border(1, p.hairline).Clicked() && !s.sleepNoiseLoading {
+				a.loadSleepNoiseCategory(s.sleepNoiseCat, true)
+			}
+		})
 		ui.Row(c.Key("sleep-noise-cats")).Wrap().Gap(8).Margin(0, 0, 14, 0).Children(func() {
 			for _, cat := range sleepNoiseCategories {
 				active := s.sleepNoiseCat == cat.Label
@@ -422,12 +512,13 @@ func (a *app) sleepRelaxPage(c *ui.Context) {
 					ui.Text(c, cat.Label).FontSize(12.5).FontWeight(600)
 				})
 				if b.Clicked() && !active {
-					a.loadSleepNoiseCategory(cat.Label)
+					a.loadSleepNoiseCategory(cat.Label, false)
 				}
 			}
 		})
 
 		noiseTracks := s.sleepNoiseTracks[s.sleepNoiseCat]
+		catIcon, _ := sleepNoiseCategoryInfo(s.sleepNoiseCat)
 		if s.sleepNoiseLoading && len(noiseTracks) == 0 {
 			ui.Box(c).Padding(24, 0, 24, 0).Center().Children(func() {
 				ui.Text(c, "正在从曲库检索真实白噪音录音…").FontSize(13).TextColor(p.muted)
@@ -449,8 +540,11 @@ func (a *app) sleepRelaxPage(c *ui.Context) {
 					}
 					card.Children(func() {
 						ui.Row(c).Fill().AlignItems(ui.Center).Gap(10).Children(func() {
-							ui.Box(c).Size(42, 42).Radius(8).Background(p.hover).Clip().Children(func() {
-								a.coverFill(c, track.Album.PicURL, 100, 8)
+							ui.Box(c).Size(42, 42).Radius(8).Background(navColorHall.Alpha(0.12)).Center().Clip().Children(func() {
+								ui.Text(c, catIcon).FontSize(20)
+								if strings.TrimSpace(track.Album.PicURL) != "" {
+									a.coverFill(c, track.Album.PicURL, 100, 8)
+								}
 							})
 							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 								ui.Text(c, track.Name).FontSize(13).FontWeight(650).TextColor(p.text).SingleLine()
@@ -471,6 +565,17 @@ func (a *app) sleepRelaxPage(c *ui.Context) {
 					}
 				}
 			})
+			if s.sleepNoiseHasMore[s.sleepNoiseCat] {
+				ui.Row(c).FillWidth().Center().Margin(16, 0, 0, 0).Children(func() {
+					lbl := "加载更多白噪音"
+					if s.sleepNoiseMoreBusy {
+						lbl = "正在加载…"
+					}
+					if pillButton(c.Key("sleep-noise-load-more"), nil, lbl, p.card, p.text).Border(1, p.hairline).Clicked() && !s.sleepNoiseMoreBusy {
+						a.loadMoreSleepNoise()
+					}
+				})
+			}
 		}
 		ui.Box(c).Height(22)
 

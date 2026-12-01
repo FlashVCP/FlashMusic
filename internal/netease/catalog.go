@@ -39,8 +39,9 @@ func (r *SearchResult) Len() int {
 // SearchPage returns limit of what matches a query, of a type, from offset.
 func SearchPage(query string, kind SearchType, limit, offset int) (SearchResult, error) {
 	// 核心对齐：优先检索服务端 FlashVCP 统一曲库 (4000万冷库倒排引擎 + QQ音乐 VIP 专线 + 网易云 VIP 专线)
-	if kind == SearchSongs && offset == 0 && query != "" {
-		if sTracks, sErr := vcp.SearchMusic(query, 1, limit); sErr == nil && len(sTracks) > 0 {
+	if kind == SearchSongs && offset >= 0 && limit > 0 && query != "" {
+		page := offset/limit + 1
+		if sTracks, sErr := vcp.SearchMusic(query, page, limit); sErr == nil && len(sTracks) > 0 {
 			var tracks []Track
 			for _, st := range sTracks {
 				var id int64
@@ -65,9 +66,13 @@ func SearchPage(query string, kind SearchType, limit, offset int) (SearchResult,
 					Duration: st.DurationMs,
 				})
 			}
+			total := offset + len(tracks)
+			if len(tracks) >= limit {
+				total += limit
+			}
 			return SearchResult{
 				Songs: tracks,
-				Total: len(tracks),
+				Total: total,
 			}, nil
 		}
 	}
