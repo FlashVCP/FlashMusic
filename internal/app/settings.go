@@ -85,6 +85,8 @@ type settings struct {
 		DesktopLyricColor string `json:"desktopLyricColor,omitempty"`
 		// DesktopLyricLines controls 1, 2, or 3 visible lines on desktop lyrics.
 		DesktopLyricLines int `json:"desktopLyricLines,omitempty"`
+		// CustomAvatarPath stores a user-selected local image path for the sidebar avatar.
+		CustomAvatarPath string `json:"customAvatarPath,omitempty"`
 
 	path string // where they were loaded from, and are saved to
 }

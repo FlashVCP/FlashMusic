@@ -368,17 +368,14 @@ var (
 
 func (a *app) sidebar(c *ui.Context) {
 	// 侧边栏顶部高度与主界面顶栏高度对齐，为左上角提供舒适的窗口拖拽手柄
-	top := topBar(c)
+	top := float32(10)
 	if c.TitleBar().Left > 0 {
 		top = topBar(c) + 4
 	}
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
 	ui.Column(c).Fill().Padding(top, 14, 14, 14).Gap(4).DragWindow().Children(func() {
-		// 侧边栏顶部拖拽手柄
-		ui.Box(c.Key("sidebar-top-drag-spacer")).Height(4).FillWidth().DragWindow()
-
-		// 用户头像与登录入口
+		// 用户头像与身份卡入口（紧贴顶部）
 		a.sidebarUserHeader(c)
 
 		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).MinHeight(0).Margin(0, -6).Padding(0, 6).Gap(3).Children(func() {

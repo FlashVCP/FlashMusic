@@ -2,61 +2,128 @@ package app
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
 )
 
-// sidebarUserHeader renders the User Avatar + Login/Nickname button atop the sidebar, right above the search field.
+func (a *app) pickCustomAvatar() {
+	go func() {
+		files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Title:    "选择自定义头像",
+			Multiple: false,
+			Filters: []mygo.FileFilter{
+				{Name: "图片文件", Extensions: []string{"png", "jpg", "jpeg", "webp", "bmp"}},
+			},
+		})
+		if err != nil || len(files) == 0 {
+			return
+		}
+		src := files[0]
+		data, err := os.ReadFile(src)
+		if err != nil || len(data) == 0 {
+			a.post(func() { a.toast = "读取头像图片失败" })
+			return
+		}
+		if _, _, decErr := decodeArt(data); decErr != nil {
+			a.post(func() { a.toast = "不支持的图片格式" })
+			return
+		}
+		savePath := src
+		if dir, pErr := mygo.App.Path(mygo.PathUserData); pErr == nil && dir != "" {
+			ext := filepath.Ext(src)
+			if ext == "" {
+				ext = ".png"
+			}
+			dst := filepath.Join(dir, "custom-avatar"+ext)
+			if wErr := os.WriteFile(dst, data, 0644); wErr == nil {
+				savePath = dst
+			}
+		}
+		a.post(func() {
+			customAvatarMu.Lock()
+			customAvatarPath = ""
+			customAvatarBmp = nil
+			customAvatarMu.Unlock()
+			a.settings.CustomAvatarPath = savePath
+			a.settings.save()
+			a.toast = "头像已更新"
+		})
+	}()
+}
+
+// sidebarUserHeader renders the User Avatar + Identity Card row atop the sidebar.
 func (a *app) sidebarUserHeader(c *ui.Context) {
 	p := a.pal
-
-	btn := ui.ButtonBase(c.Key("sidebar-user-header")).Height(40).Padding(4, 8, 4, 8).Radius(10).
-		AlignItems(ui.Center).Gap(10).FocusRing(false)
-
-	if btn.Hovered() {
-		btn.Background(p.hover)
+	if a.profile == nil {
+		a.ensureLocalIdentityCard()
 	}
 
-		btn.Children(func() {
+	ui.Row(c.Key("sidebar-user-header")).FillWidth().Height(42).Padding(2, 4, 2, 4).
+		AlignItems(ui.Center).Gap(8).Children(func() {
+		// Left: clickable circular avatar (custom local image -> default software logo)
+		avatarBtn := ui.ButtonBase(c.Key("sidebar-avatar-btn")).Size(34, 34).Radius(17).
+			Center().Clip().FocusRing(false).Label("更换头像").Tooltip("点击更换头像")
+		if avatarBtn.Hovered() {
+			avatarBtn.Border(1.5, p.accent)
+		}
+		avatarBtn.Children(func() {
+			var bmp *ui.Bitmap
+			if a.settings.CustomAvatarPath != "" {
+				bmp = customAvatarBitmap(a.settings.CustomAvatarPath)
+			}
+			if bmp == nil {
+				bmp = brandLogoBitmap()
+			}
+			if bmp != nil {
+				ui.Image(c, bmp).Fill().Fit(ui.Cover).Radius(17)
+			} else {
+				a.cover(c, "flashmusic://brand/logo", 80, 34, 17)
+			}
+		})
+		if avatarBtn.Clicked() {
+			a.pickCustomAvatar()
+		}
+
+		// Right: clickable identity card summary row
+		cardBtn := ui.ButtonBase(c.Key("sidebar-identity-btn")).Grow(1).Shrink(1).MinWidth(0).
+			Height(38).Padding(4, 6, 4, 6).Radius(10).AlignItems(ui.Center).Gap(6).FocusRing(false)
+		if cardBtn.Hovered() {
+			cardBtn.Background(p.hover)
+		}
+		cardBtn.Children(func() {
 			if a.profile != nil {
-				// Logged in: show circular user avatar, fallback to software LOGO if unset
-				avatarURL := a.profile.AvatarURL
-				if avatarURL == "" {
-					avatarURL = "flashmusic://brand/logo"
-				}
-				a.cover(c, avatarURL, 80, 32, 16)
-				ui.Column(c).Grow(1).Gap(1).Children(func() {
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 					ui.Text(c, a.profile.Nickname).FontSize(13).FontWeight(600).TextColor(p.text).MaxLines(1)
 					ui.Text(c, "身份卡 · "+a.shortIdentityAddress()).FontSize(11.5).TextColor(ui.Hex("#10b981")).MaxLines(1)
 				})
-				ui.Icon(c, iconDown).Size(12, 12).TextColor(p.faint)
+				ui.Icon(c, iconDown).Size(12, 12).TextColor(p.faint).Shrink(0)
 			} else {
-				// Decentralized identity card is silently provisioned on first launch (no phone/email required).
-				a.ensureLocalIdentityCard()
-				a.cover(c, "flashmusic://brand/logo", 80, 32, 16)
-				ui.Column(c).Grow(1).Gap(1).Children(func() {
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 					ui.Text(c, "身份卡 · "+a.shortIdentityAddress()).FontSize(12.5).FontWeight(650).TextColor(p.text).MaxLines(1)
 					ui.Text(c, "已激活 · 云同步 / 备份").FontSize(11.5).TextColor(ui.Hex("#10b981"))
 				})
-				ui.Icon(c, iconForward).Size(12, 12).TextColor(p.faint)
+				ui.Icon(c, iconForward).Size(12, 12).TextColor(p.faint).Shrink(0)
 			}
 		})
-
-	if btn.Clicked() {
-		a.cloudIdentityOpen = true
-		if a.cloudEngagement.TargetSeconds == 0 {
-			go a.fetchEngagementStatus()
+		if cardBtn.Clicked() {
+			a.cloudIdentityOpen = true
+			if a.cloudEngagement.TargetSeconds == 0 {
+				go a.fetchEngagementStatus()
+			}
+			if len(a.cloudDevices) == 0 {
+				go a.registerCurrentDevice()
+			}
+			if a.cloudReferral.ShareCode == "" {
+				go a.fetchReferralDashboard()
+			}
 		}
-		if len(a.cloudDevices) == 0 {
-			go a.registerCurrentDevice()
-		}
-		if a.cloudReferral.ShareCode == "" {
-			go a.fetchReferralDashboard()
-		}
-	}
+	})
 }
 
 // unifiedLoginModal renders the modern mobile phone SMS / Account / QR login modal matching the user design screenshot.

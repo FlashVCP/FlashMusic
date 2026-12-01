@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -520,4 +521,47 @@ func boxBlur(px, tmp [][3]float64, n, r int) {
 			px[y*n+x] = [3]float64{s[0] / d, s[1] / d, s[2] / d}
 		}
 	}
+}
+
+var (
+	brandLogoOnce sync.Once
+	brandLogoBmp  *ui.Bitmap
+
+	customAvatarMu   sync.Mutex
+	customAvatarPath string
+	customAvatarBmp  *ui.Bitmap
+)
+
+// brandLogoBitmap returns the embedded software logo bitmap synchronously so
+// the sidebar avatar never flashes an empty grey note placeholder.
+func brandLogoBitmap() *ui.Bitmap {
+	brandLogoOnce.Do(func() {
+		if bmp, _, err := decodeArt(brandLogoPNG); err == nil {
+			brandLogoBmp = bmp
+		}
+	})
+	return brandLogoBmp
+}
+
+// customAvatarBitmap loads and caches a user-chosen local avatar image file.
+func customAvatarBitmap(path string) *ui.Bitmap {
+	if path == "" {
+		return nil
+	}
+	customAvatarMu.Lock()
+	defer customAvatarMu.Unlock()
+	if customAvatarPath == path && customAvatarBmp != nil {
+		return customAvatarBmp
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	bmp, _, err := decodeArt(data)
+	if err != nil {
+		return nil
+	}
+	customAvatarPath = path
+	customAvatarBmp = bmp
+	return bmp
 }
