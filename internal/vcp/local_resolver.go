@@ -2,8 +2,11 @@ package vcp
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/md5"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,9 +25,10 @@ import (
 const (
 	officialAppVersionCode = "74532"
 	officialAppVersionName = "7.4.5.32"
-	officialPlaybackUA     = "com.phoenix.read/74532 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)"
+	officialPlaybackUA     = "com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
 
-	tabModelURL          = "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/"
+	preloadModelURL      = "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1"
+	tabModelURL          = "https://reading.snssdk.com/reading/bookapi/video_tab/multi_video_model/v1/"
 	playbackModelURLA    = "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1"
 	playbackModelURLB    = "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1"
 	sdkShortplayModelURL = "https://api3-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/"
@@ -502,43 +506,174 @@ print(json.dumps({'code': 0, 'video_list': m.get('video_list', [])}))`
 	}, nil
 }
 
-// Tier 1: 官方 7.4.5 video_tab 路由 (GET)
-func resolveTier1VideoTab(ctx context.Context, client *http.Client, device *ClientDeviceIdentity, vid string, seriesID string, epNum int) (*StreamResult, error) {
-	q := url.Values{
-		"aid":                       {"8662"},
-		"app_name":                  {"novelread"},
-		"version_code":              {officialAppVersionCode},
-		"version_name":              {officialAppVersionName},
-		"manifest_version_code":     {officialAppVersionCode},
-		"update_version_code":       {officialAppVersionCode},
-		"channel":                   {"vivo_8662_64"},
-		"device_platform":          {"android"},
-		"os":                       {"android"},
-		"os_version":               {"12"},
-		"device_type":              {"PGT-AN10"},
-		"device_brand":             {"HONOR"},
-		"language":                 {"zh"},
-		"video_id":                 {vid},
-		"video_id_type":            {"0"},
-		"device_level":             {"1"},
-		"need_all_video_definition": {"1"},
-		"need_mp4_align":           {"0"},
-		"use_os_player":            {"0"},
-		"video_platform":           {"1024"},
-		"source":                   {"0"},
-		"from_video_id":            {""},
-		"device_id":                {device.DeviceID},
-		"iid":                      {device.IID},
-		"_rticket":                 {strconv.FormatInt(time.Now().UnixMilli(), 10)},
+func buildV5DeviceParams(device *ClientDeviceIdentity) []v5KV {
+	cdid := device.CDID
+	if cdid == "" {
+		cdid = randomUUIDv4()
 	}
+	return []v5KV{
+		{K: "aid", V: "8662"},
+		{K: "app_name", V: "novelread"},
+		{K: "version_code", V: officialAppVersionCode},
+		{K: "version_name", V: officialAppVersionName},
+		{K: "update_version_code", V: officialAppVersionCode},
+		{K: "manifest_version_code", V: officialAppVersionCode},
+		{K: "os", V: "android"},
+		{K: "ssmix", V: "a"},
+		{K: "channel", V: "update_64"},
+		{K: "device_platform", V: "android"},
+		{K: "device_type", V: "25053RT47C"},
+		{K: "device_brand", V: "Redmi"},
+		{K: "os_version", V: "16"},
+		{K: "os_api", V: "36"},
+		{K: "ac", V: "wifi"},
+		{K: "language", V: "zh"},
+		{K: "host_abi", V: "arm64-v8a"},
+		{K: "iid", V: device.IID},
+		{K: "cdid", V: cdid},
+		{K: "device_id", V: device.DeviceID},
+	}
+}
 
-	reqURL := tabModelURL + "?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+func gzipCompressJSON(payload interface{}) ([]byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := gz.Write(raw); err != nil {
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// Tier 1A: 官方 7.4.5 preload/v1 路由 (POST + GZIP + 纯 Go V5 签名)
+func resolveTier1PreloadV5(ctx context.Context, client *http.Client, device *ClientDeviceIdentity, vid string, seriesID string, epNum int) (*StreamResult, error) {
+	payload := map[string]interface{}{
+		"biz_param": map[string]interface{}{
+			"detail_page_version":       0,
+			"device_level":              4,
+			"disable_digg_stat":         false,
+			"disable_video_relate_book": false,
+			"need_all_video_definition": true,
+			"need_mp4_align":            false,
+			"use_os_player":             false,
+			"use_server_dns":            false,
+			"video_platform":            1024,
+		},
+		"mixed_video_id_map": map[string]interface{}{
+			"1004": []string{vid},
+		},
+		"dr_scene": "preload",
+	}
+	gzBytes, err := gzipCompressJSON(payload)
+	if err != nil {
+		return nil, err
+	}
+	signed, err := SignV5Playback(preloadModelURL, buildV5DeviceParams(device), gzBytes, time.Now().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", signed.URL, bytes.NewReader(gzBytes))
+	if err != nil {
+		return nil, err
+	}
+	md5Sum := md5.Sum(gzBytes)
+	req.Header.Set("User-Agent", "okhttp/4.12.0")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("Content-Encoding", "gzip")
+	req.Header.Set("x-ss-stub", strings.ToUpper(hex.EncodeToString(md5Sum[:])))
+	for k, v := range signed.Headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("preload_v5 HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil || len(body) == 0 {
+		return nil, fmt.Errorf("preload_v5 empty body")
+	}
+	var root map[string]interface{}
+	if err := json.Unmarshal(body, &root); err != nil {
+		return nil, err
+	}
+	dataMap, _ := root["data"].(map[string]interface{})
+	if dataMap == nil {
+		return nil, fmt.Errorf("preload_v5 missing data")
+	}
+	bucket := dataMap
+	if b1004, ok := dataMap["1004"].(map[string]interface{}); ok && b1004 != nil {
+		bucket = b1004
+	}
+	entry, _ := bucket[vid].(map[string]interface{})
+	if entry == nil {
+		return nil, fmt.Errorf("preload_v5 missing entry for vid %s", vid)
+	}
+	var modelMap map[string]interface{}
+	switch vm := entry["video_model"].(type) {
+	case string:
+		if strings.TrimSpace(vm) != "" {
+			decoded := vm
+			if dec, err := base64.StdEncoding.DecodeString(vm); err == nil && len(dec) > 0 {
+				decoded = string(dec)
+			}
+			_ = json.Unmarshal([]byte(decoded), &modelMap)
+		}
+	case map[string]interface{}:
+		modelMap = vm
+	}
+	if modelMap == nil && entry["video_list"] != nil {
+		modelMap = entry
+	}
+	sr := parseVideoModelToStreamResult(modelMap, seriesID, epNum)
+	if sr == nil || len(sr.Streams) == 0 {
+		return nil, fmt.Errorf("preload_v5 no playable streams")
+	}
+	sr.Source = "Tier1-PreloadV5"
+	sr.ResolvedTier = "L1_LOCAL_FAST_V5"
+	return sr, nil
+}
+
+// Tier 1B: 官方 7.4.5 video_tab 路由 (GET + 纯 Go V5 签名)
+func resolveTier1VideoTab(ctx context.Context, client *http.Client, device *ClientDeviceIdentity, vid string, seriesID string, epNum int) (*StreamResult, error) {
+	params := append(buildV5DeviceParams(device),
+		v5KV{K: "video_id", V: vid},
+		v5KV{K: "video_id_type", V: "0"},
+		v5KV{K: "device_level", V: "1"},
+		v5KV{K: "need_all_video_definition", V: "1"},
+		v5KV{K: "need_mp4_align", V: "0"},
+		v5KV{K: "use_os_player", V: "0"},
+		v5KV{K: "video_platform", V: "1024"},
+		v5KV{K: "source", V: "0"},
+		v5KV{K: "from_video_id", V: ""},
+	)
+	signed, err := SignV5Playback(tabModelURL, params, []byte{}, time.Now().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", signed.URL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", officialPlaybackUA)
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", "application/json; charset=utf-8")
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	for k, v := range signed.Headers {
+		if strings.EqualFold(k, "x-ss-stub") || strings.EqualFold(k, "Content-Type") || strings.EqualFold(k, "Content-Encoding") {
+			continue
+		}
+		req.Header.Set(k, v)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -566,7 +701,7 @@ func resolveTier1VideoTab(ctx context.Context, client *http.Client, device *Clie
 	}
 	vmdMap, _ := dataMap["video_model_data"].(map[string]interface{})
 	if vmdMap == nil {
-		return nil, fmt.Errorf("video_tab missing video_model_data")
+		vmdMap = dataMap
 	}
 	entry, _ := vmdMap[vid].(map[string]interface{})
 	if entry == nil {
@@ -599,12 +734,12 @@ func resolveTier1VideoTab(ctx context.Context, client *http.Client, device *Clie
 	return sr, nil
 }
 
-// Tier 2: 官方 multi_video_model/player/v1 路由 (POST)
+// Tier 2: 官方 multi_video_model/player/v1 路由 (POST + GZIP + 纯 Go V5 签名)
 func resolveTier2MultiVideoModel(ctx context.Context, client *http.Client, device *ClientDeviceIdentity, vid string, seriesID string, epNum int) (*StreamResult, error) {
 	payload := map[string]interface{}{
 		"biz_param": map[string]interface{}{
 			"detail_page_version":       0,
-			"device_level":              3,
+			"device_level":              1,
 			"disable_digg_stat":         false,
 			"disable_video_relate_book": false,
 			"need_all_video_definition": true,
@@ -619,31 +754,30 @@ func resolveTier2MultiVideoModel(ctx context.Context, client *http.Client, devic
 		"dr_scene": "player",
 	}
 
-	payloadBytes, _ := json.Marshal(payload)
+	gzBytes, err := gzipCompressJSON(payload)
+	if err != nil {
+		return nil, err
+	}
+	md5Sum := md5.Sum(gzBytes)
+	md5Stub := strings.ToUpper(hex.EncodeToString(md5Sum[:]))
 
 	for _, baseURL := range []string{playbackModelURLA, playbackModelURLB} {
-		q := url.Values{
-			"aid":             {"8662"},
-			"app_name":        {"novelread"},
-			"version_code":    {officialAppVersionCode},
-			"version_name":    {officialAppVersionName},
-			"channel":         {"vivo_8662_64"},
-			"device_platform": {"android"},
-			"device_type":     {"PGT-AN10"},
-			"device_id":       {device.DeviceID},
-			"iid":             {device.IID},
-			"os_version":      {"12"},
-			"_rticket":        {strconv.FormatInt(time.Now().UnixMilli(), 10)},
+		signed, err := SignV5Playback(baseURL, buildV5DeviceParams(device), gzBytes, time.Now().UnixMilli())
+		if err != nil {
+			continue
 		}
-
-		reqURL := baseURL + "?" + q.Encode()
-		req, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(payloadBytes))
+		req, err := http.NewRequestWithContext(ctx, "POST", signed.URL, bytes.NewReader(gzBytes))
 		if err != nil {
 			continue
 		}
 		req.Header.Set("User-Agent", officialPlaybackUA)
 		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		req.Header.Set("Content-Encoding", "gzip")
 		req.Header.Set("Accept", "application/json")
+		req.Header.Set("x-ss-stub", md5Stub)
+		for k, v := range signed.Headers {
+			req.Header.Set(k, v)
+		}
 
 		resp, err := client.Do(req)
 		if err != nil {
@@ -941,15 +1075,24 @@ func ResolveLocalDramaStreamWithFallback(ctx context.Context, dramaID int64, epN
 		}
 
 		// ----------------------------------------------------------------------
-		// 【第 1 层：L1 本地纯算法快轨 (1ms 内存级纯算法，0 外部进程开销)】
+		// 【第 1 层：L1 本地纯算法快轨 (1ms 内存级纯 Go V5 签名，0 外部进程开销)】
 		// ----------------------------------------------------------------------
 		var l1Err error
+		if sr, err := resolveTier1PreloadV5(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
+			sr.ResolvedTier = "L1_LOCAL_FAST_V5"
+			globalTTLCache.SetWithTier(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, "L1_LOCAL_FAST_V5", 2*time.Hour)
+			log.Printf("⚡ [LocalLadder] L1_LOCAL_FAST_V5 (preload) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+			return sr, nil
+		} else {
+			l1Err = err
+		}
+
 		if sr, err := resolveTier1VideoTab(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
 			sr.ResolvedTier = "L1_LOCAL_FAST_V5"
 			globalTTLCache.SetWithTier(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, "L1_LOCAL_FAST_V5", 2*time.Hour)
 			log.Printf("⚡ [LocalLadder] L1_LOCAL_FAST_V5 (video_tab) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
 			return sr, nil
-		} else {
+		} else if l1Err == nil {
 			l1Err = err
 		}
 
