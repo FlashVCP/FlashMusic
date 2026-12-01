@@ -448,8 +448,10 @@ type app struct {
 
 	settings        settings
 	settingsWin     *mygo.Window
-	desktopLyricWin *mygo.Window
+	desktopLyricWin         *mygo.Window
 	desktopLyricPaletteOpen bool
+	desktopLyricLockHover   bool
+	desktopLyricLockStop    chan struct{}
 	playlistDrawerOpen      bool
 	playlistDrawerScroll    ui.ScrollState
 	cacheUsed       int64 // the bytes the song cache takes, -1 until measured

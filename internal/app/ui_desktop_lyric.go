@@ -98,10 +98,13 @@ func (a *app) openDesktopLyric() {
 	a.desktopLyricWin = win
 	if a.settings.DesktopLyricLock {
 		win.SetIgnoreMouseEvents(true)
+		a.startDesktopLyricLockWatch()
 	}
 	win.OnClosed(func() {
+		a.stopDesktopLyricLockWatch()
 		a.desktopLyricWin = nil
 		a.desktopLyricPaletteOpen = false
+		a.desktopLyricLockHover = false
 		if !a.quitting {
 			a.settings.DesktopLyricOpen = false
 			a.settings.save()
@@ -112,9 +115,11 @@ func (a *app) openDesktopLyric() {
 }
 
 func (a *app) closeDesktopLyric() {
+	a.stopDesktopLyricLockWatch()
 	w := a.desktopLyricWin
 	a.desktopLyricWin = nil
 	a.desktopLyricPaletteOpen = false
+	a.desktopLyricLockHover = false
 	a.settings.DesktopLyricOpen = false
 	a.settings.save()
 	if w != nil {
@@ -126,8 +131,12 @@ func (a *app) closeDesktopLyric() {
 func (a *app) setDesktopLyricLock(locked bool) {
 	a.settings.DesktopLyricLock = locked
 	a.settings.save()
+	a.desktopLyricLockHover = false
 	if locked {
 		a.desktopLyricPaletteOpen = false
+		a.startDesktopLyricLockWatch()
+	} else {
+		a.stopDesktopLyricLockWatch()
 	}
 	if a.desktopLyricWin != nil {
 		a.desktopLyricWin.SetIgnoreMouseEvents(locked)
@@ -136,7 +145,46 @@ func (a *app) setDesktopLyricLock(locked bool) {
 	a.redraw()
 }
 
+func (a *app) startDesktopLyricLockWatch() {
+	a.stopDesktopLyricLockWatch()
+	stop := make(chan struct{})
+	a.desktopLyricLockStop = stop
+	go func() {
+		ticker := time.NewTicker(70 * time.Millisecond)
+		defer ticker.Stop()
+		lastInside := false
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				inside := cursorOverDesktopLyric("FlashMusic 桌面歌词")
+				if inside != lastInside {
+					lastInside = inside
+					a.post(func() {
+						if a.desktopLyricWin == nil || !a.settings.DesktopLyricLock {
+							return
+						}
+						a.desktopLyricLockHover = inside
+						// Temporarily allow clicks when hovering in locked mode so user can click Unlock
+						a.desktopLyricWin.SetIgnoreMouseEvents(!inside)
+						a.desktopLyricWin.Invalidate()
+					})
+				}
+			}
+		}
+	}()
+}
+
+func (a *app) stopDesktopLyricLockWatch() {
+	if a.desktopLyricLockStop != nil {
+		close(a.desktopLyricLockStop)
+		a.desktopLyricLockStop = nil
+	}
+}
+
 func (a *app) desktopLyricView(c *ui.Context) {
+	c.Root().Background(ui.Transparent)
 	light := a.settings.DesktopLyricTheme == "light"
 	locked := a.settings.DesktopLyricLock
 
@@ -158,7 +206,7 @@ func (a *app) desktopLyricView(c *ui.Context) {
 		}
 
 		panel.Children(func() {
-			// 1. Top Control Bar (visible only on hover when unlocked)
+			// 1. Top Control Bar (visible only on hover when unlocked; or floating unlock pill when locked & hovered)
 			ctlColor := ui.RGBA(255, 255, 255, 0.92)
 			ctlMuted := ui.RGBA(255, 255, 255, 0.72)
 			if light {
@@ -166,11 +214,27 @@ func (a *app) desktopLyricView(c *ui.Context) {
 				ctlMuted = ui.RGBA(60, 65, 75, 0.75)
 			}
 
-			ctlRow := ui.Row(c.Key("dl-controls")).Height(28).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween)
-			if !hovered {
-				ctlRow.Invisible()
+			if locked && a.desktopLyricLockHover {
+				ui.Row(c.Key("dl-locked-bar")).Height(28).Shrink(0).Center().Children(func() {
+					unlockBtn := ui.ButtonBase(c.Key("dl-unlock-pill")).Height(26).PaddingX(12).Radius(13).
+						Background(ui.RGBA(20, 22, 26, 0.78)).Border(1, ui.RGBA(255, 255, 255, 0.2)).
+						AlignItems(ui.Center).Gap(6).FocusRing(false).Label("解锁桌面歌词")
+					unlockBtn.Children(func() {
+						ui.Icon(c, iconLyricLock).Size(13, 13).TextColor(ui.RGB(255, 255, 255))
+						ui.Text(c, "已锁定 · 点击解锁").FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
+					})
+					if unlockBtn.Clicked() {
+						a.setDesktopLyricLock(false)
+					}
+				})
 			}
-			ctlRow.Children(func() {
+
+			if !(locked && a.desktopLyricLockHover) {
+				ctlRow := ui.Row(c.Key("dl-controls")).Height(28).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween)
+				if !hovered {
+					ctlRow.Invisible()
+				}
+				ctlRow.Children(func() {
 				// Left: Font size -/+ and current track title
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).Basis(0).MinWidth(0).Children(func() {
 					if iconButton(c.Key("dl-font-dec"), iconLyricMinus, 15, ctlColor, "减小字号").Clicked() {
@@ -247,6 +311,7 @@ func (a *app) desktopLyricView(c *ui.Context) {
 					}
 				})
 			})
+			}
 
 			// Optional Palette Swatch Strip
 			if hovered && a.desktopLyricPaletteOpen {
@@ -330,7 +395,7 @@ func (a *app) renderDesktopLyricLines(c *ui.Context) {
 }
 
 func (a *app) renderDesktopActiveLine(c *ui.Context, l lyrics.Line, pos time.Duration, size float32, hiColor, unlitColor ui.Color) {
-	shadowColor := ui.RGBA(0, 0, 0, 0.52)
+	shadowColor := ui.RGBA(0, 0, 0, 0.85)
 	ui.Box(c.Key("dl-active-wrap")).FillWidth().Center().Children(func() {
 		if len(l.Words) > 0 {
 			// Pixel-identical shadow layer strictly aligned via Fill().Center()
@@ -364,7 +429,7 @@ func (a *app) renderDesktopActiveLine(c *ui.Context, l lyrics.Line, pos time.Dur
 }
 
 func outlinedLyricText(c *ui.Context, keyName string, txt string, size float32, weight int, color ui.Color) {
-	shadow := ui.RGBA(0, 0, 0, 0.48)
+	shadow := ui.RGBA(0, 0, 0, 0.82)
 	ui.Box(c.Key(keyName)).FillWidth().Center().Children(func() {
 		ui.Box(c.Key("shadow")).Absolute().Fill().Center().Translate(0, 1.5).Children(func() {
 			ui.Text(c, txt).FontSize(size).FontWeight(weight).TextColor(shadow).SingleLine()
