@@ -4,6 +4,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -11,17 +12,24 @@ import (
 	"unicode"
 
 	"golang.org/x/crypto/argon2"
+	"golang.org/x/crypto/pbkdf2"
 )
 
 const (
-	// KeystoreVersion1 represents the 77-byte compact binary keystore.
+	// KeystoreVersion1 represents the legacy 77-byte Argon2id compact binary keystore.
 	KeystoreVersion1 byte = 0x01
+	// KeystoreVersion2 represents the cross-platform 77-byte PBKDF2 compact binary keystore (aligned with iOS/Android).
+	KeystoreVersion2 byte = 0x02
 
-	// Argon2id parameters
+	// Argon2id parameters (legacy v1 decryption)
 	argon2Time    = 3
 	argon2Memory  = 64 * 1024 // 64 MB
 	argon2Threads = 1
 	argon2KeyLen  = 32
+
+	// PBKDF2 parameters (v2 cross-platform encryption/decryption)
+	pbkdf2Iterations = 10000
+	pbkdf2KeyLen     = 32
 
 	saltLen  = 16
 	nonceLen = 12
@@ -70,8 +78,8 @@ func EncryptPrivateKeyCompact(privKey []byte, password string) ([]byte, error) {
 		return nil, fmt.Errorf("failed to generate random nonce: %w", err)
 	}
 
-	// Derive AES-256 key via Argon2id
-	derivedKey := argon2.IDKey([]byte(password), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
+	// Derive AES-256 key via PBKDF2-HMAC-SHA256 (v2, aligned with iOS/Android)
+	derivedKey := pbkdf2.Key([]byte(password), salt, pbkdf2Iterations, pbkdf2KeyLen, sha256.New)
 	defer Zeroize(derivedKey)
 
 	block, err := aes.NewCipher(derivedKey)
@@ -90,7 +98,7 @@ func EncryptPrivateKeyCompact(privKey []byte, password string) ([]byte, error) {
 	}
 
 	out := make([]byte, 0, CompactBinarySize)
-	out = append(out, KeystoreVersion1)
+	out = append(out, KeystoreVersion2)
 	out = append(out, salt...)
 	out = append(out, nonce...)
 	out = append(out, sealed...)
@@ -98,13 +106,14 @@ func EncryptPrivateKeyCompact(privKey []byte, password string) ([]byte, error) {
 	return out, nil
 }
 
-// DecryptPrivateKeyCompact decrypts the 77-byte compact binary keystore and recovers the 32-byte private key.
+// DecryptPrivateKeyCompact decrypts the 77-byte compact binary keystore (v1 Argon2id or v2 PBKDF2) and recovers the 32-byte private key.
 func DecryptPrivateKeyCompact(payload []byte, password string) ([]byte, error) {
 	if len(payload) != CompactBinarySize {
 		return nil, fmt.Errorf("invalid compact payload length: got %d, expected %d", len(payload), CompactBinarySize)
 	}
-	if payload[0] != KeystoreVersion1 {
-		return nil, fmt.Errorf("unsupported keystore version: 0x%02x", payload[0])
+	version := payload[0]
+	if version != KeystoreVersion1 && version != KeystoreVersion2 {
+		return nil, fmt.Errorf("unsupported keystore version: 0x%02x", version)
 	}
 
 	offset := 1
@@ -114,7 +123,12 @@ func DecryptPrivateKeyCompact(payload []byte, password string) ([]byte, error) {
 	offset += nonceLen
 	sealed := payload[offset:]
 
-	derivedKey := argon2.IDKey([]byte(password), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
+	var derivedKey []byte
+	if version == KeystoreVersion2 {
+		derivedKey = pbkdf2.Key([]byte(password), salt, pbkdf2Iterations, pbkdf2KeyLen, sha256.New)
+	} else {
+		derivedKey = argon2.IDKey([]byte(password), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
+	}
 	defer Zeroize(derivedKey)
 
 	block, err := aes.NewCipher(derivedKey)
@@ -137,25 +151,22 @@ func DecryptPrivateKeyCompact(payload []byte, password string) ([]byte, error) {
 	return privKey, nil
 }
 
-// EncodeCompactToBase64 encodes 77-byte binary payload to a compact URL-safe Base64 string for QR codes.
+// EncodeCompactToBase64 encodes 77-byte binary payload to standard Base64 (aligned with iOS/Android).
 func EncodeCompactToBase64(payload []byte) string {
-	return base64.RawURLEncoding.EncodeToString(payload)
+	return base64.StdEncoding.EncodeToString(payload)
 }
 
-// DecodeBase64ToCompact decodes a Base64 string back to 77-byte binary payload.
+// DecodeBase64ToCompact decodes a Base64 string (standard or URL-safe) back to 77-byte binary payload.
 func DecodeBase64ToCompact(s string) ([]byte, error) {
-	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		// Try standard base64 as fallback
-		b, err = base64.StdEncoding.DecodeString(s)
-		if err != nil {
-			return nil, fmt.Errorf("invalid base64 payload: %w", err)
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.RawURLEncoding, base64.URLEncoding} {
+		if b, err := enc.DecodeString(s); err == nil {
+			if len(b) != CompactBinarySize {
+				return nil, fmt.Errorf("invalid compact payload size: %d", len(b))
+			}
+			return b, nil
 		}
 	}
-	if len(b) != CompactBinarySize {
-		return nil, fmt.Errorf("invalid compact payload size: %d", len(b))
-	}
-	return b, nil
+	return nil, errors.New("invalid base64 payload")
 }
 
 // ConstantTimeCompare compares two byte slices in constant time to prevent side-channel attacks.

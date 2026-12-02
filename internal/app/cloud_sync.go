@@ -1192,9 +1192,9 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 
 				ui.Spacer(c)
 
-				qrLabel := "二维码"
+				qrLabel := "手机扫码同步"
 				if a.cloudShowSyncQR {
-					qrLabel = "收起码"
+					qrLabel = "收起扫码"
 				}
 				qrBtn := ui.ButtonBase(c.Key("id-toggle-sync-qr")).Height(28).PaddingX(10).Radius(7).
 					Background(p.card).Border(1, p.hairline).Center().FocusRing(false)
@@ -1205,6 +1205,7 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 					a.cloudShowSyncQR = !a.cloudShowSyncQR
 					if a.cloudShowSyncQR {
 						a.cloudShowMnemonic = false
+						a.startDesktopQRAuthSession()
 					}
 				}
 
@@ -1231,43 +1232,31 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 		ui.Text(c, a.cloudSyncStatus).FontSize(11.5).TextColor(p.muted)
 	}
 
-	// 二维码或助记词展开区 (按地址与口令缓存 QR 矩阵，防止每帧重算随机盐导致二维码持续闪动)
+	// 手机扫码同步到电脑（动态授权码，复用 /api/v3/auth/qr/create & poll）
 	if a.cloudShowSyncQR && id != nil {
-		exportPass := strings.TrimSpace(a.cloudExportPass)
-		if exportPass == "" {
-			exportPass = identityCardCompactPassword
-		}
-		if a.cloudSyncQRAddr != id.Address || a.cloudSyncQRPass != exportPass || a.cloudSyncQRCode == nil {
-			qrPayload, err := id.ExportCompactBase64(exportPass)
-			if err != nil || qrPayload == "" {
-				qrPayload = "FVCP-ID1:" + id.Mnemonic
-			}
-			if code, err := qr.Encode(qrPayload, qr.M); err == nil {
-				a.cloudSyncQRAddr = id.Address
-				a.cloudSyncQRPass = exportPass
-				a.cloudSyncQRCode = code
-			}
-		}
-		if code := a.cloudSyncQRCode; code != nil {
-			ui.Column(c.Key("id-sync-qr-wrap")).FillWidth().Padding(14).Radius(12).Background(p.bg).Border(1, p.hairline).
-				AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInputBase(c.Key("id-export-pass-input"), &a.cloudExportPass).
-						Placeholder("加把密码锁保护（不填就能直接扫）").
-						Grow(1).Height(30).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline)
-					if strings.TrimSpace(a.cloudExportPass) != "" {
-						ui.Box(c).Padding(4, 8).Radius(6).Background(ui.Hex("#10b981").Alpha(0.14)).Children(func() {
-							ui.Text(c, "已加密").FontSize(11).FontWeight(600).TextColor(ui.Hex("#10b981"))
-						})
-					}
-				})
-				ui.Box(c).Size(148, 148).Radius(10).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Center().Children(func() {
+		ui.Column(c.Key("id-sync-qr-wrap")).FillWidth().Padding(14).Radius(12).Background(p.bg).Border(1, p.hairline).
+			AlignItems(ui.Center).Gap(8).Children(func() {
+			if a.cloudQrBusy && a.cloudSyncQRCode == nil {
+				ui.Text(c, "正在生成手机扫码授权码...").FontSize(12).TextColor(p.muted)
+			} else if a.cloudQrErr != "" {
+				ui.Text(c, a.cloudQrErr).FontSize(12).TextColor(ui.Hex("#ef4444"))
+				if a.cinemaButton(c.Key("id-qr-retry"), "重新生成", false).Clicked() {
+					a.startDesktopQRAuthSession()
+				}
+			} else if code := a.cloudSyncQRCode; code != nil {
+				ui.Box(c).Size(156, 156).Radius(10).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Center().Children(func() {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 						Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 10) })
 				})
-				ui.Text(c, "手机端「主权身份卡 -> 扫码恢复」可直接扫码秒迁").FontSize(11.5).TextColor(p.muted)
-			})
-		}
+				ui.Text(c, "打开手机 App「扫一扫」，将手机主卡与记录同步到此电脑").FontSize(12).FontWeight(600).TextColor(p.text)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "等待手机确认授权...").FontSize(11).TextColor(ui.Hex("#10b981"))
+					if a.cinemaButton(c.Key("id-qr-refresh"), "刷新二维码", false).Clicked() {
+						a.startDesktopQRAuthSession()
+					}
+				})
+			}
+		})
 	} else if a.cloudShowMnemonic && id != nil {
 		ui.Column(c.Key("id-mnemonic-box")).FillWidth().Padding(14, 16, 14, 16).Radius(12).Gap(8).
 			Background(p.accent.Alpha(0.08)).Border(1, p.accent.Alpha(0.25)).Children(func() {
@@ -1351,24 +1340,7 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 						a.cloudImportErr = "助记词或身份卡格式无效，请检查空格与拼写"
 					}
 				} else {
-					_ = identity.SaveToLocalStore(identityStateRoot(), imported)
-					a.cloudIdentity = imported
-					if a.nodeService != nil {
-						a.nodeService.activeIdentity = imported
-						a.nodeService.username = imported.Address
-					}
-					a.cloudImportErr = ""
-					a.cloudImportInput = ""
-					a.cloudImportPass = ""
-					a.cloudImportNeedsPass = false
-					a.cloudImportPendingRaw = nil
-					a.cloudDevices = nil
-					a.cloudDeviceLimitHit = false
-					a.cloudReferral = cloudReferralDashboard{}
-					a.cloudEngagement = cloudEngagementSummary{}
-					a.cloudInviterStatus = ""
-					a.cloudSyncStatus = "已切换新身份卡，正在拉取云端记录..."
-					a.syncCloudProgressAsync()
+					a.applyImportedIdentity(imported, "已切换新身份卡，正在拉取云端记录...")
 				}
 			}
 		})
@@ -1707,4 +1679,178 @@ func (a *app) fetchEntitlementStatus() {
 			a.redraw()
 		})
 	}
+}
+
+func (a *app) applyImportedIdentity(imported *identity.Identity, statusMsg string) {
+	if imported == nil {
+		return
+	}
+	_ = identity.SaveToLocalStore(identityStateRoot(), imported)
+	a.cloudIdentity = imported
+	if a.nodeService != nil {
+		a.nodeService.activeIdentity = imported
+		a.nodeService.username = imported.Address
+	}
+	a.cloudImportErr = ""
+	a.cloudImportInput = ""
+	a.cloudImportPass = ""
+	a.cloudImportNeedsPass = false
+	a.cloudImportPendingRaw = nil
+	a.cloudDevices = nil
+	a.cloudDeviceLimitHit = false
+	a.cloudReferral = cloudReferralDashboard{}
+	a.cloudEngagement = cloudEngagementSummary{}
+	a.cloudInviterStatus = ""
+	a.cloudSyncStatus = statusMsg
+	a.syncCloudProgressAsync()
+}
+
+func (a *app) startDesktopQRAuthSession() {
+	a.cloudQrBusy = true
+	a.cloudQrErr = ""
+	a.cloudQrTicket = ""
+	a.cloudQrPayload = ""
+	a.cloudSyncQRCode = nil
+	a.cloudQrPolling = false
+
+	base := a.cloudGatewayBaseURL()
+	go func() {
+		client := &http.Client{Timeout: 8 * time.Second}
+		resp, err := client.Post(base+"/api/v3/auth/qr/create", "application/json", strings.NewReader(`{"platform":"desktop"}`))
+		if err != nil {
+			a.post(func() {
+				a.cloudQrBusy = false
+				a.cloudQrErr = "获取授权码失败，请检查网络"
+				a.redraw()
+			})
+			return
+		}
+		defer resp.Body.Close()
+
+		var createRes struct {
+			Code int `json:"code"`
+			Data struct {
+				Ticket    string `json:"ticket"`
+				QrPayload string `json:"qrPayload"`
+			} `json:"data"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&createRes); err != nil || createRes.Code != 0 || createRes.Data.Ticket == "" || createRes.Data.QrPayload == "" {
+			a.post(func() {
+				a.cloudQrBusy = false
+				a.cloudQrErr = "生成授权码失败，请重试"
+				a.redraw()
+			})
+			return
+		}
+
+		ticket := createRes.Data.Ticket
+		payload := createRes.Data.QrPayload
+		code, qrErr := qr.Encode(payload, qr.M)
+		if qrErr != nil || code == nil {
+			a.post(func() {
+				a.cloudQrBusy = false
+				a.cloudQrErr = "生成二维码矩阵失败"
+				a.redraw()
+			})
+			return
+		}
+
+		a.post(func() {
+			a.cloudQrBusy = false
+			a.cloudQrTicket = ticket
+			a.cloudQrPayload = payload
+			a.cloudSyncQRCode = code
+			a.cloudQrPolling = true
+			a.redraw()
+		})
+
+		ticker := time.NewTicker(1500 * time.Millisecond)
+		defer ticker.Stop()
+
+		for range ticker.C {
+			stateCh := make(chan bool, 1)
+			a.post(func() {
+				stateCh <- (!a.cloudIdentityOpen || !a.cloudShowSyncQR || a.cloudQrTicket != ticket)
+			})
+			select {
+			case stopPoll := <-stateCh:
+				if stopPoll {
+					return
+				}
+			case <-time.After(2 * time.Second):
+				return
+			}
+
+			pollURL := fmt.Sprintf("%s/api/v3/auth/qr/poll?ticket=%s", base, url.QueryEscape(ticket))
+			pResp, pErr := client.Get(pollURL)
+			if pErr != nil {
+				continue
+			}
+			var pollRes struct {
+				Code int `json:"code"`
+				Data struct {
+					Status       string `json:"status"`
+					IdentityData *struct {
+						CompactCard string `json:"compactCard"`
+						NodeAddress string `json:"nodeAddress"`
+					} `json:"identityData"`
+				} `json:"data"`
+			}
+			decErr := json.NewDecoder(pResp.Body).Decode(&pollRes)
+			pResp.Body.Close()
+			if decErr != nil || pollRes.Code != 0 {
+				continue
+			}
+
+			switch pollRes.Data.Status {
+			case "EXPIRED":
+				a.post(func() {
+					if a.cloudQrTicket == ticket {
+						a.cloudQrPolling = false
+						a.cloudQrErr = "授权二维码已过期，请点击重新生成"
+						a.cloudSyncQRCode = nil
+						a.redraw()
+					}
+				})
+				return
+			case "AUTHORIZED":
+				card := ""
+				if pollRes.Data.IdentityData != nil {
+					card = strings.TrimSpace(pollRes.Data.IdentityData.CompactCard)
+				}
+				if card == "" {
+					a.post(func() {
+						if a.cloudQrTicket == ticket {
+							a.cloudQrPolling = false
+							a.cloudQrErr = "手机端未传回有效身份卡"
+							a.redraw()
+						}
+					})
+					return
+				}
+				imported, impErr := identity.ImportFromCompactBase64(card, identityCardCompactPassword)
+				if impErr != nil || imported == nil {
+					a.post(func() {
+						if a.cloudQrTicket == ticket {
+							a.cloudQrPolling = false
+							a.cloudQrErr = "解密手机身份卡失败"
+							a.redraw()
+						}
+					})
+					return
+				}
+				a.post(func() {
+					if a.cloudQrTicket == ticket {
+						a.cloudQrPolling = false
+						a.cloudShowSyncQR = false
+						a.cloudSyncQRCode = nil
+						a.cloudQrTicket = ""
+						a.applyImportedIdentity(imported, "已通过手机扫码同步主卡，正在合并云端记录...")
+						a.redraw()
+					}
+				})
+				return
+			}
+		}
+	}()
 }

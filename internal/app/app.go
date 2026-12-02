@@ -375,6 +375,11 @@ type app struct {
 		cloudSyncQRAddr     string
 		cloudSyncQRPass     string
 		cloudSyncQRCode     *qr.Code
+		cloudQrTicket       string
+		cloudQrPayload      string
+		cloudQrBusy         bool
+		cloudQrErr          string
+		cloudQrPolling      bool
 		cloudExportPass     string
 		cloudImportInput    string
 		cloudImportPass     string

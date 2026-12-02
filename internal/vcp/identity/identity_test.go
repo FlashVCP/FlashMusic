@@ -103,8 +103,8 @@ func TestCompactKeystore77BytesRoundtrip(t *testing.T) {
 	if len(compact) != CompactBinarySize {
 		t.Fatalf("Expected exactly %d bytes, got %d", CompactBinarySize, len(compact))
 	}
-	if compact[0] != KeystoreVersion1 {
-		t.Errorf("Expected version 0x01, got 0x%02x", compact[0])
+	if compact[0] != KeystoreVersion2 {
+		t.Errorf("Expected version 0x02, got 0x%02x", compact[0])
 	}
 
 	// 3. Successful decryption

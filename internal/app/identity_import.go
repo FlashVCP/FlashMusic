@@ -26,7 +26,7 @@ var errProtectedCardNeedsPassword = errors.New("该身份卡已设置保护口�
 func isCompactCardBase64(s string) bool {
 	s = strings.TrimSpace(s)
 	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-		if raw, err := enc.DecodeString(s); err == nil && len(raw) == 77 && raw[0] == 0x02 {
+		if raw, err := enc.DecodeString(s); err == nil && len(raw) == 77 && (raw[0] == 0x01 || raw[0] == 0x02) {
 			return true
 		}
 	}
