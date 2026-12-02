@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"rsc.io/qr"
 
+	"netease-music-mygo/internal/netease"
 	"netease-music-mygo/internal/vcp"
 	"netease-music-mygo/internal/vcp/identity"
 )
@@ -86,6 +87,9 @@ func signIdentityRequest(req *http.Request, id *identity.Identity, body []byte) 
 		return
 	}
 	req.Header.Set("X-Identity-Address", id.Address)
+	if len(id.PublicKey) > 0 {
+		req.Header.Set("X-Identity-PubKey", "0x"+hex.EncodeToString(id.PublicKey))
+	}
 	req.Header.Set("X-Timestamp", ts)
 	req.Header.Set("X-Signature", "0x"+hex.EncodeToString(sig))
 }
@@ -339,53 +343,149 @@ func (a *app) syncCloudProgressAsync() {
 		a.fetchReferralDashboard()
 		a.fetchEntitlementStatus()
 
-		var localItems []cloudProgressItem
+		type v3FavItem struct {
+			ID        string `json:"id"`
+			Title     string `json:"title,omitempty"`
+			Cover     string `json:"cover,omitempty"`
+			Category  string `json:"category,omitempty"`
+			Action    string `json:"action,omitempty"`
+			Removed   bool   `json:"removed,omitempty"`
+			Timestamp int64  `json:"timestamp"`
+		}
+		type v3HistItem struct {
+			SeriesID      string `json:"seriesId"`
+			Title         string `json:"title,omitempty"`
+			Cover         string `json:"cover,omitempty"`
+			EpisodeIndex  int    `json:"episodeIndex"`
+			EpisodeNumber int    `json:"episodeNumber"`
+			PositionMs    int64  `json:"positionMs"`
+			DurationMs    int64  `json:"durationMs,omitempty"`
+			UpdatedAt     int64  `json:"updatedAt"`
+		}
+		type v3MusicFav struct {
+			ID         string `json:"id"`
+			Title      string `json:"title,omitempty"`
+			Artist     string `json:"artist,omitempty"`
+			Album      string `json:"album,omitempty"`
+			Cover      string `json:"cover,omitempty"`
+			DurationMs int64  `json:"durationMs,omitempty"`
+			Action     string `json:"action,omitempty"`
+			Removed    bool   `json:"removed,omitempty"`
+			Timestamp  int64  `json:"timestamp"`
+		}
+		type v3PodcastSub struct {
+			ID        string `json:"id"`
+			Title     string `json:"title,omitempty"`
+			Cover     string `json:"cover,omitempty"`
+			DJName    string `json:"djName,omitempty"`
+			Action    string `json:"action,omitempty"`
+			Removed   bool   `json:"removed,omitempty"`
+			Timestamp int64  `json:"timestamp"`
+		}
+
+		var localFavs []v3FavItem
+		var localHist []v3HistItem
+		var localMusicFavs []v3MusicFav
+		var localPodcastSubs []v3PodcastSub
+
 		done := make(chan struct{})
 		a.post(func() {
+			a.ensureLocalSubscribedPodcasts()
+			nowMs := time.Now().UnixMilli()
 			for _, rec := range a.cinema.records {
 				if rec.VodID == "" && rec.Title == "" {
 					continue
 				}
-				localItems = append(localItems, cloudProgressItem{
-					MediaType:   "cinema",
-					MediaID:     rec.VodID,
-					Title:       rec.Title,
-					Cover:       rec.Cover,
-					Category:    rec.Category,
-					Episode:     rec.Episode,
-					PositionSec: rec.Seconds,
-					DeviceID:    a.cloudDeviceID,
-					UpdatedAt:   rec.WatchedAt.UnixMilli(),
+				sid := rec.VodID
+				if !strings.HasPrefix(sid, "vod-") {
+					sid = "vod-" + sid
+				}
+				localHist = append(localHist, v3HistItem{
+					SeriesID:      sid,
+					Title:         rec.Title,
+					Cover:         rec.Cover,
+					EpisodeIndex:  max(0, rec.Episode-1),
+					EpisodeNumber: max(1, rec.Episode),
+					PositionMs:    int64(rec.Seconds * 1000),
+					UpdatedAt:     rec.WatchedAt.UnixMilli(),
 				})
 			}
 			for _, rec := range a.dramaLibrary.records {
-				if rec == nil || rec.Drama.ID == 0 || rec.WatchedAt.IsZero() {
+				if rec == nil || rec.Drama.ID == 0 {
 					continue
 				}
-				localItems = append(localItems, cloudProgressItem{
-					MediaType:   "drama",
-					MediaID:     strconv.FormatInt(rec.Drama.ID, 10),
-					Title:       rec.Drama.Title,
-					Cover:       resolveDramaCoverURL(&rec.Drama),
-					Category:    rec.Drama.Category,
-					Episode:     rec.EpisodeIndex,
-					PositionSec: rec.Second,
-					DeviceID:    a.cloudDeviceID,
-					UpdatedAt:   rec.WatchedAt.UnixMilli(),
+				did := strconv.FormatInt(rec.Drama.ID, 10)
+				cover := resolveDramaCoverURL(&rec.Drama)
+				if !rec.FollowedAt.IsZero() {
+					localFavs = append(localFavs, v3FavItem{
+						ID:        did,
+						Title:     rec.Drama.Title,
+						Cover:     cover,
+						Category:  rec.Drama.Category,
+						Action:    "add",
+						Timestamp: rec.FollowedAt.UnixMilli(),
+					})
+				}
+				if !rec.WatchedAt.IsZero() {
+					localHist = append(localHist, v3HistItem{
+						SeriesID:      did,
+						Title:         rec.Drama.Title,
+						Cover:         cover,
+						EpisodeIndex:  rec.EpisodeIndex,
+						EpisodeNumber: rec.EpisodeIndex + 1,
+						PositionMs:    int64(rec.Second * 1000),
+						UpdatedAt:     rec.WatchedAt.UnixMilli(),
+					})
+				}
+			}
+			for _, tr := range a.favoriteTracks {
+				if tr.ID == 0 {
+					continue
+				}
+				localMusicFavs = append(localMusicFavs, v3MusicFav{
+					ID:         strconv.FormatInt(tr.ID, 10),
+					Title:      tr.Name,
+					Artist:     tr.ArtistNames(),
+					Album:      tr.Album.Name,
+					Cover:      tr.Album.PicURL,
+					DurationMs: int64(tr.Duration),
+					Action:     "add",
+					Timestamp:  nowMs,
 				})
+			}
+			if a.podcastTab != nil {
+				for _, pod := range a.podcastTab.subs {
+					if pod.ID == 0 {
+						continue
+					}
+					localPodcastSubs = append(localPodcastSubs, v3PodcastSub{
+						ID:        strconv.FormatInt(pod.ID, 10),
+						Title:     pod.Name,
+						Cover:     pod.PicURL,
+						DJName:    pod.DJ.Nickname,
+						Action:    "add",
+						Timestamp: nowMs,
+					})
+				}
 			}
 			close(done)
 		})
 		<-done
 
 		payload := map[string]any{
-			"identityId": id.Address,
-			"deviceId":   a.cloudDeviceID,
-			"items":      localItems,
+			"nodeAddress":    id.Address,
+			"deviceId":       a.cloudDeviceID,
+			"favorites":      localFavs,
+			"history":        localHist,
+			"musicFavorites": localMusicFavs,
+			"podcastSubs":    localPodcastSubs,
 		}
 		raw, _ := json.Marshal(payload)
+		req, _ := http.NewRequest("POST", a.cloudGatewayBaseURL()+"/api/v3/account/sync", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		signIdentityRequest(req, id, raw)
 		client := &http.Client{Timeout: 10 * time.Second}
-		resp, err := client.Post(a.cloudGatewayBaseURL()+"/api/v1/user/progress/sync", "application/json", bytes.NewReader(raw))
+		resp, err := client.Do(req)
 		if err != nil {
 			a.post(func() {
 				a.cloudSyncStatus = "云同步暂不可达，已保留本地记录"
@@ -397,7 +497,10 @@ func (a *app) syncCloudProgressAsync() {
 		var parsed struct {
 			Code int `json:"code"`
 			Data struct {
-				Items []cloudProgressItem `json:"items"`
+				Favorites      []v3FavItem    `json:"favorites"`
+				History        []v3HistItem   `json:"history"`
+				MusicFavorites []v3MusicFav   `json:"musicFavorites"`
+				PodcastSubs    []v3PodcastSub `json:"podcastSubs"`
 			} `json:"data"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil || parsed.Code != 0 {
@@ -408,7 +511,119 @@ func (a *app) syncCloudProgressAsync() {
 		}
 
 		a.post(func() {
-			a.mergeCloudProgressItems(parsed.Data.Items)
+			var progressItems []cloudProgressItem
+			for _, h := range parsed.Data.History {
+				if strings.HasPrefix(h.SeriesID, "vod-") {
+					progressItems = append(progressItems, cloudProgressItem{
+						MediaType:   "cinema",
+						MediaID:     strings.TrimPrefix(h.SeriesID, "vod-"),
+						Title:       h.Title,
+						Cover:       h.Cover,
+						Episode:     max(1, h.EpisodeNumber),
+						PositionSec: float64(h.PositionMs) / 1000.0,
+						UpdatedAt:   h.UpdatedAt,
+					})
+				} else {
+					progressItems = append(progressItems, cloudProgressItem{
+						MediaType:   "drama",
+						MediaID:     h.SeriesID,
+						Title:       h.Title,
+						Cover:       h.Cover,
+						Episode:     max(0, h.EpisodeIndex),
+						PositionSec: float64(h.PositionMs) / 1000.0,
+						UpdatedAt:   h.UpdatedAt,
+					})
+				}
+			}
+			a.mergeCloudProgressItems(progressItems)
+
+			// 反向合并短剧收藏
+			dScope := currentDramaScope()
+			dramaFavChanged := false
+			for _, f := range parsed.Data.Favorites {
+				if f.Removed || f.Action == "remove" {
+					continue
+				}
+				did, err := strconv.ParseInt(f.ID, 10, 64)
+				if err != nil || did <= 0 {
+					continue
+				}
+				key := dScope + "|" + strconv.FormatInt(did, 10)
+				rec := a.dramaLibrary.records[key]
+				ts := time.UnixMilli(f.Timestamp)
+				if rec == nil {
+					a.dramaLibrary.records[key] = &dramaLibraryRecord{
+						Drama:      vcp.DramaItem{ID: did, Title: f.Title, CoverURL: f.Cover, Category: f.Category},
+						FollowedAt: ts,
+					}
+					dramaFavChanged = true
+				} else if rec.FollowedAt.IsZero() {
+					rec.FollowedAt = ts
+					dramaFavChanged = true
+				}
+			}
+			if dramaFavChanged {
+				a.dramaLibrary.dirty = true
+				a.flushDramaLibrary()
+			}
+
+			// 反向合并音乐收藏
+			if a.liked == nil {
+				a.liked = map[int64]bool{}
+			}
+			musicChanged := false
+			for _, mf := range parsed.Data.MusicFavorites {
+				if mf.Removed || mf.Action == "remove" {
+					continue
+				}
+				tid, err := strconv.ParseInt(mf.ID, 10, 64)
+				if err != nil || tid <= 0 || mf.Title == "" {
+					continue
+				}
+				if !a.liked[tid] {
+					a.liked[tid] = true
+					a.favoriteTracks = append(a.favoriteTracks, netease.Track{
+						ID:       tid,
+						Name:     mf.Title,
+						Artists:  []netease.Artist{{Name: mf.Artist}},
+						Album:    netease.Album{Name: mf.Album, PicURL: mf.Cover},
+						Duration: mf.DurationMs,
+					})
+					musicChanged = true
+				}
+			}
+			if musicChanged {
+				a.saveFavorites()
+			}
+
+			// 反向合并播客订阅
+			a.ensureLocalSubscribedPodcasts()
+			podChanged := false
+			if a.podcastTab != nil {
+				for _, ps := range parsed.Data.PodcastSubs {
+					if ps.Removed || ps.Action == "remove" {
+						continue
+					}
+					pid, err := strconv.ParseInt(ps.ID, 10, 64)
+					if err != nil || pid <= 0 || ps.Title == "" {
+						continue
+					}
+					if !a.isPodcastSubscribedLocally(pid) {
+						a.podcastTab.subs = append(a.podcastTab.subs, netease.Podcast{
+							ID:     pid,
+							Name:   ps.Title,
+							PicURL: ps.Cover,
+							Subed:  true,
+							DJ:     netease.User{Nickname: ps.DJName},
+						})
+						podChanged = true
+					}
+				}
+				if podChanged {
+					saveLocalSubscribedPodcasts(a.podcastTab.subs)
+				}
+			}
+
 			a.cloudSyncStatus = fmt.Sprintf("云同步完成 · %s", time.Now().Format("15:04:05"))
 		})
 	}()
@@ -503,26 +718,37 @@ func (a *app) pushSingleCloudProgress(mediaType, mediaID, title, cover, category
 	if watchedAt.IsZero() {
 		watchedAt = time.Now()
 	}
-	item := cloudProgressItem{
-		MediaType:   mediaType,
-		MediaID:     mediaID,
-		Title:       title,
-		Cover:       cover,
-		Category:    category,
-		Episode:     episode,
-		PositionSec: positionSec,
-		DeviceID:    a.cloudDeviceID,
-		UpdatedAt:   watchedAt.UnixMilli(),
+	seriesID := mediaID
+	epIdx := episode
+	epNum := episode + 1
+	if mediaType == "cinema" {
+		if !strings.HasPrefix(seriesID, "vod-") {
+			seriesID = "vod-" + seriesID
+		}
+		epNum = max(1, episode)
+		epIdx = max(0, epNum-1)
+	}
+	histItem := map[string]any{
+		"seriesId":      seriesID,
+		"title":         title,
+		"cover":         cover,
+		"episodeIndex":  epIdx,
+		"episodeNumber": epNum,
+		"positionMs":    int64(positionSec * 1000),
+		"updatedAt":     watchedAt.UnixMilli(),
 	}
 	go func() {
 		payload := map[string]any{
-			"identityId": id.Address,
-			"deviceId":   a.cloudDeviceID,
-			"items":      []cloudProgressItem{item},
+			"nodeAddress": id.Address,
+			"deviceId":    a.cloudDeviceID,
+			"history":     []any{histItem},
 		}
 		raw, _ := json.Marshal(payload)
+		req, _ := http.NewRequest("POST", a.cloudGatewayBaseURL()+"/api/v3/account/sync", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		signIdentityRequest(req, id, raw)
 		client := &http.Client{Timeout: 6 * time.Second}
-		resp, err := client.Post(a.cloudGatewayBaseURL()+"/api/v1/user/progress/sync", "application/json", bytes.NewReader(raw))
+		resp, err := client.Do(req)
 		if err == nil {
 			resp.Body.Close()
 		}
