@@ -715,13 +715,14 @@ func (a *app) syncCloudProgressAsync() {
 				}
 				if !a.liked[tid] {
 					a.liked[tid] = true
-					a.favoriteTracks = append(a.favoriteTracks, netease.Track{
+					newTr := netease.Track{
 						ID:       tid,
 						Name:     mf.Title,
 						Artists:  []netease.Artist{{Name: mf.Artist}},
 						Album:    netease.Album{Name: mf.Album, PicURL: mf.Cover},
 						Duration: mf.DurationMs,
-					})
+					}
+					a.favoriteTracks = dedupFavoriteTracks(append(a.favoriteTracks, newTr))
 					musicChanged = true
 				}
 			}

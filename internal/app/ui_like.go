@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -48,6 +49,32 @@ func favoritesFilePath() string {
 	return filepath.Join(dir, "favorite_tracks.json")
 }
 
+func dedupFavoriteTracks(tracks []netease.Track) []netease.Track {
+	if len(tracks) <= 1 {
+		return tracks
+	}
+	seenID := make(map[int64]bool, len(tracks))
+	seenKey := make(map[string]bool, len(tracks))
+	out := make([]netease.Track, 0, len(tracks))
+	for _, tr := range tracks {
+		if tr.ID > 0 && seenID[tr.ID] {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(tr.Name)) + "|" + strings.ToLower(strings.TrimSpace(tr.ArtistNames()))
+		if key != "|" && seenKey[key] {
+			continue
+		}
+		if tr.ID > 0 {
+			seenID[tr.ID] = true
+		}
+		if key != "|" {
+			seenKey[key] = true
+		}
+		out = append(out, tr)
+	}
+	return out
+}
+
 func (a *app) loadFavorites() {
 	path := favoritesFilePath()
 	if path == "" {
@@ -59,12 +86,16 @@ func (a *app) loadFavorites() {
 	}
 	var tracks []netease.Track
 	if err := json.Unmarshal(b, &tracks); err == nil && len(tracks) > 0 {
-		a.favoriteTracks = tracks
+		deduped := dedupFavoriteTracks(tracks)
+		a.favoriteTracks = deduped
 		if a.liked == nil {
 			a.liked = map[int64]bool{}
 		}
-		for _, tr := range tracks {
+		for _, tr := range deduped {
 			a.liked[tr.ID] = true
+		}
+		if len(deduped) != len(tracks) {
+			a.saveFavorites()
 		}
 	}
 }
@@ -74,6 +105,7 @@ func (a *app) saveFavorites() {
 	if path == "" {
 		return
 	}
+	a.favoriteTracks = dedupFavoriteTracks(a.favoriteTracks)
 	b, err := json.Marshal(a.favoriteTracks)
 	if err == nil {
 		os.MkdirAll(filepath.Dir(path), 0o700)
