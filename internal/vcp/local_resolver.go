@@ -593,6 +593,9 @@ func resolveTier1PreloadV5(ctx context.Context, client *http.Client, device *Cli
 	req.Header.Set("Content-Encoding", "gzip")
 	req.Header.Set("x-ss-stub", strings.ToUpper(hex.EncodeToString(md5Sum[:])))
 	for k, v := range signed.Headers {
+		if strings.EqualFold(k, "x-medusa") {
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	resp, err := client.Do(req)
@@ -673,7 +676,7 @@ func resolveTier1VideoTab(ctx context.Context, client *http.Client, device *Clie
 	req.Header.Set("Accept", "application/json; charset=utf-8")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
 	for k, v := range signed.Headers {
-		if strings.EqualFold(k, "x-ss-stub") || strings.EqualFold(k, "Content-Type") || strings.EqualFold(k, "Content-Encoding") {
+		if strings.EqualFold(k, "x-ss-stub") || strings.EqualFold(k, "Content-Type") || strings.EqualFold(k, "Content-Encoding") || strings.EqualFold(k, "x-medusa") {
 			continue
 		}
 		req.Header.Set(k, v)
@@ -780,6 +783,9 @@ func resolveTier2MultiVideoModel(ctx context.Context, client *http.Client, devic
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("x-ss-stub", md5Stub)
 		for k, v := range signed.Headers {
+			if strings.EqualFold(k, "x-medusa") {
+				continue
+			}
 			req.Header.Set(k, v)
 		}
 
