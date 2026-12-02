@@ -116,14 +116,6 @@ func parseVideoModelToStreamResult(modelMap map[string]interface{}, seriesID str
 			}
 		}
 
-		rawCodec := strings.ToLower(fmt.Sprint(v["codec_type"]))
-		normalizedCodec := "h264"
-		if strings.Contains(rawCodec, "265") || strings.Contains(rawCodec, "hevc") || strings.Contains(rawCodec, "bytevc1") {
-			normalizedCodec = "hevc"
-		} else if strings.Contains(rawCodec, "266") || strings.Contains(rawCodec, "bytevc2") {
-			normalizedCodec = "bytevc2"
-		}
-
 		spadeA := ""
 		rawKid := ""
 		if encInfo, ok := v["encrypt_info"].(map[string]interface{}); ok && encInfo != nil {
@@ -152,6 +144,7 @@ func parseVideoModelToStreamResult(modelMap map[string]interface{}, seriesID str
 
 		var width, height int
 		defStr := ""
+		rawCodec := ""
 		if vMeta, ok := v["video_meta"].(map[string]interface{}); ok && vMeta != nil {
 			if h, ok := vMeta["vheight"].(float64); ok {
 				height = int(h)
@@ -162,6 +155,20 @@ func parseVideoModelToStreamResult(modelMap map[string]interface{}, seriesID str
 			if d, ok := vMeta["definition"]; ok {
 				defStr = fmt.Sprint(d)
 			}
+			if ct, ok := vMeta["codec_type"]; ok && ct != nil {
+				rawCodec = strings.ToLower(fmt.Sprint(ct))
+			}
+		}
+		if rawCodec == "" {
+			if ct, ok := v["codec_type"]; ok && ct != nil {
+				rawCodec = strings.ToLower(fmt.Sprint(ct))
+			}
+		}
+		normalizedCodec := "h264"
+		if strings.Contains(rawCodec, "265") || strings.Contains(rawCodec, "hevc") || strings.Contains(rawCodec, "bytevc1") {
+			normalizedCodec = "hevc"
+		} else if strings.Contains(rawCodec, "266") || strings.Contains(rawCodec, "bytevc2") || strings.Contains(rawCodec, "vvc") {
+			normalizedCodec = "bytevc2"
 		}
 		if height <= 0 {
 			if h, ok := v["vheight"].(float64); ok {

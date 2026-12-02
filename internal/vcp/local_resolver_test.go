@@ -140,3 +140,32 @@ func TestEpisode128Resolution(t *testing.T) {
 	}
 	t.Logf("✅ Tier 4 Gateway standalone fallback verified for EP 128: streams=%d, keyHex=%s", len(sr4.Streams), sr4.ContentKeyHex)
 }
+
+func TestParseVideoModelFiltersBytevc2InVideoMeta(t *testing.T) {
+	model := map[string]interface{}{
+		"video_list": []interface{}{
+			map[string]interface{}{
+				"main_url": "https://cdn.example.com/1080_vvc.mp4",
+				"video_meta": map[string]interface{}{
+					"definition": "1080p",
+					"vwidth":     float64(1920),
+					"vheight":    float64(1080),
+					"codec_type": "bytevc2",
+				},
+			},
+			map[string]interface{}{
+				"main_url": "https://cdn.example.com/1080_hevc.mp4",
+				"video_meta": map[string]interface{}{
+					"definition": "1080p",
+					"vwidth":     float64(1920),
+					"vheight":    float64(1080),
+					"codec_type": "bytevc1",
+				},
+			},
+		},
+	}
+	sr := parseVideoModelToStreamResult(model, "123", 1)
+	if sr == nil || sr.Streams["1080P"] != "https://cdn.example.com/1080_hevc.mp4" || sr.Codecs["1080P"] != "hevc" {
+		t.Fatalf("expected bytevc2 to be filtered out in favor of hevc, got: %+v", sr)
+	}
+}
