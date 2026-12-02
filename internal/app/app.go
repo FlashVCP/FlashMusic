@@ -18,6 +18,7 @@ import (
 	"netease-music-mygo/internal/source"
 	"netease-music-mygo/internal/vcp"
 	"netease-music-mygo/internal/vcp/identity"
+	"rsc.io/qr"
 )
 
 type pageKind int
@@ -371,6 +372,8 @@ type app struct {
 		cloudModalTab       int
 		cloudShowMnemonic   bool
 		cloudShowSyncQR     bool
+		cloudSyncQRAddr     string
+		cloudSyncQRCode     *qr.Code
 		cloudImportInput    string
 		cloudImportErr      string
 		cloudSyncStatus     string

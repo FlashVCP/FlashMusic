@@ -694,13 +694,19 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 		ui.Text(c, a.cloudSyncStatus).FontSize(11.5).TextColor(p.muted)
 	}
 
-	// 二维码或助记词展开区 (互斥显示，保持紧凑优雅)
+	// 二维码或助记词展开区 (按地址缓存 QR 矩阵，防止每帧重算随机盐导致二维码持续闪动)
 	if a.cloudShowSyncQR && id != nil {
-		qrPayload, err := id.ExportCompactBase64("FlashVcpCardKey2026")
-		if err != nil || qrPayload == "" {
-			qrPayload = "FVCP-ID1:" + id.Mnemonic
+		if a.cloudSyncQRAddr != id.Address || a.cloudSyncQRCode == nil {
+			qrPayload, err := id.ExportCompactBase64("FlashVcpCardKey2026")
+			if err != nil || qrPayload == "" {
+				qrPayload = "FVCP-ID1:" + id.Mnemonic
+			}
+			if code, err := qr.Encode(qrPayload, qr.M); err == nil {
+				a.cloudSyncQRAddr = id.Address
+				a.cloudSyncQRCode = code
+			}
 		}
-		if code, err := qr.Encode(qrPayload, qr.M); err == nil {
+		if code := a.cloudSyncQRCode; code != nil {
 			ui.Column(c.Key("id-sync-qr-wrap")).FillWidth().Padding(14).Radius(12).Background(p.bg).Border(1, p.hairline).
 				AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Box(c).Size(148, 148).Radius(10).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Center().Children(func() {
