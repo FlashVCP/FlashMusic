@@ -169,3 +169,16 @@ func TestParseVideoModelFiltersBytevc2InVideoMeta(t *testing.T) {
 		t.Fatalf("expected bytevc2 to be filtered out in favor of hevc, got: %+v", sr)
 	}
 }
+
+func TestBytevc2DowngradeTo58032Ep7(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	sr, err := ResolveLocalDramaStreamWithFallback(ctx, 7704627943187696665, 7, "7704627950880050200")
+	if err != nil {
+		t.Fatalf("resolve failed: %v", err)
+	}
+	if !hasCompatibleCodec(sr) || sr.Codecs[sr.DefaultQuality] == "bytevc2" {
+		t.Fatalf("expected non-bytevc2 codec after 58032 downgrade, got codecs=%+v", sr.Codecs)
+	}
+	t.Logf("✅ Resolved ep 7: tier=%s defaultQ=%s codec=%s", sr.ResolvedTier, sr.DefaultQuality, sr.Codecs[sr.DefaultQuality])
+}

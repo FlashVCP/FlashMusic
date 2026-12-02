@@ -520,6 +520,10 @@ print(json.dumps({'code': 0, 'video_list': m.get('video_list', [])}))`
 }
 
 func buildV5DeviceParams(device *ClientDeviceIdentity) []v5KV {
+	return buildV5DeviceParamsWithVersion(device, officialAppVersionCode, officialAppVersionName)
+}
+
+func buildV5DeviceParamsWithVersion(device *ClientDeviceIdentity, versionCode, versionName string) []v5KV {
 	cdid := device.CDID
 	if cdid == "" {
 		cdid = randomUUIDv4()
@@ -527,10 +531,10 @@ func buildV5DeviceParams(device *ClientDeviceIdentity) []v5KV {
 	return []v5KV{
 		{K: "aid", V: "8662"},
 		{K: "app_name", V: "novelread"},
-		{K: "version_code", V: officialAppVersionCode},
-		{K: "version_name", V: officialAppVersionName},
-		{K: "update_version_code", V: officialAppVersionCode},
-		{K: "manifest_version_code", V: officialAppVersionCode},
+		{K: "version_code", V: versionCode},
+		{K: "version_name", V: versionName},
+		{K: "update_version_code", V: versionCode},
+		{K: "manifest_version_code", V: versionCode},
 		{K: "os", V: "android"},
 		{K: "ssmix", V: "a"},
 		{K: "channel", V: "update_64"},
@@ -660,9 +664,35 @@ func resolveTier1PreloadV5(ctx context.Context, client *http.Client, device *Cli
 	return sr, nil
 }
 
-// Tier 1B: 官方 7.4.5 video_tab 路由 (GET + 纯 Go V5 签名)
+func hasCompatibleCodec(sr *StreamResult) bool {
+	if sr == nil || len(sr.Codecs) == 0 {
+		return false
+	}
+	for _, c := range sr.Codecs {
+		if c != "" && c != "bytevc2" {
+			return true
+		}
+	}
+	return false
+}
+
+// Tier 1B: 官方 7.4.5 video_tab 路由 (GET + 纯 Go V5 签名，若全量仅返回 bytevc2/H.266 则自动降级 58032 取 hevc/h264)
 func resolveTier1VideoTab(ctx context.Context, client *http.Client, device *ClientDeviceIdentity, vid string, seriesID string, epNum int) (*StreamResult, error) {
-	params := append(buildV5DeviceParams(device),
+	sr, err := resolveTier1VideoTabWithVersion(ctx, client, device, vid, seriesID, epNum, officialAppVersionCode, officialAppVersionName)
+	if err == nil && sr != nil && hasCompatibleCodec(sr) {
+		return sr, nil
+	}
+	if sr != nil && !hasCompatibleCodec(sr) {
+		log.Printf("⚠️ [LocalLadder] video_tab 74532 only returned bytevc2 (H.266) for vid=%s, downgrading version_code=58032 for hevc/h264", vid)
+		if legacySR, legacyErr := resolveTier1VideoTabWithVersion(ctx, client, device, vid, seriesID, epNum, "58032", "5.8.0.32"); legacyErr == nil && legacySR != nil && hasCompatibleCodec(legacySR) {
+			return legacySR, nil
+		}
+	}
+	return sr, err
+}
+
+func resolveTier1VideoTabWithVersion(ctx context.Context, client *http.Client, device *ClientDeviceIdentity, vid string, seriesID string, epNum int, versionCode, versionName string) (*StreamResult, error) {
+	params := append(buildV5DeviceParamsWithVersion(device, versionCode, versionName),
 		v5KV{K: "video_id", V: vid},
 		v5KV{K: "video_id_type", V: "0"},
 		v5KV{K: "device_level", V: "1"},
