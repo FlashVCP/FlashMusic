@@ -251,7 +251,12 @@ func (a *app) acceptDramaProgress(raw string) bool {
 }
 
 func (a *app) flushDramaLibrary() {
+	wasDirty := a.dramaLibrary.dirty
 	if err := a.dramaLibrary.save(); err != nil {
 		log.Printf("FlashMusic: save theater library: %v", err)
+		return
+	}
+	if wasDirty {
+		a.scheduleCloudAutoSync()
 	}
 }

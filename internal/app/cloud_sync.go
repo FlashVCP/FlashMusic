@@ -220,6 +220,38 @@ func (a *app) bootstrapIdentityAndCloudSync() {
 	time.Sleep(1200 * time.Millisecond)
 	a.syncCloudProgressAsync()
 	a.startEngagementTicker()
+	a.startCloudAutoSyncTicker()
+}
+
+func (a *app) startCloudAutoSyncTicker() {
+	go func() {
+		ticker := time.NewTicker(3 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			a.post(func() {
+				if !a.cloudSyncBusy {
+					a.syncCloudProgressAsync()
+				}
+			})
+		}
+	}()
+}
+
+// scheduleCloudAutoSync debounces local progress/collection changes into a quiet background sync.
+func (a *app) scheduleCloudAutoSync() {
+	if a.cloudApplyingRemote {
+		return
+	}
+	if a.cloudAutoSyncTimer != nil {
+		a.cloudAutoSyncTimer.Stop()
+	}
+	a.cloudAutoSyncTimer = time.AfterFunc(3*time.Second, func() {
+		a.post(func() {
+			if !a.cloudSyncBusy {
+				a.syncCloudProgressAsync()
+			}
+		})
+	})
 }
 
 func (a *app) startEngagementTicker() {
@@ -323,6 +355,9 @@ func (a *app) fetchEngagementStatus() {
 }
 
 func (a *app) syncCloudProgressAsync() {
+	if a.cloudSyncBusy {
+		return
+	}
 	id := a.ensureLocalIdentityCard()
 	if id == nil {
 		return
@@ -649,7 +684,8 @@ func (a *app) syncCloudProgressAsync() {
 				}
 			}
 
-			a.cloudSyncStatus = fmt.Sprintf("云同步完成 · %s", time.Now().Format("15:04:05"))
+			a.cloudLastSyncAt = time.Now()
+			a.cloudSyncStatus = fmt.Sprintf("已自动同步 · %s", a.cloudLastSyncAt.Format("15:04:05"))
 		})
 	}()
 }
@@ -658,6 +694,8 @@ func (a *app) mergeCloudProgressItems(items []cloudProgressItem) {
 	if len(items) == 0 {
 		return
 	}
+	a.cloudApplyingRemote = true
+	defer func() { a.cloudApplyingRemote = false }()
 	a.ensureCinema()
 	if a.dramaLibrary.records == nil {
 		a.dramaLibrary.records = make(map[string]*dramaLibraryRecord)
@@ -918,14 +956,14 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 					a.cloudSyncStatus = "已复制身份卡地址"
 				}
 
-				syncLabel := "立即云同步"
+				syncLabel := "✓ 已自动同步"
 				if a.cloudSyncBusy {
 					syncLabel = "同步中..."
 				}
-				syncBtn := ui.ButtonBase(c.Key("id-sync-now")).Height(28).PaddingX(12).Radius(7).
-					Background(ui.Hex("#10b981")).Center().FocusRing(false)
+				syncBtn := ui.ButtonBase(c.Key("id-sync-now")).Height(28).PaddingX(10).Radius(7).
+					Background(p.card).Border(1, p.hairline).Center().FocusRing(false)
 				syncBtn.Children(func() {
-					ui.Text(c, syncLabel).FontSize(11.5).FontWeight(600).TextColor(ui.Hex("#ffffff"))
+					ui.Text(c, syncLabel).FontSize(11.5).FontWeight(500).TextColor(badgeTextColor)
 				})
 				if syncBtn.Clicked() && !a.cloudSyncBusy {
 					a.syncCloudProgressAsync()

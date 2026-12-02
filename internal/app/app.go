@@ -383,6 +383,9 @@ type app struct {
 		cloudImportErr      string
 		cloudSyncStatus     string
 		cloudSyncBusy       bool
+		cloudLastSyncAt     time.Time
+		cloudAutoSyncTimer  *time.Timer
+		cloudApplyingRemote bool
 		engagementAccSec    int
 		engagementLastMedia string
 		engagementLastCat   string

@@ -113,6 +113,9 @@ func (a *app) sidebarUserHeader(c *ui.Context) {
 		})
 		if cardBtn.Clicked() {
 			a.cloudIdentityOpen = true
+			if !a.cloudSyncBusy && time.Since(a.cloudLastSyncAt) > 30*time.Second {
+				a.syncCloudProgressAsync()
+			}
 			if a.cloudEngagement.TargetSeconds == 0 {
 				go a.fetchEngagementStatus()
 			}

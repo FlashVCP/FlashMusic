@@ -67,10 +67,11 @@ type cinemaState struct {
 	failed       map[int]bool
 	status       string
 
-	progressPath string
-	records      map[string]cinemaResume
-	dirty        bool
-	lastSave     time.Time
+	progressPath    string
+	records         map[string]cinemaResume
+	dirty           bool
+	lastSave        time.Time
+	onProgressSaved func()
 }
 
 func cinemaScope(endpoint string) string {
@@ -109,6 +110,9 @@ func saveCinemaJSON(path string, src any) error {
 
 func (a *app) ensureCinema() {
 	s := &a.cinema
+	if s.onProgressSaved == nil {
+		s.onProgressSaved = a.scheduleCloudAutoSync
+	}
 	endpoint := vcp.GetStationEndpoint()
 	if s.endpoint == endpoint {
 		return
@@ -689,6 +693,9 @@ func (s *cinemaState) flushProgress() {
 		return
 	}
 	s.dirty, s.lastSave = false, time.Now()
+	if s.onProgressSaved != nil {
+		s.onProgressSaved()
+	}
 }
 
 func (s *cinemaState) canSnapshotProgress() bool {
