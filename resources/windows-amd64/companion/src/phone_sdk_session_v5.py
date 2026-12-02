@@ -75,30 +75,42 @@ def send_prepared(request, *, client_factory=None):
     if (parts.scheme, parts.netloc, parts.path) not in (
         ('https','mssdk.zijieapi.com','/sdi/get_token'),
         ('https','api5-normal-sinfonlineb.fqnovel.com','/novel/player/multi_video_model/player/v1'),
-        ('https','api5-normal-sinfonlineb.fqnovel.com','/reading/bookapi/video_tab/multi_video_model/v1/')):
+        ('https','reading.snssdk.com','/reading/bookapi/video_tab/multi_video_model/v1/'),
+        ('https','api5-normal-sinfonlineb.fqnovel.com','/reading/bookapi/video_tab/multi_video_model/v1/'),
+        ('https','api5-normal-sinfonlinea.fqnovel.com','/reading/bookapi/video_tab/multi_video_model/v1/')):
         raise SdkSessionError('invalid-sdk-request-route')
     if any(k.lower() in ('authorization','x-tt-token','x-tt-passport-csrf-token') for k in request.headers):
         raise SdkSessionError('account-auth-on-sdk-route')
     is_video_tab = parts.path.startswith('/reading/bookapi/video_tab/')
     method = 'GET' if is_video_tab else 'POST'
-    req_headers = {k: v for k, v in request.headers.items() if not (is_video_tab and k.lower() in ('x-medusa', 'x-ss-stub', 'content-type', 'content-encoding'))}
     req_data = None if is_video_tab else request.body
-    with (client_factory or requests.Session)() as client:
-        client.trust_env=False; client.auth=None; client.cookies.clear(); client.headers.clear()
-        wire=client.prepare_request(requests.Request(method,request.url,headers=req_headers,data=req_data))
-        if wire.url!=request.url or (not is_video_tab and wire.body!=request.body) or client.get_adapter(wire.url).max_retries.total!=0:
-            raise SdkSessionError('sdk-request-encoding-changed')
-        started=time.monotonic()
-        with client.send(wire,timeout=(8,20),verify=True,allow_redirects=False,stream=True) as response:
-            if response.status_code!=200: raise SdkSessionError('sdk-request-http-rejected')
-            limit=131072 if parts.path=='/sdi/get_token' else 2*1024*1024
-            data=bytearray()
-            for chunk in response.iter_content(32768):
-                if len(data)+len(chunk)>limit or time.monotonic()-started>45:
-                    raise SdkSessionError('sdk-response-limit')
-                data.extend(chunk)
-        if not data: raise SdkSessionError('sdk-response-empty')
-        return bytes(data)
+    medusa_modes = (False, True) if is_video_tab else (True,)
+    last_error = None
+    for include_medusa in medusa_modes:
+        skip = {'x-ss-stub', 'content-type', 'content-encoding'} if is_video_tab else set()
+        if not include_medusa:
+            skip.add('x-medusa')
+        req_headers = {k: v for k, v in request.headers.items() if k.lower() not in skip}
+        with (client_factory or requests.Session)() as client:
+            client.trust_env=False; client.auth=None; client.cookies.clear(); client.headers.clear()
+            wire=client.prepare_request(requests.Request(method,request.url,headers=req_headers,data=req_data))
+            if wire.url!=request.url or (not is_video_tab and wire.body!=request.body) or client.get_adapter(wire.url).max_retries.total!=0:
+                raise SdkSessionError('sdk-request-encoding-changed')
+            started=time.monotonic()
+            with client.send(wire,timeout=(8,20),verify=True,allow_redirects=False,stream=True) as response:
+                if response.status_code!=200:
+                    last_error = SdkSessionError('sdk-request-http-rejected')
+                    continue
+                limit=131072 if parts.path=='/sdi/get_token' else 2*1024*1024
+                data=bytearray()
+                for chunk in response.iter_content(32768):
+                    if len(data)+len(chunk)>limit or time.monotonic()-started>45:
+                        raise SdkSessionError('sdk-response-limit')
+                    data.extend(chunk)
+            if data:
+                return bytes(data)
+            last_error = SdkSessionError('sdk-response-empty')
+    raise (last_error or SdkSessionError('sdk-response-empty'))
 
 
 class SessionStore:

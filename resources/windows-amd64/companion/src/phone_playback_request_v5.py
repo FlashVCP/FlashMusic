@@ -64,7 +64,7 @@ def prepare_playback_v5(context, video, milliseconds, *, token, previous_ladon, 
     return request
 
 
-def prepare_video_tab_v5(context, video, milliseconds, *, token, previous_ladon, materials, image, core):
+def prepare_video_tab_v5(context, video, milliseconds, *, token, previous_ladon, materials, image, core, origin='https://' + HOST):
     params, cookies = _validated_v5_params(context, video, milliseconds)
     names = ('device_platform os ssmix _rticket cdid channel aid app_name version_code version_name '
              'manifest_version_code update_version_code resolution dpi device_type device_brand '
@@ -80,7 +80,7 @@ def prepare_video_tab_v5(context, video, milliseconds, *, token, previous_ladon,
     query = urlencode(pairs, quote_via=quote, safe='*').encode('ascii')
     request = sign_prepared_v5(params, cookies, query, b'', milliseconds, token=token,
         previous_ladon=previous_ladon, materials=materials, image=image, core=core,
-        origin='https://' + HOST, path=TAB_PATH)
+        origin=origin, path=TAB_PATH)
     request.headers.update({'Accept': 'application/json; charset=utf-8',
         'X-TT-Store-Region': cookies.get('store-region') or 'cn', 'X-TT-Store-Region-Src': 'did',
         'X-SS-REQ-TICKET': str(milliseconds)})

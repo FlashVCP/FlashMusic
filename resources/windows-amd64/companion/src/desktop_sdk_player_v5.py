@@ -62,7 +62,7 @@ class Reader:
         self.binding=binding
         return context
 
-    def _prepare(self, video, context):
+    def _prepare(self, video, context, *, origin='https://reading.snssdk.com'):
         from phone_sdk_assets_v5 import load_assets, SdkAssetsError
         from requests import RequestException
         from phone_sdk_materials_v5 import decode_app_config,read_sdk_image
@@ -89,7 +89,7 @@ class Reader:
             self.session=store.ensure(context,self.assets,core=self._core,allow_exchange=self.allow_initialize)
             self.ladon=self.session['ladon']
         request=prepare_video_tab_v5(context,video,int(time.time()*1000),token=self.session['token'],
-            previous_ladon=self.ladon,materials=materials,image=image,core=self._core)
+            previous_ladon=self.ladon,materials=materials,image=image,core=self._core,origin=origin)
         self.ladon=request.next_ladon
         return request
 
@@ -127,14 +127,23 @@ class Reader:
                 self.stats['cacheHits']+=1;self._save_diagnostic();return copy.deepcopy(cached[1])
             if self.cooldowns.get(video,0)>time.monotonic():raise SpareError('v5-read-cooldown')
             try:
-                request=self._prepare(video,context)
-                self.stats.update(state='request-in-flight',attempts=self.stats['attempts']+1);self._save_diagnostic()
-                data=(self.sender or send_prepared)(request)
-                value=json.loads(data)
-                if value.get('code')!=0:raise SpareError('service-rejected')
-                vdata = value['data'].get('video_model_data', value['data'])
-                model=parse_video_model({'code':0,'data':vdata[video]})
-                model=recover_model(model,agent=request.headers['User-Agent'])
+                last_err = None
+                model = None
+                for origin in ('https://reading.snssdk.com', 'https://api5-normal-sinfonlineb.fqnovel.com', 'https://api5-normal-sinfonlinea.fqnovel.com'):
+                    try:
+                        request=self._prepare(video,context,origin=origin)
+                        self.stats.update(state='request-in-flight',attempts=self.stats['attempts']+1);self._save_diagnostic()
+                        data=(self.sender or send_prepared)(request)
+                        value=json.loads(data)
+                        if value.get('code')!=0:raise SpareError('service-rejected')
+                        vdata = value['data'].get('video_model_data', value['data'])
+                        model=parse_video_model({'code':0,'data':vdata[video]})
+                        model=recover_model(model,agent=request.headers['User-Agent'])
+                        break
+                    except Exception as origin_err:
+                        last_err = origin_err
+                if model is None:
+                    raise (last_err or SpareError('v5-model-unavailable'))
                 self.models[video]=(time.monotonic()+lifetime(model,time.time()),copy.deepcopy(model))
                 self.models.move_to_end(video)
                 while len(self.models)>8:self.models.popitem(last=False)
