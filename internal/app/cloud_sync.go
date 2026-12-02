@@ -885,14 +885,18 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 }
 
 func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Identity) {
-	// 深色质感数字身份卡主卡面
+	// 自适应主题的数字身份卡主卡面（与弹窗浅色/深色主题统一协调）
+	badgeTextColor := ui.Hex("#059669")
+	if p.dark {
+		badgeTextColor = ui.Hex("#34d399")
+	}
 	ui.Column(c.Key("id-hero-card")).FillWidth().Padding(18, 20, 18, 20).Radius(14).Gap(12).
-		Background(ui.Hex("#111827")).Border(1, ui.Hex("#1f2937")).Children(func() {
+		Background(p.bg).Border(1, p.hairline).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "FLASHVCP IDENTITY").FontSize(11).FontWeight(600).TextColor(ui.Hex("#9ca3af"))
+			ui.Text(c, "FLASHVCP IDENTITY").FontSize(11).FontWeight(600).TextColor(p.muted)
 			ui.Spacer(c)
-			ui.Box(c).Padding(2, 8, 2, 8).Radius(999).Background(ui.Hex("#10b981").Alpha(0.18)).Children(func() {
-				ui.Text(c, "● 已加密激活").FontSize(11).FontWeight(500).TextColor(ui.Hex("#34d399"))
+			ui.Box(c).Padding(2, 8, 2, 8).Radius(999).Background(ui.Hex("#10b981").Alpha(0.12)).Children(func() {
+				ui.Text(c, "● 已加密激活").FontSize(11).FontWeight(600).TextColor(badgeTextColor)
 			})
 		})
 
@@ -900,14 +904,14 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 		if id != nil {
 			addr = id.Address
 		}
-		ui.Text(c, addr).FontSize(13).FontWeight(500).TextColor(ui.Hex("#f9fafb"))
+		ui.Text(c, addr).FontSize(13).FontWeight(600).TextColor(p.text)
 
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if id != nil {
 				copyBtn := ui.ButtonBase(c.Key("id-copy-addr")).Height(28).PaddingX(10).Radius(7).
-					Background(ui.RGBA(255, 255, 255, 0.10)).Center().FocusRing(false)
+					Background(p.card).Border(1, p.hairline).Center().FocusRing(false)
 				copyBtn.Children(func() {
-					ui.Text(c, "复制地址").FontSize(11.5).FontWeight(500).TextColor(ui.Hex("#f3f4f6"))
+					ui.Text(c, "复制地址").FontSize(11.5).FontWeight(500).TextColor(p.text)
 				})
 				if copyBtn.Clicked() {
 					_ = copyText(id.Address)
@@ -934,9 +938,9 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 					qrLabel = "收起码"
 				}
 				qrBtn := ui.ButtonBase(c.Key("id-toggle-sync-qr")).Height(28).PaddingX(10).Radius(7).
-					Background(ui.RGBA(255, 255, 255, 0.08)).Center().FocusRing(false)
+					Background(p.card).Border(1, p.hairline).Center().FocusRing(false)
 				qrBtn.Children(func() {
-					ui.Text(c, qrLabel).FontSize(11.5).TextColor(ui.Hex("#d1d5db"))
+					ui.Text(c, qrLabel).FontSize(11.5).FontWeight(500).TextColor(p.text)
 				})
 				if qrBtn.Clicked() {
 					a.cloudShowSyncQR = !a.cloudShowSyncQR
@@ -950,9 +954,9 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 					mnLabel = "隐藏"
 				}
 				mnBtn := ui.ButtonBase(c.Key("id-toggle-mnemonic")).Height(28).PaddingX(10).Radius(7).
-					Background(ui.RGBA(255, 255, 255, 0.08)).Center().FocusRing(false)
+					Background(p.card).Border(1, p.hairline).Center().FocusRing(false)
 				mnBtn.Children(func() {
-					ui.Text(c, mnLabel).FontSize(11.5).TextColor(ui.Hex("#d1d5db"))
+					ui.Text(c, mnLabel).FontSize(11.5).FontWeight(500).TextColor(p.text)
 				})
 				if mnBtn.Clicked() {
 					a.cloudShowMnemonic = !a.cloudShowMnemonic
