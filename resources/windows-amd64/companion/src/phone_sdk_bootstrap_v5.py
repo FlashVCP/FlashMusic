@@ -150,7 +150,8 @@ def sign_prepared_v5(params, cookies, query, body, milliseconds, *, materials, i
         raise ValueError('own-sdk-session-required')
     if (origin, path, bootstrap) not in (
             (ORIGIN, PATH, True),
-            ('https://api5-normal-sinfonlineb.fqnovel.com', '/novel/player/multi_video_model/player/v1', False)):
+            ('https://api5-normal-sinfonlineb.fqnovel.com', '/novel/player/multi_video_model/player/v1', False),
+            ('https://api5-normal-sinfonlineb.fqnovel.com', '/reading/bookapi/video_tab/multi_video_model/v1/', False)):
         raise ValueError('unsupported-v5-experiment-route')
     seconds = milliseconds // 1000
     proof = digest_v5(query, body, seconds, core=core)

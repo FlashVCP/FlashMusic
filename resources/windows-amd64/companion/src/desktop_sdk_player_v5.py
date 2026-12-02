@@ -67,7 +67,7 @@ class Reader:
         from requests import RequestException
         from phone_sdk_materials_v5 import decode_app_config,read_sdk_image
         from phone_sdk_session_v5 import SessionStore,send_prepared
-        from phone_playback_request_v5 import prepare_playback_v5
+        from phone_playback_request_v5 import prepare_playback_v5, prepare_video_tab_v5
         if self.assets is None:
             try:
                 self.assets=load_assets(self.root/'playback-sdk'/'74332',allow_download=self.allow_initialize)
@@ -88,7 +88,7 @@ class Reader:
             store=SessionStore(self.root,sender=sdk_send)
             self.session=store.ensure(context,self.assets,core=self._core,allow_exchange=self.allow_initialize)
             self.ladon=self.session['ladon']
-        request=prepare_playback_v5(context,video,int(time.time()*1000),token=self.session['token'],
+        request=prepare_video_tab_v5(context,video,int(time.time()*1000),token=self.session['token'],
             previous_ladon=self.ladon,materials=materials,image=image,core=self._core)
         self.ladon=request.next_ladon
         return request
@@ -132,7 +132,8 @@ class Reader:
                 data=(self.sender or send_prepared)(request)
                 value=json.loads(data)
                 if value.get('code')!=0:raise SpareError('service-rejected')
-                model=parse_video_model({'code':0,'data':value['data'][video]})
+                vdata = value['data'].get('video_model_data', value['data'])
+                model=parse_video_model({'code':0,'data':vdata[video]})
                 model=recover_model(model,agent=request.headers['User-Agent'])
                 self.models[video]=(time.monotonic()+lifetime(model,time.time()),copy.deepcopy(model))
                 self.models.move_to_end(video)

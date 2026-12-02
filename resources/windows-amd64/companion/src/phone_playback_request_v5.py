@@ -11,9 +11,10 @@ from phone_sdk_bootstrap_v5 import sign_prepared_v5
 
 HOST = 'api5-normal-sinfonlineb.fqnovel.com'
 PATH = '/novel/player/multi_video_model/player/v1'
+TAB_PATH = '/reading/bookapi/video_tab/multi_video_model/v1/'
 
 
-def prepare_playback_v5(context, video, milliseconds, *, token, previous_ladon, materials, image, core):
+def _validated_v5_params(context, video, milliseconds):
     if not isinstance(context, dict) or not isinstance(context.get('params'), dict):
         raise ValueError('invalid-playback-context')
     cookies = context.get('cookies', {})
@@ -36,6 +37,11 @@ def prepare_playback_v5(context, video, milliseconds, *, token, previous_ladon, 
     params.update(version_code='74332', version_name='7.4.3.32', update_version_code='74332',
                   manifest_version_code='74332', device_platform='android', os='android',
                   _rticket=str(milliseconds))
+    return params, cookies
+
+
+def prepare_playback_v5(context, video, milliseconds, *, token, previous_ladon, materials, image, core):
+    params, cookies = _validated_v5_params(context, video, milliseconds)
     names = ('device_platform os ssmix _rticket cdid channel aid app_name version_code version_name '
              'manifest_version_code update_version_code resolution dpi device_type device_brand '
              'language os_api os_version ac host_abi dragon_device_type pv_player compliance_status '
@@ -53,6 +59,29 @@ def prepare_playback_v5(context, video, milliseconds, *, token, previous_ladon, 
         origin='https://' + HOST, path=PATH)
     request.headers.update({'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip',
         'Accept': 'application/json', 'X-Reading-Request': f'{milliseconds}-{100000000 + secrets.randbelow(900000000)}',
+        'X-TT-Store-Region': cookies.get('store-region') or 'cn', 'X-TT-Store-Region-Src': 'did',
+        'X-SS-REQ-TICKET': str(milliseconds)})
+    return request
+
+
+def prepare_video_tab_v5(context, video, milliseconds, *, token, previous_ladon, materials, image, core):
+    params, cookies = _validated_v5_params(context, video, milliseconds)
+    names = ('device_platform os ssmix _rticket cdid channel aid app_name version_code version_name '
+             'manifest_version_code update_version_code resolution dpi device_type device_brand '
+             'language os_api os_version ac host_abi dragon_device_type pv_player compliance_status '
+             'need_personal_recommend player_so_load is_android_pad_screen rom_version device_id iid klink_egdi').split()
+    pairs = [(name, params[name]) for name in names if params.get(name)]
+    pairs.extend([
+        ('video_id', video), ('video_id_type', '0'), ('device_level', '1'),
+        ('need_all_video_definition', '1'), ('need_mp4_align', '0'),
+        ('use_os_player', '0'), ('video_platform', '1024'),
+        ('source', '0'), ('from_video_id', ''),
+    ])
+    query = urlencode(pairs, quote_via=quote, safe='*').encode('ascii')
+    request = sign_prepared_v5(params, cookies, query, b'', milliseconds, token=token,
+        previous_ladon=previous_ladon, materials=materials, image=image, core=core,
+        origin='https://' + HOST, path=TAB_PATH)
+    request.headers.update({'Accept': 'application/json; charset=utf-8',
         'X-TT-Store-Region': cookies.get('store-region') or 'cn', 'X-TT-Store-Region-Src': 'did',
         'X-SS-REQ-TICKET': str(milliseconds)})
     return request

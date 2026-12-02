@@ -74,14 +74,19 @@ def send_prepared(request, *, client_factory=None):
     parts = urlsplit(request.url)
     if (parts.scheme, parts.netloc, parts.path) not in (
         ('https','mssdk.zijieapi.com','/sdi/get_token'),
-        ('https','api5-normal-sinfonlineb.fqnovel.com','/novel/player/multi_video_model/player/v1')):
+        ('https','api5-normal-sinfonlineb.fqnovel.com','/novel/player/multi_video_model/player/v1'),
+        ('https','api5-normal-sinfonlineb.fqnovel.com','/reading/bookapi/video_tab/multi_video_model/v1/')):
         raise SdkSessionError('invalid-sdk-request-route')
     if any(k.lower() in ('authorization','x-tt-token','x-tt-passport-csrf-token') for k in request.headers):
         raise SdkSessionError('account-auth-on-sdk-route')
+    is_video_tab = parts.path.startswith('/reading/bookapi/video_tab/')
+    method = 'GET' if is_video_tab else 'POST'
+    req_headers = {k: v for k, v in request.headers.items() if not (is_video_tab and k.lower() in ('x-medusa', 'x-ss-stub', 'content-type', 'content-encoding'))}
+    req_data = None if is_video_tab else request.body
     with (client_factory or requests.Session)() as client:
         client.trust_env=False; client.auth=None; client.cookies.clear(); client.headers.clear()
-        wire=client.prepare_request(requests.Request('POST',request.url,headers=request.headers,data=request.body))
-        if wire.url!=request.url or wire.body!=request.body or client.get_adapter(wire.url).max_retries.total!=0:
+        wire=client.prepare_request(requests.Request(method,request.url,headers=req_headers,data=req_data))
+        if wire.url!=request.url or (not is_video_tab and wire.body!=request.body) or client.get_adapter(wire.url).max_retries.total!=0:
             raise SdkSessionError('sdk-request-encoding-changed')
         started=time.monotonic()
         with client.send(wire,timeout=(8,20),verify=True,allow_redirects=False,stream=True) as response:
