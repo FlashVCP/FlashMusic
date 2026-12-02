@@ -1224,6 +1224,15 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 						a.cloudShowSyncQR = false
 					}
 				}
+
+				saveCardBtn := ui.ButtonBase(c.Key("id-save-card-png")).Height(28).PaddingX(10).Radius(7).
+					Background(p.card).Border(1, p.hairline).Center().FocusRing(false)
+				saveCardBtn.Children(func() {
+					ui.Text(c, "另存身份卡").FontSize(11.5).FontWeight(500).TextColor(p.text)
+				})
+				if saveCardBtn.Clicked() {
+					a.saveCloudIdentityCardAs(id)
+				}
 			}
 		})
 	})
@@ -1703,6 +1712,41 @@ func (a *app) fetchEntitlementStatus() {
 			a.redraw()
 		})
 	}
+}
+
+func (a *app) saveCloudIdentityCardAs(id *identity.Identity) {
+	if id == nil {
+		a.cloudSyncStatus = "当前尚无可用身份卡"
+		return
+	}
+	prefix := id.Address
+	if len(prefix) > 10 {
+		prefix = prefix[:10]
+	}
+	home, _ := os.UserHomeDir()
+	defaultTarget := filepath.Join(home, "Desktop", fmt.Sprintf("FlashMusic_Identity_%s.png", prefix))
+	targetPath, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Title:       "另存统一加密身份卡",
+		DefaultPath: defaultTarget,
+		ButtonLabel: "另存为",
+		Filters: []mygo.FileFilter{
+			{Name: "PNG 图像", Extensions: []string{"png"}},
+		},
+	})
+	if err != nil || targetPath == "" {
+		return
+	}
+	cardPng, err := identity.RenderIdentityCard(id, identityCardCompactPassword)
+	if err != nil {
+		a.cloudSyncStatus = "生成身份卡图片失败: " + err.Error()
+		return
+	}
+	if err := os.WriteFile(targetPath, cardPng, 0644); err != nil {
+		a.cloudSyncStatus = "保存身份卡图片失败: " + err.Error()
+		return
+	}
+	a.cloudSyncStatus = "身份卡已另存至: " + targetPath
+	a.toast = "主权身份卡已另存为 PNG 图片"
 }
 
 func (a *app) applyImportedIdentity(imported *identity.Identity, statusMsg string) {
