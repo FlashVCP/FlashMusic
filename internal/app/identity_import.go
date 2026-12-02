@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"image"
@@ -20,8 +21,24 @@ import (
 
 const identityCardCompactPassword = "FlashVcpCardKey2026"
 
+var errProtectedCardNeedsPassword = errors.New("该身份卡已设置保护口令，请输入口令解密")
+
+func isCompactCardBase64(s string) bool {
+	s = strings.TrimSpace(s)
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if raw, err := enc.DecodeString(s); err == nil && len(raw) == 77 && raw[0] == 0x02 {
+			return true
+		}
+	}
+	return false
+}
+
 // parseIdentityPayload 解析 77 字节压缩身份卡 Base64、FVCP-ID1:、JSON/URL 载荷、12 词助记词或 64 位 Hex 私钥。
 func parseIdentityPayload(input string) (*identity.Identity, error) {
+	return parseIdentityPayloadWithPassword(input, "")
+}
+
+func parseIdentityPayloadWithPassword(input, password string) (*identity.Identity, error) {
 	clean := strings.TrimSpace(input)
 	if clean == "" {
 		return nil, errors.New("内容为空")
@@ -33,8 +50,10 @@ func parseIdentityPayload(input string) (*identity.Identity, error) {
 		if json.Unmarshal([]byte(clean), &obj) == nil {
 			for _, key := range []string{"compactCard", "card", "payload", "mnemonic", "privateKey", "privKey"} {
 				if v, ok := obj[key].(string); ok && strings.TrimSpace(v) != "" {
-					if imp, err := parseIdentityPayload(v); err == nil && imp != nil {
+					if imp, err := parseIdentityPayloadWithPassword(v, password); err == nil && imp != nil {
 						return imp, nil
+					} else if errors.Is(err, errProtectedCardNeedsPassword) {
+						return nil, err
 					}
 				}
 			}
@@ -52,16 +71,30 @@ func parseIdentityPayload(input string) (*identity.Identity, error) {
 		if u, err := url.Parse(clean); err == nil {
 			for _, key := range []string{"card", "compactCard", "payload", "mnemonic", "id"} {
 				if v := strings.TrimSpace(u.Query().Get(key)); v != "" {
-					if imp, err := parseIdentityPayload(v); err == nil && imp != nil {
+					if imp, err := parseIdentityPayloadWithPassword(v, password); err == nil && imp != nil {
 						return imp, nil
+					} else if errors.Is(err, errProtectedCardNeedsPassword) {
+						return nil, err
 					}
 				}
 			}
 		}
 	}
 
+	pass := strings.TrimSpace(password)
+	if pass != "" {
+		if imp, err := identity.ImportFromCompactBase64(clean, pass); err == nil && imp != nil {
+			return imp, nil
+		}
+	}
 	if imp, err := identity.ImportFromCompactBase64(clean, identityCardCompactPassword); err == nil && imp != nil {
 		return imp, nil
+	}
+	if isCompactCardBase64(clean) {
+		if pass != "" {
+			return nil, errors.New("保护口令错误，请重试")
+		}
+		return nil, errProtectedCardNeedsPassword
 	}
 	if len(strings.Fields(clean)) == 1 {
 		return identity.ImportFromPrivateKeyHex(clean)
@@ -72,9 +105,15 @@ func parseIdentityPayload(input string) (*identity.Identity, error) {
 // importIdentityFromImageBytes 支持两类图片：
 // 1) 身份卡 PNG（内嵌 tEXt 水印）；2) 任意包含身份二维码的截图/卡片图/照片。
 func importIdentityFromImageBytes(raw []byte) (*identity.Identity, error) {
+	return importIdentityFromImageBytesWithPassword(raw, "")
+}
+
+func importIdentityFromImageBytesWithPassword(raw []byte, password string) (*identity.Identity, error) {
 	if payload, err := identity.ParseIdentityCard(raw); err == nil && payload != "" {
-		if imp, impErr := identity.ImportFromCompactBase64(payload, identityCardCompactPassword); impErr == nil && imp != nil {
+		if imp, impErr := parseIdentityPayloadWithPassword(payload, password); impErr == nil && imp != nil {
 			return imp, nil
+		} else if errors.Is(impErr, errProtectedCardNeedsPassword) {
+			return nil, impErr
 		}
 	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
@@ -86,8 +125,11 @@ func importIdentityFromImageBytes(raw []byte) (*identity.Identity, error) {
 	if err != nil {
 		return nil, errors.New("未在图片中识别到二维码")
 	}
-	imp, err := parseIdentityPayload(text)
+	imp, err := parseIdentityPayloadWithPassword(text, password)
 	if err != nil {
+		if errors.Is(err, errProtectedCardNeedsPassword) || strings.Contains(err.Error(), "保护口令错误") {
+			return nil, err
+		}
 		return nil, errors.New("不是有效的 FlashVCP 身份二维码")
 	}
 	return imp, nil

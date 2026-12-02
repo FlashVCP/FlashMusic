@@ -373,8 +373,13 @@ type app struct {
 		cloudShowMnemonic   bool
 		cloudShowSyncQR     bool
 		cloudSyncQRAddr     string
+		cloudSyncQRPass     string
 		cloudSyncQRCode     *qr.Code
+		cloudExportPass     string
 		cloudImportInput    string
+		cloudImportPass     string
+		cloudImportNeedsPass bool
+		cloudImportPendingRaw []byte
 		cloudImportErr      string
 		cloudSyncStatus     string
 		cloudSyncBusy       bool

@@ -968,21 +968,36 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 		ui.Text(c, a.cloudSyncStatus).FontSize(11.5).TextColor(p.muted)
 	}
 
-	// 二维码或助记词展开区 (按地址缓存 QR 矩阵，防止每帧重算随机盐导致二维码持续闪动)
+	// 二维码或助记词展开区 (按地址与口令缓存 QR 矩阵，防止每帧重算随机盐导致二维码持续闪动)
 	if a.cloudShowSyncQR && id != nil {
-		if a.cloudSyncQRAddr != id.Address || a.cloudSyncQRCode == nil {
-			qrPayload, err := id.ExportCompactBase64("FlashVcpCardKey2026")
+		exportPass := strings.TrimSpace(a.cloudExportPass)
+		if exportPass == "" {
+			exportPass = identityCardCompactPassword
+		}
+		if a.cloudSyncQRAddr != id.Address || a.cloudSyncQRPass != exportPass || a.cloudSyncQRCode == nil {
+			qrPayload, err := id.ExportCompactBase64(exportPass)
 			if err != nil || qrPayload == "" {
 				qrPayload = "FVCP-ID1:" + id.Mnemonic
 			}
 			if code, err := qr.Encode(qrPayload, qr.M); err == nil {
 				a.cloudSyncQRAddr = id.Address
+				a.cloudSyncQRPass = exportPass
 				a.cloudSyncQRCode = code
 			}
 		}
 		if code := a.cloudSyncQRCode; code != nil {
 			ui.Column(c.Key("id-sync-qr-wrap")).FillWidth().Padding(14).Radius(12).Background(p.bg).Border(1, p.hairline).
 				AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.TextInputBase(c.Key("id-export-pass-input"), &a.cloudExportPass).
+						Placeholder("可选保护口令（留空=免密迁移）").
+						Grow(1).Height(30).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline)
+					if strings.TrimSpace(a.cloudExportPass) != "" {
+						ui.Box(c).Padding(4, 8).Radius(6).Background(ui.Hex("#10b981").Alpha(0.14)).Children(func() {
+							ui.Text(c, "已加密").FontSize(11).FontWeight(600).TextColor(ui.Hex("#10b981"))
+						})
+					}
+				})
 				ui.Box(c).Size(148, 148).Radius(10).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Center().Children(func() {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 						Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 10) })
@@ -1044,7 +1059,11 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 						rawImg, rErr := os.ReadFile(paths[0])
 						if rErr != nil {
 							a.cloudImportErr = "读取图片失败: " + rErr.Error()
-						} else if imported, err = importIdentityFromImageBytes(rawImg); err != nil {
+						} else if imported, err = importIdentityFromImageBytesWithPassword(rawImg, a.cloudImportPass); err != nil {
+							if errors.Is(err, errProtectedCardNeedsPassword) {
+								a.cloudImportNeedsPass = true
+								a.cloudImportPendingRaw = rawImg
+							}
 							a.cloudImportErr = err.Error()
 						}
 					}
@@ -1054,10 +1073,16 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 						}
 					}
 				} else {
-					imported, err = parseIdentityPayload(a.cloudImportInput)
+					a.cloudImportPendingRaw = nil
+					imported, err = parseIdentityPayloadWithPassword(a.cloudImportInput, a.cloudImportPass)
+					if errors.Is(err, errProtectedCardNeedsPassword) {
+						a.cloudImportNeedsPass = true
+					}
 				}
 				if err != nil {
-					if imageClicked {
+					if errors.Is(err, errProtectedCardNeedsPassword) || strings.Contains(err.Error(), "保护口令错误") {
+						a.cloudImportErr = err.Error()
+					} else if imageClicked {
 						// 取消选择或已写入具体错误，无需覆盖
 					} else {
 						a.cloudImportErr = "助记词或身份卡格式无效，请检查空格与拼写"
@@ -1071,6 +1096,9 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 					}
 					a.cloudImportErr = ""
 					a.cloudImportInput = ""
+					a.cloudImportPass = ""
+					a.cloudImportNeedsPass = false
+					a.cloudImportPendingRaw = nil
 					a.cloudDevices = nil
 					a.cloudDeviceLimitHit = false
 					a.cloudReferral = cloudReferralDashboard{}
@@ -1081,6 +1109,41 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 				}
 			}
 		})
+		if a.cloudImportNeedsPass {
+			ui.Row(c.Key("id-import-pass-row")).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.TextInputBase(c.Key("id-import-pass-input"), &a.cloudImportPass).
+					Placeholder("请输入该身份卡的保护口令").
+					Grow(1).Height(32).PaddingX(10).Radius(8).Background(p.card).Border(1, ui.Hex("#f59e0b"))
+				if a.cinemaButton(c.Key("id-import-unlock-btn"), "解密导入", true).Clicked() {
+					var imported *identity.Identity
+					var err error
+					if len(a.cloudImportPendingRaw) > 0 {
+						imported, err = importIdentityFromImageBytesWithPassword(a.cloudImportPendingRaw, a.cloudImportPass)
+					} else {
+						imported, err = parseIdentityPayloadWithPassword(a.cloudImportInput, a.cloudImportPass)
+					}
+					if err != nil {
+						a.cloudImportErr = err.Error()
+					} else if imported != nil {
+						_ = identity.SaveToLocalStore(identityStateRoot(), imported)
+						a.cloudIdentity = imported
+						if a.nodeService != nil {
+							a.nodeService.activeIdentity = imported
+							a.nodeService.username = imported.Address
+						}
+						a.cloudImportErr = ""
+						a.cloudImportInput = ""
+						a.cloudImportPass = ""
+						a.cloudImportNeedsPass = false
+						a.cloudImportPendingRaw = nil
+						a.cloudDevices = nil
+						a.cloudDeviceLimitHit = false
+						a.cloudSyncStatus = "已切换身份卡，正在合并云端进度…"
+						a.syncCloudProgressAsync()
+					}
+				}
+			})
+		}
 		if a.cloudImportErr != "" {
 			ui.Text(c, a.cloudImportErr).FontSize(11.5).TextColor(ui.Hex("#ef4444"))
 		}
