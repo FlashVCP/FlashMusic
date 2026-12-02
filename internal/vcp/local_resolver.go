@@ -33,6 +33,8 @@ const (
 
 	preloadModelURL      = "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1"
 	tabModelURL          = "https://reading.snssdk.com/reading/bookapi/video_tab/multi_video_model/v1/"
+	tabModelURLA         = "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/"
+	tabModelURLB         = "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/"
 	playbackModelURLA    = "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1"
 	playbackModelURLB    = "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1"
 	sdkShortplayModelURL = "https://api3-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/"
@@ -664,81 +666,97 @@ func resolveTier1VideoTab(ctx context.Context, client *http.Client, device *Clie
 		v5KV{K: "source", V: "0"},
 		v5KV{K: "from_video_id", V: ""},
 	)
-	signed, err := SignV5Playback(tabModelURL, params, []byte{}, time.Now().UnixMilli())
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, "GET", signed.URL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", officialPlaybackUA)
-	req.Header.Set("Accept", "application/json; charset=utf-8")
-	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
-	for k, v := range signed.Headers {
-		if strings.EqualFold(k, "x-ss-stub") || strings.EqualFold(k, "Content-Type") || strings.EqualFold(k, "Content-Encoding") || strings.EqualFold(k, "x-medusa") {
+	var lastErr error
+	for _, baseURL := range []string{tabModelURL, tabModelURLB, tabModelURLA} {
+		signed, err := SignV5Playback(baseURL, params, []byte{}, time.Now().UnixMilli())
+		if err != nil {
+			lastErr = err
 			continue
 		}
-		req.Header.Set(k, v)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("video_tab HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
-	if err != nil || len(body) == 0 {
-		return nil, fmt.Errorf("video_tab empty body")
-	}
-
-	var root map[string]interface{}
-	if err := json.Unmarshal(body, &root); err != nil {
-		return nil, fmt.Errorf("video_tab json parse error: %w", err)
-	}
-
-	dataMap, _ := root["data"].(map[string]interface{})
-	if dataMap == nil {
-		return nil, fmt.Errorf("video_tab missing data")
-	}
-	vmdMap, _ := dataMap["video_model_data"].(map[string]interface{})
-	if vmdMap == nil {
-		vmdMap = dataMap
-	}
-	entry, _ := vmdMap[vid].(map[string]interface{})
-	if entry == nil {
-		return nil, fmt.Errorf("video_tab missing entry for vid %s", vid)
-	}
-
-	var modelMap map[string]interface{}
-	switch vm := entry["video_model"].(type) {
-	case string:
-		if strings.TrimSpace(vm) != "" {
-			decoded := vm
-			if dec, err := base64.StdEncoding.DecodeString(vm); err == nil && len(dec) > 0 {
-				decoded = string(dec)
+		for _, includeMedusa := range []bool{false, true} {
+			req, err := http.NewRequestWithContext(ctx, "GET", signed.URL, nil)
+			if err != nil {
+				lastErr = err
+				continue
 			}
-			_ = json.Unmarshal([]byte(decoded), &modelMap)
-		}
-	case map[string]interface{}:
-		modelMap = vm
-	}
-	if modelMap == nil && entry["video_list"] != nil {
-		modelMap = entry
-	}
+			req.Header.Set("User-Agent", officialPlaybackUA)
+			req.Header.Set("Accept", "application/json; charset=utf-8")
+			req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+			for k, v := range signed.Headers {
+				if strings.EqualFold(k, "x-ss-stub") || strings.EqualFold(k, "Content-Type") || strings.EqualFold(k, "Content-Encoding") {
+					continue
+				}
+				if !includeMedusa && strings.EqualFold(k, "x-medusa") {
+					continue
+				}
+				req.Header.Set(k, v)
+			}
 
-	sr := parseVideoModelToStreamResult(modelMap, seriesID, epNum)
-	if sr == nil || len(sr.Streams) == 0 {
-		return nil, fmt.Errorf("video_tab no playable streams")
+			resp, err := client.Do(req)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+			statusCode := resp.StatusCode
+			resp.Body.Close()
+			if statusCode != http.StatusOK {
+				lastErr = fmt.Errorf("video_tab HTTP %d", statusCode)
+				continue
+			}
+			if readErr != nil || len(body) == 0 {
+				lastErr = fmt.Errorf("video_tab empty body")
+				continue
+			}
+			var root map[string]interface{}
+			if err := json.Unmarshal(body, &root); err != nil {
+				lastErr = fmt.Errorf("video_tab json parse error: %w", err)
+				continue
+			}
+			dataMap, _ := root["data"].(map[string]interface{})
+			if dataMap == nil {
+				lastErr = fmt.Errorf("video_tab missing data")
+				continue
+			}
+			vmdMap, _ := dataMap["video_model_data"].(map[string]interface{})
+			if vmdMap == nil {
+				vmdMap = dataMap
+			}
+			entry, _ := vmdMap[vid].(map[string]interface{})
+			if entry == nil {
+				lastErr = fmt.Errorf("video_tab missing entry for vid %s", vid)
+				continue
+			}
+			var modelMap map[string]interface{}
+			switch vm := entry["video_model"].(type) {
+			case string:
+				if strings.TrimSpace(vm) != "" {
+					decoded := vm
+					if dec, err := base64.StdEncoding.DecodeString(vm); err == nil && len(dec) > 0 {
+						decoded = string(dec)
+					}
+					_ = json.Unmarshal([]byte(decoded), &modelMap)
+				}
+			case map[string]interface{}:
+				modelMap = vm
+			}
+			if modelMap == nil && entry["video_list"] != nil {
+				modelMap = entry
+			}
+			sr := parseVideoModelToStreamResult(modelMap, seriesID, epNum)
+			if sr == nil || len(sr.Streams) == 0 {
+				lastErr = fmt.Errorf("video_tab no playable streams")
+				continue
+			}
+			sr.Source = "Tier1-VideoTab"
+			sr.ResolvedTier = "L1_LOCAL_FAST_V5"
+			return sr, nil
+		}
 	}
-	sr.Source = "Tier1-VideoTab"
-	sr.ResolvedTier = "L1_LOCAL_FAST_V5"
-	return sr, nil
+	if lastErr == nil {
+		lastErr = fmt.Errorf("video_tab unavailable")
+	}
+	return nil, lastErr
 }
 
 // Tier 2: 官方 multi_video_model/player/v1 路由 (POST + GZIP + 纯 Go V5 签名)
@@ -1091,19 +1109,19 @@ func ResolveLocalDramaStreamWithFallback(ctx context.Context, dramaID int64, epN
 		// 【第 1 层：L1 本地纯算法快轨 (1ms 内存级纯 Go V5 签名，0 外部进程开销)】
 		// ----------------------------------------------------------------------
 		var l1Err error
-		if sr, err := resolveTier1PreloadV5(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
+		if sr, err := resolveTier1VideoTab(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
 			sr.ResolvedTier = "L1_LOCAL_FAST_V5"
 			globalTTLCache.SetWithTier(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, "L1_LOCAL_FAST_V5", 2*time.Hour)
-			log.Printf("⚡ [LocalLadder] L1_LOCAL_FAST_V5 (preload) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+			log.Printf("⚡ [LocalLadder] L1_LOCAL_FAST_V5 (video_tab) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
 			return sr, nil
 		} else {
 			l1Err = err
 		}
 
-		if sr, err := resolveTier1VideoTab(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
+		if sr, err := resolveTier1PreloadV5(ctx, httpClient, device, vid, seriesIDStr, epNum); err == nil && sr != nil {
 			sr.ResolvedTier = "L1_LOCAL_FAST_V5"
 			globalTTLCache.SetWithTier(seriesIDStr, epNum, sr.Streams, sr.Codecs, sr.BackupURLs, sr.ContentKeyHex, "L1_LOCAL_FAST_V5", 2*time.Hour)
-			log.Printf("⚡ [LocalLadder] L1_LOCAL_FAST_V5 (video_tab) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
+			log.Printf("⚡ [LocalLadder] L1_LOCAL_FAST_V5 (preload) resolved drama=%d ep=%d (streams=%d key=%t)", dramaID, epNum, len(sr.Streams), sr.ContentKeyHex != "")
 			return sr, nil
 		} else if l1Err == nil {
 			l1Err = err
