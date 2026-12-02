@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"math/cmplx"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/audio"
@@ -29,9 +31,10 @@ type download struct {
 	cond   sync.Cond
 	file   *os.File // where the song is, or nil: then data
 	data   []byte
-	n      int64 // the bytes in so far
-	size   int64 // expected, or 0 if unknown
-	done   bool
+	n            int64 // the bytes in so far
+	size         int64 // expected, or 0 if unknown
+	resumeOffset int64 // non-zero when prewarmed head bytes are already present
+	done         bool
 	err    error
 	cancel context.CancelFunc
 	// part is the file's path until the cache keeps it, which keep does
@@ -49,14 +52,36 @@ type download struct {
 // startDownload fetches url, of size bytes if known, into part, a file
 // that keep keeps once it has all come in: or into memory, without one.
 func startDownload(url string, size int64, headers map[string]string, part *os.File, keep func(string, int64) (string, bool)) *download {
+	return startDownloadWithHead(url, size, headers, part, keep, nil, false)
+}
+
+// startDownloadWithHead seeds the download with prewarmed head bytes so playback
+// can start immediately while the remainder streams in via HTTP Range resume.
+func startDownloadWithHead(url string, size int64, headers map[string]string, part *os.File, keep func(string, int64) (string, bool), head []byte, headComplete bool) *download {
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &download{size: size, headers: headers, cancel: cancel, users: 2}
 	d.cond.L = &d.mu
 	switch {
 	case part != nil:
 		d.file, d.part, d.keep = part, part.Name(), keep
-	case size > 0:
-		d.data = make([]byte, 0, prealloc(size))
+	case size > 0 || len(head) > 0:
+		capHint := max(prealloc(size), int64(len(head)))
+		d.data = make([]byte, 0, capHint)
+	}
+	if len(head) > 0 {
+		d.write(head)
+		d.resumeOffset = d.n
+		if headComplete {
+			d.users = 1
+			if d.part != "" && (d.size <= 0 || d.n == d.size) {
+				d.hand()
+			}
+			d.mu.Lock()
+			d.done = true
+			d.cond.Broadcast()
+			d.mu.Unlock()
+			return d
+		}
 	}
 	go d.run(ctx, url)
 	return d
@@ -101,13 +126,57 @@ func (d *download) run(ctx context.Context, url string) {
 	for k, v := range d.headers {
 		req.Header.Set(k, v)
 	}
+	if d.resumeOffset > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", d.resumeOffset))
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		finish(err)
 		return
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
+	if d.resumeOffset > 0 {
+		switch res.StatusCode {
+		case http.StatusPartialContent:
+			cr := res.Header.Get("Content-Range")
+			expectedPrefix := fmt.Sprintf("bytes %d-", d.resumeOffset)
+			if cr != "" && !strings.HasPrefix(cr, expectedPrefix) {
+				if _, err := io.CopyN(io.Discard, res.Body, d.resumeOffset); err != nil {
+					if err == io.EOF {
+						if d.part != "" && (d.size <= 0 || d.n == d.size) {
+							d.hand()
+						}
+						finish(nil)
+						return
+					}
+					finish(err)
+					return
+				}
+			}
+		case http.StatusOK:
+			// Server ignored Range header; skip already-prewarmed bytes before appending.
+			if _, err := io.CopyN(io.Discard, res.Body, d.resumeOffset); err != nil {
+				if err == io.EOF {
+					if d.part != "" && (d.size <= 0 || d.n == d.size) {
+						d.hand()
+					}
+					finish(nil)
+					return
+				}
+				finish(err)
+				return
+			}
+		case http.StatusRequestedRangeNotSatisfiable:
+			if d.part != "" && (d.size <= 0 || d.n == d.size) {
+				d.hand()
+			}
+			finish(nil)
+			return
+		default:
+			finish(errors.New(res.Status))
+			return
+		}
+	} else if res.StatusCode != http.StatusOK {
 		finish(errors.New(res.Status))
 		return
 	}

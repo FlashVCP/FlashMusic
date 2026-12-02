@@ -1,6 +1,7 @@
 package player
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -62,10 +63,11 @@ type Player struct {
 	info    *netease.Stream // what the current track streams
 	fade    fader
 	gain    float64 // the current track's normalizing gain
-	loading bool
-	playing bool // what the listener wants: false while paused
-	err     string
-	gen     int // counts loads, to drop the results of stale ones
+	loading    bool
+	playing    bool // what the listener wants: false while paused
+	err        string
+	gen        int // counts loads, to drop the results of stale ones
+	loadCancel context.CancelFunc
 
 	lyrics       []lyrics.Line
 	lyricsLoaded bool
@@ -84,10 +86,12 @@ type Player struct {
 	preloadedLvl  string
 	preloadedDL   *download
 	preloadedInfo *netease.Stream
+
+	prefetch *prefetchStore
 }
 
 func New(post func(func())) *Player {
-	p := &Player{post: post, at: -1, volume: 0.8, gain: 1}
+	p := &Player{post: post, at: -1, repeat: RepeatAll, volume: 0.8, gain: 1, prefetch: newPrefetchStore()}
 	// Music, mixed far enough ahead to play on while macOS keeps the app
 	// waiting, as it does while its appearance changes.
 	audio.SetLatency(audio.LatencyPlayback)
@@ -786,6 +790,18 @@ func (p *Player) Levels() ([Bands]float32, bool) {
 }
 
 func (p *Player) stop() {
+	if p.loadCancel != nil {
+		p.loadCancel()
+		p.loadCancel = nil
+	}
+	if p.prefetch != nil {
+		p.prefetch.cancelWindow()
+	}
+	if p.stream != nil {
+		if dl, _ := p.stream.source(); dl != nil && dl.cancel != nil {
+			dl.cancel()
+		}
+	}
 	if out := p.out; out != nil {
 		// Paused first, it fades out over a few milliseconds, rather than
 		// stopping with a click.
@@ -808,6 +824,8 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 	p.stop()
 	p.gen++
 	gen := p.gen
+	loadCtx, loadCancel := context.WithCancel(context.Background())
+	p.loadCancel = loadCancel
 	p.at = at
 	t := p.queue[p.order[at]]
 	p.track = &t
@@ -827,6 +845,7 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 	p.lyrics, p.lyricsLoaded = nil, false
 	p.pending = from
 	p.announce(&t, nil)
+	p.sync()
 	p.refill()
 
 	go func() {
@@ -874,14 +893,16 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 				}
 			})
 		}()
+	level := "exhigh"
+	if p.Quality != nil {
+		level = p.Quality()
+	}
+	p.schedulePrefetch(at, level)
+
 	go func() {
-		level := "exhigh"
-		if p.Quality != nil {
-			level = p.Quality()
-		}
-		info, s, err := p.open(t, level)
+		info, s, err := p.open(loadCtx, t, level)
 		p.post(func() {
-			if gen != p.gen {
+			if gen != p.gen || errors.Is(err, context.Canceled) {
 				if s != nil {
 					s.Close()
 				}
@@ -942,7 +963,13 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 
 // open opens track t's audio at level: kept in the cache, or else
 // streamed into it, and kept once it has all come in.
-func (p *Player) open(t netease.Track, level string) (*netease.Stream, stream, error) {
+func (p *Player) open(ctx context.Context, t netease.Track, level string) (*netease.Stream, stream, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
 	if source.IsLocal(t.ID) {
 		lt, ok := source.GetLocal(t.ID)
 		if !ok {
@@ -1014,6 +1041,7 @@ func (p *Player) open(t netease.Track, level string) (*netease.Stream, stream, e
 
 	var dl *download
 	var info *netease.Stream
+	var fromPrefetch bool
 	if preloadedDL != nil {
 		dl = preloadedDL
 		info = preloadedInfo
@@ -1021,74 +1049,88 @@ func (p *Player) open(t netease.Track, level string) (*netease.Stream, stream, e
 		var ok bool
 		dl, info, ok = p.Cache.lookup(t.ID, level)
 		if !ok {
-			// 核心对齐：优先向 FlashVCP 统一网关请求专线路由 play-intent！
-			// 自动调度 4000万冷库倒排引擎、一号专线 (VIP 母带直通)、二号专线 (VIP 母带直通)、边缘高速缓存
-			var intent *vcp.MusicPlayIntentResult
-			var intentErr error
-			trackIDStr := ""
-			if t.ID > 0 {
-				trackIDStr = fmt.Sprint(t.ID)
+			if p.prefetch != nil {
+				if cachedInfo, hit := p.prefetch.getIntent(t, level); hit {
+					info = cachedInfo
+					fromPrefetch = true
+				}
 			}
-			intent, intentErr = vcp.ResolvePlayIntent(trackIDStr, t.Name, t.ArtistNames(), level)
-			if (intentErr != nil || intent == nil || intent.URL == "") && level != "standard" {
-				// 自适应音质平滑降级：无损或高品质源解析失败时，自动重试标准音质标准流
-				intent, _ = vcp.ResolvePlayIntent(trackIDStr, t.Name, t.ArtistNames(), "standard")
-			}
-			if intent == nil || intent.URL == "" {
-				// 若直接以 ID 取流失败，通过 title+artist 进行服务端统一搜索匹配
-				if t.Name != "" {
-					q := t.Name
-					if artists := t.ArtistNames(); artists != "" {
-						q += " " + artists
+			if info == nil {
+				// 核心对齐：优先向 FlashVCP 统一网关请求专线路由 play-intent！
+				// 自动调度 4000万冷库倒排引擎、一号专线 (VIP 母带直通)、二号专线 (VIP 母带直通)、边缘高速缓存
+				trackIDStr := ""
+				if t.ID > 0 {
+					trackIDStr = fmt.Sprint(t.ID)
+				}
+				intent, intentErr := vcp.ResolvePlayIntentContext(ctx, trackIDStr, t.Name, t.ArtistNames(), level)
+				if ctx.Err() != nil {
+					return nil, nil, ctx.Err()
+				}
+				if (intentErr != nil || intent == nil || intent.URL == "") && level != "standard" {
+					// 自适应音质平滑降级：无损或高品质源解析失败时，自动重试标准音质标准流
+					intent, _ = vcp.ResolvePlayIntentContext(ctx, trackIDStr, t.Name, t.ArtistNames(), "standard")
+					if ctx.Err() != nil {
+						return nil, nil, ctx.Err()
 					}
-					if sRes, sErr := vcp.SearchMusic(q, 1, 5); sErr == nil && len(sRes) > 0 {
-						for _, cand := range sRes {
-							if cand.TrackID == "" || cand.TrackID == trackIDStr {
-								continue
-							}
-							intent, _ = vcp.ResolvePlayIntent(cand.TrackID, cand.Title, cand.Artist, level)
-							if (intent == nil || intent.URL == "") && level != "standard" {
-								intent, _ = vcp.ResolvePlayIntent(cand.TrackID, cand.Title, cand.Artist, "standard")
-							}
-							if intent != nil && intent.URL != "" {
-								break
-							}
-						}
+				}
+
+				if intent != nil && intent.URL != "" {
+					format := intent.Format
+					if format == "" {
+						format = "mp3"
+					}
+					info = &netease.Stream{
+						URL:     intent.URL,
+						Level:   level,
+						Type:    format,
+						Source:  intent.Source,
+						Headers: intent.Headers,
+					}
+					if p.prefetch != nil {
+						p.prefetch.putIntent(t, level, info)
+					}
+				} else {
+					var err error
+					info, err = netease.SongURLForTrack(t, level)
+					if err != nil && level != "standard" {
+						info, err = netease.SongURLForTrack(t, "standard")
+					}
+					if err != nil {
+						return nil, nil, err
 					}
 				}
 			}
 
-			if intent != nil && intent.URL != "" {
-				format := intent.Format
-				if format == "" {
-					format = "mp3"
-				}
-				info = &netease.Stream{
-					URL:     intent.URL,
-					Level:   level,
-					Type:    format,
-					Source:  intent.Source,
-					Headers: intent.Headers,
-				}
-			} else {
-				var err error
-				info, err = netease.SongURLForTrack(t, level)
-				if err != nil && level != "standard" {
-					info, err = netease.SongURLForTrack(t, "standard")
-				}
-				if err != nil {
-					return nil, nil, err
+			var head []byte
+			var totalSize int64
+			var headComplete bool
+			var hasHead bool
+			if p.prefetch != nil {
+				head, totalSize, headComplete, hasHead = p.prefetch.takeHead(t, level)
+				if hasHead && totalSize > 0 && info.Size <= 0 {
+					info.Size = totalSize
 				}
 			}
-			dl = p.Cache.download(t.ID, info)
+			if hasHead && len(head) > 0 {
+				dl = p.Cache.downloadWithHead(t.ID, info, head, headComplete)
+			} else {
+				dl = p.Cache.download(t.ID, info)
+			}
 		}
 	}
 	s, err := openStream(dl, t.Duration)
 	if err != nil {
 		dl.Close()
+		if fromPrefetch && p.prefetch != nil {
+			// Prefetched URL might have expired; invalidate and re-resolve once cleanly.
+			p.prefetch.invalidate(t, level)
+			if ctx.Err() == nil {
+				return p.open(ctx, t, level)
+			}
+		}
 		// 若高品质流由于网络抖动或首包损坏解码失败，且当前不是标准流，自适应降级重试一次 standard
-		if level != "standard" {
-			return p.open(t, "standard")
+		if level != "standard" && ctx.Err() == nil {
+			return p.open(ctx, t, "standard")
 		}
 		return nil, nil, err
 	}
@@ -1150,6 +1192,44 @@ func (p *Player) CheckLookaheadPreload() {
 	go p.executePreload(*next, level)
 }
 
+// schedulePrefetch warms a sliding window around at:
+// - at+1, at+2, and at-1: URL + 512KB head bytes for instant manual switching
+// - at+3, at+4: lightweight URL resolution only
+func (p *Player) schedulePrefetch(at int, level string) {
+	if p.prefetch == nil || len(p.order) <= 1 || at < 0 {
+		return
+	}
+	offsets := []struct {
+		delta    int
+		wantHead bool
+	}{
+		{1, true},
+		{2, true},
+		{-1, true},
+		{3, false},
+		{4, false},
+	}
+	seen := map[int]bool{p.order[at]: true}
+	var tasks []prefetchTask
+	for _, off := range offsets {
+		idx := at + off.delta
+		if idx < 0 || idx >= len(p.order) {
+			if p.repeat == RepeatAll && len(p.order) > 1 {
+				idx = (idx%len(p.order) + len(p.order)) % len(p.order)
+			} else {
+				continue
+			}
+		}
+		qIdx := p.order[idx]
+		if qIdx < 0 || qIdx >= len(p.queue) || seen[qIdx] {
+			continue
+		}
+		seen[qIdx] = true
+		tasks = append(tasks, prefetchTask{track: p.queue[qIdx], wantHead: off.wantHead})
+	}
+	p.prefetch.scheduleWindow(tasks, level, p.Cache)
+}
+
 func (p *Player) executePreload(t netease.Track, level string) {
 	if p.Cache == nil || source.IsLocal(t.ID) || t.DirectStreamURL != "" {
 		return
@@ -1164,45 +1244,66 @@ func (p *Player) executePreload(t netease.Track, level string) {
 		return
 	}
 
-	trackIDStr := ""
-	if t.ID != 0 {
-		trackIDStr = fmt.Sprint(t.ID)
-	}
-	intent, err := vcp.ResolvePlayIntent(trackIDStr, t.Name, t.ArtistNames(), level)
-	if err != nil || intent == nil || intent.URL == "" {
-		if t.Name != "" {
-			q := t.Name
-			if artists := t.ArtistNames(); artists != "" {
-				q += " " + artists
-			}
-			if sRes, sErr := vcp.SearchMusic(q, 1, 1); sErr == nil && len(sRes) > 0 {
-				intent, _ = vcp.ResolvePlayIntent(sRes[0].TrackID, sRes[0].Title, sRes[0].Artist, level)
-			}
-		}
-	}
-
 	var info *netease.Stream
-	if intent != nil && intent.URL != "" {
-		format := intent.Format
-		if format == "" {
-			format = "mp3"
+	if p.prefetch != nil {
+		if cached, hit := p.prefetch.getIntent(t, level); hit {
+			info = cached
 		}
-		info = &netease.Stream{
-			URL:     intent.URL,
-			Level:   level,
-			Type:    format,
-			Source:  intent.Source,
-			Headers: intent.Headers,
+	}
+	if info == nil {
+		trackIDStr := ""
+		if t.ID != 0 {
+			trackIDStr = fmt.Sprint(t.ID)
 		}
-	} else {
-		var err error
-		info, err = netease.SongURLForTrack(t, level)
-		if err != nil {
-			return
+		intent, err := vcp.ResolvePlayIntent(trackIDStr, t.Name, t.ArtistNames(), level)
+		if err != nil || intent == nil || intent.URL == "" {
+			if t.Name != "" {
+				q := t.Name
+				if artists := t.ArtistNames(); artists != "" {
+					q += " " + artists
+				}
+				if sRes, sErr := vcp.SearchMusic(q, 1, 1); sErr == nil && len(sRes) > 0 {
+					intent, _ = vcp.ResolvePlayIntent(sRes[0].TrackID, sRes[0].Title, sRes[0].Artist, level)
+				}
+			}
+		}
+
+		if intent != nil && intent.URL != "" {
+			format := intent.Format
+			if format == "" {
+				format = "mp3"
+			}
+			info = &netease.Stream{
+				URL:     intent.URL,
+				Level:   level,
+				Type:    format,
+				Source:  intent.Source,
+				Headers: intent.Headers,
+			}
+			if p.prefetch != nil {
+				p.prefetch.putIntent(t, level, info)
+			}
+		} else {
+			var err error
+			info, err = netease.SongURLForTrack(t, level)
+			if err != nil {
+				return
+			}
 		}
 	}
 
-	dl := p.Cache.download(t.ID, info)
+	var dl *download
+	if p.prefetch != nil {
+		if head, totalSize, headComplete, hasHead := p.prefetch.takeHead(t, level); hasHead && len(head) > 0 {
+			if totalSize > 0 && info.Size <= 0 {
+				info.Size = totalSize
+			}
+			dl = p.Cache.downloadWithHead(t.ID, info, head, headComplete)
+		}
+	}
+	if dl == nil {
+		dl = p.Cache.download(t.ID, info)
+	}
 	if dl == nil {
 		return
 	}

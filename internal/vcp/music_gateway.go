@@ -2,12 +2,14 @@ package vcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -47,7 +49,7 @@ type MusicChart struct {
 	TrackCount int    `json:"trackCount"`
 }
 
-var musicHttpClient = &http.Client{Timeout: 10 * time.Second}
+var musicHttpClient = &http.Client{Timeout: 6 * time.Second}
 
 // CleanMusicTitle strips bracketed subtitles and extraneous prefixes/suffixes
 // like (影视剧《...》插曲), [Live], (伴奏), 【高音质】 to normalize queries.
@@ -226,7 +228,10 @@ func RankAndDeduplicateMusicTracks(tracks []MusicTrack, query string) []MusicTra
 	return deduped
 }
 
-func queryDirectPlayIntent(trackID, title, artist, quality string) (*MusicPlayIntentResult, error) {
+func queryDirectPlayIntent(ctx context.Context, trackID, title, artist, quality string) (*MusicPlayIntentResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if quality == "" {
 		quality = "lossless"
 	}
@@ -247,7 +252,10 @@ func queryDirectPlayIntent(trackID, title, artist, quality string) (*MusicPlayIn
 		return nil, err
 	}
 
-	req, err := http.NewRequest("POST", ServerMusicBaseURL+"/play-intent", bytes.NewReader(bodyBytes))
+	reqCtx, cancel := context.WithTimeout(ctx, 4500*time.Millisecond)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, "POST", ServerMusicBaseURL+"/play-intent", bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -280,23 +288,43 @@ func queryDirectPlayIntent(trackID, title, artist, quality string) (*MusicPlayIn
 // ResolvePlayIntent requests the server dedicated line routing for a track.
 // Handles both 64-bit server track IDs and legacy third-party IDs seamlessly.
 func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntentResult, error) {
+	return ResolvePlayIntentContext(context.Background(), trackID, title, artist, quality)
+}
+
+// ResolvePlayIntentContext resolves a playable stream URL with cancellation support
+// and bounded concurrent candidate probing to minimize track-switch latency.
+func ResolvePlayIntentContext(ctx context.Context, trackID, title, artist, quality string) (*MusicPlayIntentResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var mu sync.Mutex
 	triedIDs := make(map[string]bool)
-	tryDirect := func(id, candTitle, candArtist, q string) (*MusicPlayIntentResult, error) {
-		if id == "" || triedIDs[id+":"+q] {
+	tryDirect := func(c context.Context, id, candTitle, candArtist, q string) (*MusicPlayIntentResult, error) {
+		if c.Err() != nil {
+			return nil, c.Err()
+		}
+		mu.Lock()
+		key := id + ":" + q
+		if id == "" || triedIDs[key] {
+			mu.Unlock()
 			return nil, fmt.Errorf("skipped")
 		}
-		triedIDs[id+":"+q] = true
-		return queryDirectPlayIntent(id, candTitle, candArtist, q)
+		triedIDs[key] = true
+		mu.Unlock()
+		return queryDirectPlayIntent(c, id, candTitle, candArtist, q)
 	}
 
 	// 1. 若 trackID 是服务端标准 64 位数字 ID (长度通常 >= 18)，优先直接请求
 	if len(trackID) >= 18 {
-		if res, err := tryDirect(trackID, title, artist, quality); err == nil && res != nil && res.URL != "" {
+		if res, err := tryDirect(ctx, trackID, title, artist, quality); err == nil && res != nil && res.URL != "" {
 			return res, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 	}
 
-	// 2. 若 trackID 缺失、或者为较短的第三方老 ID、或者直接查 404，通过全网统一倒排引擎智能匹配多候选
+	// 2. 若 trackID 缺失、或者为较短的第三方老 ID、或者直接查失败，通过全网统一倒排引擎匹配候选并并发竞速
 	var searchQueries []string
 	cleanT := cleanMusicTitle(title)
 	if title != "" && artist != "" {
@@ -311,46 +339,99 @@ func ResolvePlayIntent(trackID, title, artist, quality string) (*MusicPlayIntent
 		}
 	}
 
-	for _, q := range searchQueries {
-		tracks, err := SearchMusic(q, 1, 5)
-		if err == nil && len(tracks) > 0 {
-			for _, tr := range tracks {
-				if tr.TrackID != "" {
-					if res, err := tryDirect(tr.TrackID, tr.Title, tr.Artist, quality); err == nil && res != nil && res.URL != "" {
-						return res, nil
+	raceTracks := func(tracks []MusicTrack, q string) *MusicPlayIntentResult {
+		if len(tracks) == 0 || ctx.Err() != nil {
+			return nil
+		}
+		limit := min(len(tracks), 3)
+		raceCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+
+		type result struct {
+			idx int
+			res *MusicPlayIntentResult
+		}
+		ch := make(chan result, limit)
+		var wg sync.WaitGroup
+		for i := 0; i < limit; i++ {
+			tr := tracks[i]
+			if tr.TrackID == "" {
+				continue
+			}
+			wg.Add(1)
+			go func(idx int, cand MusicTrack) {
+				defer wg.Done()
+				if res, err := tryDirect(raceCtx, cand.TrackID, cand.Title, cand.Artist, q); err == nil && res != nil && res.URL != "" {
+					select {
+					case ch <- result{idx: idx, res: res}:
+					default:
 					}
 				}
+			}(i, tr)
+		}
+		go func() {
+			wg.Wait()
+			close(ch)
+		}()
+
+		for item := range ch {
+			if item.res != nil && item.res.URL != "" {
+				cancel()
+				return item.res
 			}
-			if quality != "standard" {
-				for _, tr := range tracks {
-					if tr.TrackID != "" {
-						if res, err := tryDirect(tr.TrackID, tr.Title, tr.Artist, "standard"); err == nil && res != nil && res.URL != "" {
-							return res, nil
-						}
-					}
+		}
+		return nil
+	}
+
+	for _, q := range searchQueries {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		tracks, err := SearchMusicContext(ctx, q, 1, 5)
+		if err == nil && len(tracks) > 0 {
+			if res := raceTracks(tracks, quality); res != nil {
+				return res, nil
+			}
+			if quality != "standard" && ctx.Err() == nil {
+				if res := raceTracks(tracks, "standard"); res != nil {
+					return res, nil
 				}
 			}
 		}
 	}
 
 	// 3. 兜底尝试原始 trackID
-	if trackID != "" {
-		return tryDirect(trackID, title, artist, quality)
+	if trackID != "" && ctx.Err() == nil {
+		return tryDirect(ctx, trackID, title, artist, quality)
 	}
 
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	return nil, fmt.Errorf("no matching stream found for title=%q artist=%q", title, artist)
 }
 
 // SearchMusic queries the server 40M+ cold catalog and VIP lines.
 func SearchMusic(query string, page, limit int) ([]MusicTrack, error) {
+	return SearchMusicContext(context.Background(), query, page, limit)
+}
+
+// SearchMusicContext queries the server catalog with context cancellation support.
+func SearchMusicContext(ctx context.Context, query string, page, limit int) ([]MusicTrack, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if page <= 0 {
 		page = 1
 	}
 	if limit <= 0 {
 		limit = 30
 	}
+	reqCtx, cancel := context.WithTimeout(ctx, 4500*time.Millisecond)
+	defer cancel()
+
 	apiURL := fmt.Sprintf("%s/search?q=%s&page=%d&limit=%d", ServerMusicBaseURL, url.QueryEscape(query), page, limit)
-	req, err := http.NewRequest("GET", apiURL, nil)
+	req, err := http.NewRequestWithContext(reqCtx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

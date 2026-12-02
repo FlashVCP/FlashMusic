@@ -82,13 +82,17 @@ func (c *Cache) lookup(id int64, level string) (*download, *netease.Stream, bool
 // download fetches the song of the stream st into a file, to keep once it
 // has all come in; or into memory, if the cache would not keep it.
 func (c *Cache) download(id int64, st *netease.Stream) *download {
+	return c.downloadWithHead(id, st, nil, false)
+}
+
+func (c *Cache) downloadWithHead(id int64, st *netease.Stream, head []byte, headComplete bool) *download {
 	part := c.part(st)
 	if part == nil {
-		return startDownload(st.URL, st.Size, st.Headers, nil, nil)
+		return startDownloadWithHead(st.URL, st.Size, st.Headers, nil, nil, head, headComplete)
 	}
-	return startDownload(st.URL, st.Size, st.Headers, part, func(path string, n int64) (string, bool) {
+	return startDownloadWithHead(st.URL, st.Size, st.Headers, part, func(path string, n int64) (string, bool) {
 		return c.keep(id, st, path, n)
-	})
+	}, head, headComplete)
 }
 
 // part makes a file for a song of the stream st to come into, or returns
