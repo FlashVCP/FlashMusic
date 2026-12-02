@@ -46,7 +46,7 @@ func allowedTheaterGatewayURL(endpoint, raw string) bool {
 		return theaterGatewayRelayPath.MatchString(u.EscapedPath())
 	}
 	host := strings.ToLower(u.Hostname())
-	for _, domain := range []string{"qznovelvod.com", "douyinvod.com", "volcvod.com", "volcvideo.com", "snssdk.com", "bytevcloud.com", "fqnovel.com", "toutiaovod.com", "pstatp.com", "byteimg.com", "byteeffectcdn.com", "zjcdn.com", "ibytedtos.com"} {
+	for _, domain := range []string{"qznovelvod.com", "douyinvod.com", "volcvod.com", "volcvideo.com", "snssdk.com", "bytevcloud.com", "fqnovel.com", "toutiaovod.com", "pstatp.com", "byteimg.com", "byteeffectcdn.com", "zjcdn.com", "ibytedtos.com", "vegslb.com", "bdcgslb.com", "ksyungslb.com"} {
 		if host == domain || strings.HasSuffix(host, "."+domain) {
 			return true
 		}
