@@ -864,6 +864,7 @@ func (a *app) saveBookshelf() {
 	if err == nil {
 		os.MkdirAll(filepath.Dir(p), 0o700)
 		os.WriteFile(p, b, 0o600)
+		a.scheduleCloudAutoSync()
 	}
 }
 

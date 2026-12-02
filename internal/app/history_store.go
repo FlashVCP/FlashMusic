@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 	"netease-music-mygo/internal/netease"
@@ -73,6 +75,7 @@ func (a *app) saveRecentHistory() {
 		_ = os.WriteFile(path+".part", b, 0o600)
 		_ = os.Rename(path+".part", path)
 	}()
+	a.scheduleCloudAutoSync()
 }
 
 // removeTrackFromHistory removes a single track by ID.
@@ -81,6 +84,14 @@ func (a *app) removeTrackFromHistory(id int64) {
 		if t.ID == id {
 			a.recentPlayHistory = append(a.recentPlayHistory[:i], a.recentPlayHistory[i+1:]...)
 			a.saveRecentHistory()
+			if id > 0 {
+				a.pushCloudAssetAction("musicHistory", map[string]any{
+					"id":        strconv.FormatInt(id, 10),
+					"action":    "remove",
+					"removed":   true,
+					"timestamp": time.Now().UnixMilli(),
+				})
+			}
 			return
 		}
 	}
@@ -92,6 +103,14 @@ func (a *app) removeReadingFromHistory(bookID string) {
 		if b.BookID == bookID {
 			a.recentReadingHistory = append(a.recentReadingHistory[:i], a.recentReadingHistory[i+1:]...)
 			a.saveRecentHistory()
+			if bookID != "" {
+				a.pushCloudAssetAction("readingHistory", map[string]any{
+					"id":        bookID,
+					"action":    "remove",
+					"removed":   true,
+					"timestamp": time.Now().UnixMilli(),
+				})
+			}
 			return
 		}
 	}

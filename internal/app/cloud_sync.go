@@ -417,11 +417,28 @@ func (a *app) syncCloudProgressAsync() {
 			Removed   bool   `json:"removed,omitempty"`
 			Timestamp int64  `json:"timestamp"`
 		}
+		type v3ReadingItem struct {
+			ID           string `json:"id"`
+			Title        string `json:"title,omitempty"`
+			Author       string `json:"author,omitempty"`
+			Cover        string `json:"cover,omitempty"`
+			Category     string `json:"category,omitempty"`
+			Kind         string `json:"kind,omitempty"`
+			ChapterIndex int    `json:"chapterIndex,omitempty"`
+			ChapterTitle string `json:"chapterTitle,omitempty"`
+			PositionMs   int64  `json:"positionMs,omitempty"`
+			IsFavorite   bool   `json:"isFavorite,omitempty"`
+			Action       string `json:"action,omitempty"`
+			Removed      bool   `json:"removed,omitempty"`
+			Timestamp    int64  `json:"timestamp"`
+		}
 
 		var localFavs []v3FavItem
 		var localHist []v3HistItem
 		var localMusicFavs []v3MusicFav
 		var localPodcastSubs []v3PodcastSub
+		var localMusicHist []v3MusicFav
+		var localReadingHist []v3ReadingItem
 
 		done := make(chan struct{})
 		a.post(func() {
@@ -503,6 +520,65 @@ func (a *app) syncCloudProgressAsync() {
 					})
 				}
 			}
+			for i, tr := range a.recentPlayHistory {
+				if i >= 50 || tr.ID == 0 {
+					continue
+				}
+				localMusicHist = append(localMusicHist, v3MusicFav{
+					ID:         strconv.FormatInt(tr.ID, 10),
+					Title:      tr.Name,
+					Artist:     tr.ArtistNames(),
+					Album:      tr.Album.Name,
+					Cover:      tr.Album.PicURL,
+					DurationMs: int64(tr.Duration),
+					Action:     "add",
+					Timestamp:  nowMs - int64(i),
+				})
+			}
+			seenBooks := map[string]bool{}
+			for i, b := range a.bookshelfItems {
+				if b.BookID == "" || seenBooks[b.BookID] {
+					continue
+				}
+				seenBooks[b.BookID] = true
+				ts := b.LastTime.UnixMilli()
+				if ts <= 0 {
+					ts = nowMs - int64(i)
+				}
+				localReadingHist = append(localReadingHist, v3ReadingItem{
+					ID:           b.BookID,
+					Title:        b.Title,
+					Author:       b.Author,
+					Cover:        b.CoverURL,
+					Category:     b.Category,
+					Kind:         b.Type,
+					ChapterIndex: b.LastIndex,
+					ChapterTitle: b.LastChapter,
+					IsFavorite:   b.IsFavorite,
+					Action:       "add",
+					Timestamp:    ts,
+				})
+			}
+			for i, r := range a.recentReadingHistory {
+				if r.BookID == "" || seenBooks[r.BookID] {
+					continue
+				}
+				seenBooks[r.BookID] = true
+				kind := r.Kind
+				if kind == "" {
+					kind = "novel"
+				}
+				localReadingHist = append(localReadingHist, v3ReadingItem{
+					ID:        r.BookID,
+					Title:     r.Title,
+					Author:    r.Author,
+					Cover:     r.CoverURL,
+					Category:  r.Category,
+					Kind:      kind,
+					Action:    "add",
+					Timestamp: nowMs - int64(i),
+				})
+			}
 			close(done)
 		})
 		<-done
@@ -514,6 +590,8 @@ func (a *app) syncCloudProgressAsync() {
 			"history":        localHist,
 			"musicFavorites": localMusicFavs,
 			"podcastSubs":    localPodcastSubs,
+			"musicHistory":   localMusicHist,
+			"readingHistory": localReadingHist,
 		}
 		raw, _ := json.Marshal(payload)
 		req, _ := http.NewRequest("POST", a.cloudGatewayBaseURL()+"/api/v3/account/sync", bytes.NewReader(raw))
@@ -532,10 +610,12 @@ func (a *app) syncCloudProgressAsync() {
 		var parsed struct {
 			Code int `json:"code"`
 			Data struct {
-				Favorites      []v3FavItem    `json:"favorites"`
-				History        []v3HistItem   `json:"history"`
-				MusicFavorites []v3MusicFav   `json:"musicFavorites"`
-				PodcastSubs    []v3PodcastSub `json:"podcastSubs"`
+				Favorites      []v3FavItem     `json:"favorites"`
+				History        []v3HistItem    `json:"history"`
+				MusicFavorites []v3MusicFav    `json:"musicFavorites"`
+				PodcastSubs    []v3PodcastSub  `json:"podcastSubs"`
+				MusicHistory   []v3MusicFav    `json:"musicHistory"`
+				ReadingHistory []v3ReadingItem `json:"readingHistory"`
 			} `json:"data"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil || parsed.Code != 0 {
@@ -683,6 +763,140 @@ func (a *app) syncCloudProgressAsync() {
 					saveLocalSubscribedPodcasts(a.podcastTab.subs)
 				}
 			}
+
+			// 反向合并音乐最近播放（含删除墓碑）
+			a.cloudApplyingRemote = true
+			playHistChanged := false
+			existingPlays := map[int64]bool{}
+			for _, tr := range a.recentPlayHistory {
+				existingPlays[tr.ID] = true
+			}
+			for _, mh := range parsed.Data.MusicHistory {
+				tid, err := strconv.ParseInt(mh.ID, 10, 64)
+				if err != nil || tid <= 0 {
+					continue
+				}
+				if mh.Removed || mh.Action == "remove" {
+					if existingPlays[tid] {
+						for i, tr := range a.recentPlayHistory {
+							if tr.ID == tid {
+								a.recentPlayHistory = append(a.recentPlayHistory[:i], a.recentPlayHistory[i+1:]...)
+								playHistChanged = true
+								break
+							}
+						}
+						delete(existingPlays, tid)
+					}
+					continue
+				}
+				if mh.Title == "" || existingPlays[tid] {
+					continue
+				}
+				existingPlays[tid] = true
+				var artists []netease.Artist
+				if mh.Artist != "" {
+					artists = []netease.Artist{{Name: mh.Artist}}
+				}
+				a.recentPlayHistory = append(a.recentPlayHistory, netease.Track{
+					ID:       tid,
+					Name:     mh.Title,
+					Artists:  artists,
+					Album:    netease.Album{Name: mh.Album, PicURL: mh.Cover},
+					Duration: mh.DurationMs,
+				})
+				playHistChanged = true
+			}
+			if len(a.recentPlayHistory) > 50 {
+				a.recentPlayHistory = a.recentPlayHistory[:50]
+			}
+
+			// 反向合并最近阅读 / 听书书架（含删除墓碑）
+			shelfChanged := false
+			readHistChanged := false
+			for _, rh := range parsed.Data.ReadingHistory {
+				if rh.ID == "" {
+					continue
+				}
+				if rh.Removed || rh.Action == "remove" {
+					for i, r := range a.recentReadingHistory {
+						if r.BookID == rh.ID {
+							a.recentReadingHistory = append(a.recentReadingHistory[:i], a.recentReadingHistory[i+1:]...)
+							readHistChanged = true
+							break
+						}
+					}
+					continue
+				}
+				if rh.Title == "" {
+					continue
+				}
+				ts := time.UnixMilli(rh.Timestamp)
+				kind := rh.Kind
+				if kind == "" {
+					kind = "novel"
+				}
+				// Merge into bookshelfItems
+				foundShelf := false
+				for i, b := range a.bookshelfItems {
+					if b.BookID == rh.ID {
+						foundShelf = true
+						if ts.After(b.LastTime) {
+							a.bookshelfItems[i].LastIndex = rh.ChapterIndex
+							if rh.ChapterTitle != "" {
+								a.bookshelfItems[i].LastChapter = rh.ChapterTitle
+							}
+							a.bookshelfItems[i].LastTime = ts
+							shelfChanged = true
+						}
+						if rh.IsFavorite && !b.IsFavorite {
+							a.bookshelfItems[i].IsFavorite = true
+							shelfChanged = true
+						}
+						break
+					}
+				}
+				if !foundShelf {
+					a.bookshelfItems = append(a.bookshelfItems, BookshelfItem{
+						BookID:      rh.ID,
+						Title:       rh.Title,
+						Author:      rh.Author,
+						CoverURL:    rh.Cover,
+						Category:    rh.Category,
+						Type:        kind,
+						LastChapter: rh.ChapterTitle,
+						LastIndex:   rh.ChapterIndex,
+						LastTime:    ts,
+						IsFavorite:  rh.IsFavorite,
+					})
+					shelfChanged = true
+				}
+				// Merge into recentReadingHistory
+				foundRecent := false
+				for _, r := range a.recentReadingHistory {
+					if r.BookID == rh.ID {
+						foundRecent = true
+						break
+					}
+				}
+				if !foundRecent {
+					a.recentReadingHistory = append(a.recentReadingHistory, AudiobookItem{
+						BookID:   rh.ID,
+						Title:    rh.Title,
+						Author:   rh.Author,
+						CoverURL: rh.Cover,
+						Category: rh.Category,
+						Kind:     kind,
+					})
+					readHistChanged = true
+				}
+			}
+			if playHistChanged || readHistChanged {
+				a.saveRecentHistory()
+			}
+			if shelfChanged {
+				a.saveBookshelf()
+			}
+			a.cloudApplyingRemote = false
 
 			a.cloudLastSyncAt = time.Now()
 			a.cloudSyncStatus = fmt.Sprintf("已自动同步 · %s", a.cloudLastSyncAt.Format("15:04:05"))
