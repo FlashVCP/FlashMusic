@@ -825,6 +825,13 @@ func (a *app) syncCloudProgressAsync() {
 							break
 						}
 					}
+					for i, b := range a.bookshelfItems {
+						if b.BookID == rh.ID {
+							a.bookshelfItems = append(a.bookshelfItems[:i], a.bookshelfItems[i+1:]...)
+							shelfChanged = true
+							break
+						}
+					}
 					continue
 				}
 				if rh.Title == "" {
