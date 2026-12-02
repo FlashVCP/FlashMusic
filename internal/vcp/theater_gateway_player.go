@@ -150,10 +150,20 @@ func (s *LocalStreamServer) handleTheaterGatewayPlayback(w http.ResponseWriter, 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	locator := "/stream/station-media?ticket=" + url.QueryEscape(attempt.ticket)
+	streams := make(map[string]string, len(attempt.media.qualities)+1)
+	codecs := make(map[string]string, len(attempt.media.qualities)+1)
+	for q := range attempt.media.qualities {
+		streams[q] = locator + "&quality=" + url.QueryEscape(q)
+		codecs[q] = attempt.media.codec
+	}
+	if len(streams) == 0 {
+		streams[attempt.media.quality] = locator
+		codecs[attempt.media.quality] = attempt.media.codec
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"code": 0, "stationGateway": true,
-		"streams": map[string]string{attempt.media.quality: locator},
-		"codecs":  map[string]string{attempt.media.quality: attempt.media.codec},
+		"streams": streams,
+		"codecs":  codecs,
 	})
 }
 
@@ -223,14 +233,20 @@ func (s *LocalStreamServer) handleTheaterGatewayMedia(w http.ResponseWriter, r *
 		}
 		return http.ErrUseLastResponse
 	}
+	targetURLs := media.urls
+	if reqQuality, ok := normalizeTheaterQuality(r.URL.Query().Get("quality")); ok && reqQuality != media.quality {
+		if qURL := media.qualities[reqQuality]; qURL != "" {
+			targetURLs = []string{qURL}
+		}
+	}
 	if media.keyHex != "" && r.Method == http.MethodGet {
 		ctx = context.WithValue(ctx, theaterCDNPolicyKey{}, theaterCDNPolicy{client: &client, userAgent: media.userAgent})
 		key, _ := hex.DecodeString(media.keyHex)
 		defer clear(key)
-		s.serveCencStream(w, r.WithContext(ctx), media.urls, key, media.keyHex)
+		s.serveCencStream(w, r.WithContext(ctx), targetURLs, key, media.keyHex)
 		return
 	}
-	for _, candidate := range media.urls {
+	for _, candidate := range targetURLs {
 		upstream, err := http.NewRequestWithContext(ctx, r.Method, candidate, nil)
 		if err != nil || ctx.Err() != nil {
 			break

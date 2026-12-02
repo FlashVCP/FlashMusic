@@ -1341,8 +1341,17 @@ func (p *dramaMPVPlayer) snapshot() dramaMPVSnapshot {
 		snap.streamURL = active.url
 		snap.isLocal = active.isLocal
 		if active.plan != nil {
+			for _, q := range []string{"1080P", "720P", "540P", "480P", "360P"} {
+				if _, ok := active.plan.Streams[q]; ok {
+					snap.qualities = append(snap.qualities, q)
+				}
+			}
 			for q := range active.plan.Streams {
-				snap.qualities = append(snap.qualities, q)
+				switch q {
+				case "1080P", "720P", "540P", "480P", "360P":
+				default:
+					snap.qualities = append(snap.qualities, q)
+				}
 			}
 		}
 		active.mu.Unlock()

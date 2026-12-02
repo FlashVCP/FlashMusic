@@ -18,11 +18,22 @@ const theaterGatewayTimeout = 18 * time.Second
 
 type theaterGatewayMedia struct {
 	urls      []string
+	qualities map[string]string
 	keyHex    string
 	codec     string
 	quality   string
 	userAgent string
 	expiresAt time.Time
+}
+
+func normalizeTheaterQuality(raw string) (string, bool) {
+	q := strings.ToUpper(strings.TrimSpace(raw))
+	switch q {
+	case "360P", "480P", "540P", "720P", "1080P":
+		return q, true
+	default:
+		return "", false
+	}
 }
 
 func allowedTheaterGatewayURL(endpoint, raw string) bool {
@@ -201,6 +212,7 @@ func (a *StationAdapter) resolveTheaterGateway(ctx context.Context, operator, dr
 		ExpiresAt   *time.Time            `json:"expiresAt"`
 		Bundled     bool                  `json:"isBundledFullSeries"`
 		Headers     map[string]string     `json:"l1Headers"`
+		Qualities   map[string]string     `json:"l1Qualities"`
 		Encryption  *theaterGatewayCrypto `json:"encryption"`
 		Crypto      *theaterGatewayCrypto `json:"l1Crypto"`
 	}
@@ -281,11 +293,22 @@ func (a *StationAdapter) resolveTheaterGateway(ctx context.Context, operator, dr
 	if ctx.Err() != nil || !expires.After(time.Now()) {
 		return empty, stationError("theater gateway material is no longer current")
 	}
-	quality := strings.ToUpper(strings.TrimSpace(result.Quality))
-	switch quality {
-	case "360P", "480P", "540P", "720P", "1080P":
-	default:
+	quality, ok := normalizeTheaterQuality(result.Quality)
+	if !ok {
 		quality = "720P"
+	}
+	qualities := make(map[string]string, len(result.Qualities)+1)
+	for rawQ, rawU := range result.Qualities {
+		q, qOk := normalizeTheaterQuality(rawQ)
+		if !qOk {
+			continue
+		}
+		if allowedTheaterGatewayURL(a.baseURL, rawU) {
+			qualities[q] = rawU
+		}
+	}
+	if _, exists := qualities[quality]; !exists {
+		qualities[quality] = urls[0]
 	}
 	var userAgent string
 	for k, value := range result.Headers {
@@ -293,5 +316,5 @@ func (a *StationAdapter) resolveTheaterGateway(ctx context.Context, operator, dr
 			userAgent = value
 		}
 	}
-	return theaterGatewayMedia{urls: urls, keyHex: keyHex, codec: codec, quality: quality, userAgent: userAgent, expiresAt: expires}, nil
+	return theaterGatewayMedia{urls: urls, qualities: qualities, keyHex: keyHex, codec: codec, quality: quality, userAgent: userAgent, expiresAt: expires}, nil
 }
