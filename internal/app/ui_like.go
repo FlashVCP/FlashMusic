@@ -117,6 +117,25 @@ func (a *app) toggleLike(tr *netease.Track) {
 		a.toast = "已取消喜欢"
 	}
 	a.saveFavorites()
+	if id > 0 {
+		action := "add"
+		removed := false
+		if !liked {
+			action = "remove"
+			removed = true
+		}
+		a.pushCloudAssetAction("musicFavorites", map[string]any{
+			"id":         id,
+			"title":      tr.Name,
+			"artist":     tr.ArtistNames(),
+			"album":      tr.Album.Name,
+			"cover":      tr.Album.PicURL,
+			"durationMs": tr.Duration,
+			"action":     action,
+			"removed":    removed,
+			"timestamp":  time.Now().UnixMilli(),
+		})
+	}
 	a.redraw()
 
 	// If signed in to upstream NetEase, silently mirror in background

@@ -216,6 +216,23 @@ func (a *app) toggleSubscribe(d *podcastData) {
 		a.toast = "已取消订阅"
 	}
 	saveLocalSubscribedPodcasts(tab.subs)
+	if pod.ID > 0 {
+		action := "add"
+		removed := false
+		if !sub {
+			action = "remove"
+			removed = true
+		}
+		a.pushCloudAssetAction("podcastSubs", map[string]any{
+			"id":        pod.ID,
+			"title":     pod.Name,
+			"cover":     pod.PicURL,
+			"djName":    pod.DJ.Nickname,
+			"action":    action,
+			"removed":   removed,
+			"timestamp": time.Now().UnixMilli(),
+		})
+	}
 
 	if a.profile != nil {
 		d.subscribing = true

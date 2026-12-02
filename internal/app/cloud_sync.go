@@ -537,13 +537,10 @@ func (a *app) syncCloudProgressAsync() {
 			}
 			a.mergeCloudProgressItems(progressItems)
 
-			// 反向合并短剧收藏
+			// 反向合并短剧收藏（含删除墓碑）
 			dScope := currentDramaScope()
 			dramaFavChanged := false
 			for _, f := range parsed.Data.Favorites {
-				if f.Removed || f.Action == "remove" {
-					continue
-				}
 				did, err := strconv.ParseInt(f.ID, 10, 64)
 				if err != nil || did <= 0 {
 					continue
@@ -551,6 +548,13 @@ func (a *app) syncCloudProgressAsync() {
 				key := dScope + "|" + strconv.FormatInt(did, 10)
 				rec := a.dramaLibrary.records[key]
 				ts := time.UnixMilli(f.Timestamp)
+				if f.Removed || f.Action == "remove" {
+					if rec != nil && !rec.FollowedAt.IsZero() && !ts.Before(rec.FollowedAt) {
+						rec.FollowedAt = time.Time{}
+						dramaFavChanged = true
+					}
+					continue
+				}
 				if rec == nil {
 					a.dramaLibrary.records[key] = &dramaLibraryRecord{
 						Drama:      vcp.DramaItem{ID: did, Title: f.Title, CoverURL: f.Cover, Category: f.Category},
@@ -567,17 +571,31 @@ func (a *app) syncCloudProgressAsync() {
 				a.flushDramaLibrary()
 			}
 
-			// 反向合并音乐收藏
+			// 反向合并音乐收藏（含删除墓碑）
 			if a.liked == nil {
 				a.liked = map[int64]bool{}
 			}
 			musicChanged := false
 			for _, mf := range parsed.Data.MusicFavorites {
-				if mf.Removed || mf.Action == "remove" {
+				tid, err := strconv.ParseInt(mf.ID, 10, 64)
+				if err != nil || tid <= 0 {
 					continue
 				}
-				tid, err := strconv.ParseInt(mf.ID, 10, 64)
-				if err != nil || tid <= 0 || mf.Title == "" {
+				if mf.Removed || mf.Action == "remove" {
+					if a.liked[tid] {
+						delete(a.liked, tid)
+						var kept []netease.Track
+						for _, ex := range a.favoriteTracks {
+							if ex.ID != tid {
+								kept = append(kept, ex)
+							}
+						}
+						a.favoriteTracks = kept
+						musicChanged = true
+					}
+					continue
+				}
+				if mf.Title == "" {
 					continue
 				}
 				if !a.liked[tid] {
@@ -596,16 +614,23 @@ func (a *app) syncCloudProgressAsync() {
 				a.saveFavorites()
 			}
 
-			// 反向合并播客订阅
+			// 反向合并播客订阅（含删除墓碑）
 			a.ensureLocalSubscribedPodcasts()
 			podChanged := false
 			if a.podcastTab != nil {
 				for _, ps := range parsed.Data.PodcastSubs {
-					if ps.Removed || ps.Action == "remove" {
+					pid, err := strconv.ParseInt(ps.ID, 10, 64)
+					if err != nil || pid <= 0 {
 						continue
 					}
-					pid, err := strconv.ParseInt(ps.ID, 10, 64)
-					if err != nil || pid <= 0 || ps.Title == "" {
+					if ps.Removed || ps.Action == "remove" {
+						if a.isPodcastSubscribedLocally(pid) {
+							a.podcastTab.unsubscribed(pid)
+							podChanged = true
+						}
+						continue
+					}
+					if ps.Title == "" {
 						continue
 					}
 					if !a.isPodcastSubscribedLocally(pid) {
@@ -708,6 +733,29 @@ func (a *app) mergeCloudProgressItems(items []cloudProgressItem) {
 		a.dramaLibrary.dirty = true
 		a.flushDramaLibrary()
 	}
+}
+
+func (a *app) pushCloudAssetAction(field string, item map[string]any) {
+	id := a.ensureLocalIdentityCard()
+	if id == nil || field == "" || len(item) == 0 {
+		return
+	}
+	go func() {
+		payload := map[string]any{
+			"nodeAddress": id.Address,
+			"deviceId":    a.cloudDeviceID,
+			field:         []any{item},
+		}
+		raw, _ := json.Marshal(payload)
+		req, _ := http.NewRequest("POST", a.cloudGatewayBaseURL()+"/api/v3/account/sync", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		signIdentityRequest(req, id, raw)
+		client := &http.Client{Timeout: 6 * time.Second}
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+	}()
 }
 
 func (a *app) pushSingleCloudProgress(mediaType, mediaID, title, cover, category string, episode int, positionSec float64, watchedAt time.Time) {
