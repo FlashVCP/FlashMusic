@@ -1126,6 +1126,9 @@ func (a *app) unifiedIdentityModal(c *ui.Context) {
 				})
 				if btn.Clicked() {
 					a.cloudModalTab = t.idx
+					if t.idx == 1 && len(a.cloudDevices) == 0 {
+						go a.registerCurrentDevice()
+					}
 					a.redraw()
 				}
 			}
@@ -1771,6 +1774,7 @@ func (a *app) applyImportedIdentity(imported *identity.Identity, statusMsg strin
 	a.cloudInviterStatus = ""
 	a.cloudSyncStatus = statusMsg
 	a.syncCloudProgressAsync()
+	go a.registerCurrentDevice()
 }
 
 func (a *app) startDesktopQRAuthSession() {
