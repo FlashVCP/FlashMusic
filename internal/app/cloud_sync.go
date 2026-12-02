@@ -990,7 +990,7 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 				AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.TextInputBase(c.Key("id-export-pass-input"), &a.cloudExportPass).
-						Placeholder("可选保护口令（留空=免密迁移）").
+						Placeholder("加把密码锁保护（不填就能直接扫）").
 						Grow(1).Height(30).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline)
 					if strings.TrimSpace(a.cloudExportPass) != "" {
 						ui.Box(c).Padding(4, 8).Radius(6).Background(ui.Hex("#10b981").Alpha(0.14)).Children(func() {
@@ -1038,7 +1038,7 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 		ui.Text(c, "在其他设备已有身份卡？导入即可合并云端进度").FontSize(12).FontWeight(500).TextColor(p.text)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.TextInputBase(c.Key("id-import-input"), &a.cloudImportInput).
-				Placeholder("粘贴 FVCP-ID1:...、12 词助记词或私钥 Hex").
+				Placeholder("粘贴其他设备复制的身份码或助记词").
 				Grow(1).Height(34).PaddingX(10).Radius(8).Background(p.card).Border(1, p.hairline)
 			importClicked := a.cinemaButton(c.Key("id-import-btn"), "导入切换", false).Clicked()
 			imageClicked := a.cinemaButton(c.Key("id-import-image-btn"), "导入二维码图片", false).Clicked()
@@ -1112,7 +1112,7 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 		if a.cloudImportNeedsPass {
 			ui.Row(c.Key("id-import-pass-row")).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.TextInputBase(c.Key("id-import-pass-input"), &a.cloudImportPass).
-					Placeholder("请输入该身份卡的保护口令").
+					Placeholder("这张身份卡加了锁，请输入密码解锁").
 					Grow(1).Height(32).PaddingX(10).Radius(8).Background(p.card).Border(1, ui.Hex("#f59e0b"))
 				if a.cinemaButton(c.Key("id-import-unlock-btn"), "解密导入", true).Clicked() {
 					var imported *identity.Identity
