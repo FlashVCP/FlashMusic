@@ -1209,9 +1209,9 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 					}
 				}
 
-				mnLabel := "助记词"
+				mnLabel := "备份身份卡"
 				if a.cloudShowMnemonic {
-					mnLabel = "隐藏"
+					mnLabel = "收起备份"
 				}
 				mnBtn := ui.ButtonBase(c.Key("id-toggle-mnemonic")).Height(28).PaddingX(10).Radius(7).
 					Background(p.card).Border(1, p.hairline).Center().FocusRing(false)
@@ -1281,6 +1281,30 @@ func (a *app) renderIdentityCardTab(c *ui.Context, p palette, id *identity.Ident
 				}
 			})
 			ui.Text(c, id.PrivateKeyHex()).FontSize(11.5).TextColor(p.muted).MaxLines(2)
+
+			ui.Box(c).FillWidth().Height(1).Background(p.hairline)
+
+			ui.Text(c, "换机恢复身份卡（电脑 → 新手机）").FontSize(11.5).FontWeight(600).TextColor(p.accent)
+			if a.cloudBackupQRAddr != id.Address || a.cloudBackupQRCode == nil {
+				if qrPayload, err := id.ExportCompactBase64(identityCardCompactPassword); err == nil && qrPayload != "" {
+					if code, err := qr.Encode(qrPayload, qr.M); err == nil {
+						a.cloudBackupQRAddr = id.Address
+						a.cloudBackupQRCode = code
+					}
+				}
+			}
+			if bCode := a.cloudBackupQRCode; bCode != nil {
+				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(108, 108).Radius(8).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Center().Children(func() {
+						ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+							Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, bCode, 8) })
+					})
+					ui.Column(c).Grow(1).Gap(4).Children(func() {
+						ui.Text(c, "在新手机「账号凭证 → 扫码恢复」扫描此码").FontSize(11.5).FontWeight(500).TextColor(p.text)
+						ui.Text(c, "注意：扫码后将用电脑主卡覆盖该手机的原身份。").FontSize(11).TextColor(p.muted)
+					})
+				})
+			}
 		})
 	}
 

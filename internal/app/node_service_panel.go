@@ -878,6 +878,7 @@ func (a *app) submitModalCreateIdentity(p *nodeServicePanel) {
 	p.activeIdentity = id
 	p.username = id.Address
 	p.password = pass
+	a.applyImportedIdentity(id, "节点中心已创建主卡，正在同步云端...")
 
 	// 导出身份卡至桌面
 	a.exportIdentityCardToDesktop(p)
@@ -1316,6 +1317,7 @@ func (a *app) importIdentityModal(c *ui.Context, p *nodeServicePanel) {
 					p.activeIdentity = imported
 					p.username = imported.Address
 					p.password = p.importPassword
+					a.applyImportedIdentity(imported, "节点中心已切换主卡，正在拉取云端记录...")
 					p.importModalOpen = false
 					a.toast = "🎉 主权身份已成功导入就绪！"
 					p.message = "已成功导入身份: " + imported.Address
@@ -1575,6 +1577,7 @@ func (a *app) createIdentityQuick(p *nodeServicePanel) {
 	}
 	p.activeIdentity = id
 	p.username = id.Address
+	a.applyImportedIdentity(id, "节点中心已创建主卡，正在同步云端...")
 	a.exportIdentityCardToDesktop(p)
 }
 
