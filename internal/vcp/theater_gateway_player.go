@@ -265,16 +265,21 @@ func (s *LocalStreamServer) handleTheaterGatewayMedia(w http.ResponseWriter, r *
 		if err != nil {
 			continue
 		}
-		contentType := strings.ToLower(strings.SplitN(response.Header.Get("Content-Type"), ";", 2)[0])
+		contentType := strings.ToLower(strings.TrimSpace(strings.SplitN(response.Header.Get("Content-Type"), ";", 2)[0]))
+		isHLS := contentType == "application/vnd.apple.mpegurl" || contentType == "application/x-mpegurl"
 		if (response.StatusCode == http.StatusOK || response.StatusCode == http.StatusPartialContent) &&
-			(contentType == "video/mp4" || contentType == "application/octet-stream") {
+			(contentType == "video/mp4" || contentType == "application/octet-stream" || isHLS) {
 			defer response.Body.Close()
 			for _, name := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
 				if value := response.Header.Get(name); value != "" {
 					w.Header().Set(name, value)
 				}
 			}
-			w.Header().Set("Content-Type", "video/mp4")
+			if isHLS {
+				w.Header().Set("Content-Type", contentType)
+			} else {
+				w.Header().Set("Content-Type", "video/mp4")
+			}
 			w.WriteHeader(response.StatusCode)
 			if r.Method != http.MethodHead {
 				_, _ = io.Copy(w, response.Body)
