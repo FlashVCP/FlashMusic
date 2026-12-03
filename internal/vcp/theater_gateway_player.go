@@ -47,7 +47,7 @@ func (s *LocalStreamServer) storeTheaterGatewayAttemptLocked(attempt *theaterGat
 }
 
 func isSupportedGatewayDramaID(id string) bool {
-	return strings.HasPrefix(id, "drama-") || strings.HasPrefix(id, "iqiyi-")
+	return strings.HasPrefix(id, "drama-") || strings.HasPrefix(id, "iqiyi-") || strings.HasPrefix(id, "jd-")
 }
 
 func (s *LocalStreamServer) theaterURLWithGateway(rawURL, drama string, number int) string {
@@ -433,8 +433,8 @@ func ResolveTheaterEpisodeStream(ctx context.Context, drama *DramaItem, episodeI
 	}
 	ch := make(chan res, 2)
 	workers := 0
-	isIqiyi := strings.HasPrefix(targetID, "iqiyi-")
-	if !isIqiyi {
+	isGatewayOnly := strings.HasPrefix(targetID, "iqiyi-") || strings.HasPrefix(targetID, "jd-")
+	if !isGatewayOnly {
 		workers = 1
 		go func() {
 			resolveURL := fmt.Sprintf("%s/stream/resolve?drama_id=%s&ep=%d", baseURL, url.QueryEscape(targetID), epNum)
