@@ -78,6 +78,9 @@ func (d *DramaItem) DisplaySourceLabel() string {
 	if s := strings.TrimSpace(d.SourceLabel); s != "" {
 		return s
 	}
+	if strings.HasPrefix(d.CloudDramaID, "jd-") || d.SourcePlatform == "jd" {
+		return "3号库"
+	}
 	if strings.HasPrefix(d.CloudDramaID, "iqiyi-") || d.SourcePlatform == "iq" {
 		return "2号库"
 	}
