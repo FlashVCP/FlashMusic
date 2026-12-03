@@ -46,13 +46,17 @@ func (s *LocalStreamServer) storeTheaterGatewayAttemptLocked(attempt *theaterGat
 	s.theaterGateway = attempt
 }
 
+func isSupportedGatewayDramaID(id string) bool {
+	return strings.HasPrefix(id, "drama-") || strings.HasPrefix(id, "iqiyi-")
+}
+
 func (s *LocalStreamServer) theaterURLWithGateway(rawURL, drama string, number int) string {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme+"://"+u.Host != s.GetBaseURL() || u.Path != "/player/theater" || !stationIdentity(drama) || number < 1 {
 		return rawURL
 	}
 	// Station material can only be requested for the Station catalog identity.
-	if !strings.HasPrefix(drama, "drama-") {
+	if !isSupportedGatewayDramaID(drama) {
 		return rawURL
 	}
 	sequence, ctx := s.PlaybackContext()
@@ -287,7 +291,7 @@ func (s *LocalStreamServer) issueTheaterTicket(drama string, number int) string 
 	if !strings.HasPrefix(cleanDrama, "drama-") && numericIDRegex.MatchString(cleanDrama) {
 		cleanDrama = "drama-" + cleanDrama
 	}
-	if !stationIdentity(cleanDrama) || !strings.HasPrefix(cleanDrama, "drama-") || number < 1 {
+	if !stationIdentity(cleanDrama) || !isSupportedGatewayDramaID(cleanDrama) || number < 1 {
 		return ""
 	}
 	sequence, ctx := s.PlaybackContext()
@@ -351,7 +355,7 @@ func ResolveTheaterEpisodeStream(ctx context.Context, drama *DramaItem, episodeI
 		if err != nil {
 			return nil, err
 		}
-		resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+		resp, err := (&http.Client{Timeout: 25 * time.Second}).Do(req)
 		if err != nil {
 			return nil, err
 		}
@@ -423,19 +427,23 @@ func ResolveTheaterEpisodeStream(ctx context.Context, drama *DramaItem, episodeI
 		err  error
 	}
 	ch := make(chan res, 2)
-	workers := 1
-	go func() {
-		resolveURL := fmt.Sprintf("%s/stream/resolve?drama_id=%s&ep=%d", baseURL, url.QueryEscape(targetID), epNum)
-		p, err := fetchPlan(raceCtx, resolveURL)
-		ch <- res{p, err}
-	}()
+	workers := 0
+	isIqiyi := strings.HasPrefix(targetID, "iqiyi-")
+	if !isIqiyi {
+		workers = 1
+		go func() {
+			resolveURL := fmt.Sprintf("%s/stream/resolve?drama_id=%s&ep=%d", baseURL, url.QueryEscape(targetID), epNum)
+			p, err := fetchPlan(raceCtx, resolveURL)
+			ch <- res{p, err}
+		}()
+	}
 
 	gatewayDramaID := targetID
-	if !strings.HasPrefix(gatewayDramaID, "drama-") && numericIDRegex.MatchString(gatewayDramaID) {
+	if !isSupportedGatewayDramaID(gatewayDramaID) && numericIDRegex.MatchString(gatewayDramaID) {
 		gatewayDramaID = "drama-" + gatewayDramaID
 	}
-	if strings.HasPrefix(gatewayDramaID, "drama-") {
-		workers = 2
+	if isSupportedGatewayDramaID(gatewayDramaID) {
+		workers++
 		go func() {
 			ticket := srv.issueTheaterTicket(gatewayDramaID, epNum)
 			if ticket == "" {
