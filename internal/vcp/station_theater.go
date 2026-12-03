@@ -130,6 +130,8 @@ func FetchStationTheaterPage(ctx context.Context, endpoint, operatorID string, q
 			Views           int64    `json:"views"`
 			HeatScore       int64    `json:"heatScore"`
 			Origin          string   `json:"origin"`
+			SourcePlatform  string   `json:"sourcePlatform"`
+			SourceLabel     string   `json:"sourceLabel"`
 		} `json:"list"`
 		Total    *int   `json:"total"`
 		Page     int    `json:"page"`
@@ -202,7 +204,8 @@ func FetchStationTheaterPage(ctx context.Context, endpoint, operatorID string, q
 			Title: title, CoverURL: strings.TrimSpace(row.CoverURL),
 			Category: row.Category, Tags: row.Tags, EpisodeCount: row.TotalEpisodes,
 			Description: description, PlayCount: max(row.Views, row.HeatScore),
-			Origin: origin, StreamMode: mode, RankingPosition: rank, AwaitingRelease: awaitingRelease,
+			Origin: origin, SourcePlatform: strings.TrimSpace(row.SourcePlatform), SourceLabel: strings.TrimSpace(row.SourceLabel),
+			StreamMode: mode, RankingPosition: rank, AwaitingRelease: awaitingRelease,
 		})
 	}
 	return result, nil

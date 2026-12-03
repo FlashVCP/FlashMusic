@@ -30,7 +30,9 @@ type syncDramaRow struct {
 	TotalEpisodes int      `json:"totalEpisodes"`
 	Views         int64    `json:"views"`
 	HeatScore     int64    `json:"heatScore"`
-	Origin        string   `json:"origin"`
+	Origin         string   `json:"origin"`
+	SourcePlatform string   `json:"sourcePlatform"`
+	SourceLabel    string   `json:"sourceLabel"`
 }
 
 // FetchStationDramaSync 从网关拉取短剧全量分片或增量同步数据（含已下架 RemovedUIIDs）
@@ -109,8 +111,10 @@ func FetchStationDramaSyncWithOptions(ctx context.Context, endpoint, trustedOrig
 			EpisodeCount: row.TotalEpisodes,
 			Description:  desc,
 			PlayCount:    max(row.Views, row.HeatScore),
-			Origin:       origin,
-			StreamMode:   mode,
+			Origin:         origin,
+			SourcePlatform: strings.TrimSpace(row.SourcePlatform),
+			SourceLabel:    strings.TrimSpace(row.SourceLabel),
+			StreamMode:     mode,
 		})
 	}
 

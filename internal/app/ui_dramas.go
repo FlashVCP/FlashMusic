@@ -500,7 +500,7 @@ func (a *app) dramaHeroBanner(c *ui.Context, hero *vcp.DramaItem) {
 						})
 					}
 					ui.Box(c).Padding(3, 8, 3, 8).Radius(4).Background(p.press).Children(func() {
-						ui.Text(c, hero.Origin.OriginLabel()).FontSize(12).FontWeight(600).TextColor(p.accent)
+						ui.Text(c, hero.DisplaySourceLabel()).FontSize(12).FontWeight(600).TextColor(p.accent)
 					})
 				})
 
@@ -610,7 +610,7 @@ func (a *app) dramaCard(c *ui.Context, drama *vcp.DramaItem) {
 						})
 					}
 					ui.Spacer(c)
-					ui.Text(c, drama.Origin.OriginLabel()).FontSize(12).FontWeight(500).TextColor(white.Alpha(0.75))
+					ui.Text(c, drama.DisplaySourceLabel()).FontSize(12).FontWeight(500).TextColor(white.Alpha(0.75))
 				})
 			})
 		})

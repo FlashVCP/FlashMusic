@@ -61,10 +61,30 @@ type DramaItem struct {
 	DownloadedCount int                 `json:"downloadedCount,omitempty"`
 	LocalCoverPath  string              `json:"-"`
 	Origin          ContentOrigin       `json:"origin"`
+	SourcePlatform  string              `json:"sourcePlatform,omitempty"`
+	SourceLabel     string              `json:"sourceLabel,omitempty"`
 	StreamMode      string              `json:"stream_mode"`
 	StationURL      string              `json:"station_url"`
 	RankingPosition int                 `json:"ranking_position,omitempty"`
 	AwaitingRelease bool                `json:"awaiting_release,omitempty"`
+}
+
+// DisplaySourceLabel returns the gateway-provided source label (e.g. 1号库 / 2号库),
+// falling back to cloudDramaId prefix or origin label.
+func (d *DramaItem) DisplaySourceLabel() string {
+	if d == nil {
+		return "1号库"
+	}
+	if s := strings.TrimSpace(d.SourceLabel); s != "" {
+		return s
+	}
+	if strings.HasPrefix(d.CloudDramaID, "iqiyi-") || d.SourcePlatform == "iq" {
+		return "2号库"
+	}
+	if d.Origin == OriginCloud || d.Origin == "" {
+		return "1号库"
+	}
+	return d.Origin.OriginLabel()
 }
 
 // EpisodeItem represents an individual episode in a drama.
