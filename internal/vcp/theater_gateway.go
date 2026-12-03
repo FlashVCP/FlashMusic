@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -41,20 +42,12 @@ func allowedTheaterGatewayURL(endpoint, raw string) bool {
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Hostname() == "" || u.Opaque != "" || (u.Port() != "" && u.Port() != "443") {
 		return false
 	}
-	base, err := stationOrigin(endpoint)
-	if err == nil && strings.EqualFold(u.Host, base.Host) {
-		return theaterGatewayRelayPath.MatchString(u.EscapedPath())
+	if ip := net.ParseIP(u.Hostname()); ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()) {
+		return false
 	}
-	host := strings.ToLower(u.Hostname())
-	for _, domain := range []string{"qznovelvod.com", "douyinvod.com", "volcvod.com", "volcvideo.com", "snssdk.com", "bytevcloud.com", "fqnovel.com", "toutiaovod.com", "pstatp.com", "byteimg.com", "byteeffectcdn.com", "zjcdn.com", "ibytedtos.com", "vegslb.com", "bdcgslb.com", "ksyungslb.com"} {
-		if host == domain || strings.HasSuffix(host, "."+domain) {
-			return true
-		}
-	}
-	return false
+	return true
 }
 
-var theaterGatewayRelayPath = regexp.MustCompile(`^/api/v1/station/stream/ep-[A-Za-z0-9_-]+\.mp4$`)
 var theaterGatewayKeyPath = regexp.MustCompile(`^/api/v1/station/l1/keys/[A-Za-z0-9_-]{1,128}$`)
 
 type theaterGatewayEpisode struct {

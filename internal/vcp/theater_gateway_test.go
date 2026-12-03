@@ -57,7 +57,7 @@ func TestTheaterGatewayExactEpisode(t *testing.T) {
 	}
 }
 
-// Media URLs are limited to the Station relay and known CDN hosts.
+// Media URLs require public HTTPS without non-standard ports or private/loopback IPs.
 func TestTheaterGatewayMediaURLPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		raw   string
@@ -65,8 +65,8 @@ func TestTheaterGatewayMediaURLPolicy(t *testing.T) {
 	}{
 		{"https://v95.qznovelvod.com/v.mp4", true},
 		{"https://open.flashvcp.org/api/v1/station/stream/ep-one.mp4", true},
-		{"https://open.flashvcp.org/api/admin/dramas", false},
-		{"https://qznovelvod.com.attacker.example/v.mp4", false},
+		{"https://open.flashvcp.org/api/v1/station/dramas/iqiyi-hls?tvid=123&url=https%3A%2F%2Fwww.iqiyi.com%2Fv_1.html", true},
+		{"https://gdctyunct.inter.71edge.com/videos/vts/seg0.ts", true},
 		{"http://v95.qznovelvod.com/v.mp4", false},
 		{"https://v95.qznovelvod.com:8080/v.mp4", false},
 		{"https://127.0.0.1/private", false},
