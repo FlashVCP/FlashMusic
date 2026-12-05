@@ -850,8 +850,12 @@ func (p *dramaMPVPlayer) PlayDirectStream(
 		if !stillValid {
 			return
 		}
-		if strings.Contains(playTarget, "bilivideo.com") {
-			_ = active.client.SetPropertyString("referrer", "https://live.bilibili.com/")
+		if strings.Contains(playTarget, "bilivideo.com") || strings.Contains(playTarget, "bilivideo.cn") {
+			ref := "https://www.bilibili.com/"
+			if isLiveStream {
+				ref = "https://live.bilibili.com/"
+			}
+			_ = active.client.SetPropertyString("referrer", ref)
 			_ = active.client.SetPropertyString("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 		} else {
 			_ = active.client.SetPropertyString("referrer", "")
