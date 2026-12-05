@@ -1,5 +1,6 @@
 /resources/windows-amd64/node-agent/
 /resources/windows-amd64/libmpv-2.dll
+/resources/*/livekit/
 /build/
 /.mygo/
 /.keys/

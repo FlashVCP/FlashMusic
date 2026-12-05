@@ -99,6 +99,12 @@ type settings struct {
 		NodeDisableStorage bool `json:"nodeDisableStorage,omitempty"`
 		// NodeYieldOnPlay throttles background node traffic while foreground media is playing (nil => true).
 		NodeYieldOnPlay *bool `json:"nodeYieldOnPlay,omitempty"`
+		// NodeLastUploadMbps stores the last measured Guangzhou BGP upload bandwidth in Mbps.
+		NodeLastUploadMbps float64 `json:"nodeLastUploadMbps,omitempty"`
+		// NodeLastSpeedtestAt stores the Unix timestamp (seconds) of the last successful upload speedtest.
+		NodeLastSpeedtestAt int64 `json:"nodeLastSpeedtestAt,omitempty"`
+		// NodeLastSpeedtestIP stores the public IPv4 observed during the last speedtest to detect network changes.
+		NodeLastSpeedtestIP string `json:"nodeLastSpeedtestIP,omitempty"`
 
 	path string // where they were loaded from, and are saved to
 }

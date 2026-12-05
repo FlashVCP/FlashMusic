@@ -2,10 +2,13 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"netease-music-mygo/internal/nodesession"
 )
@@ -35,56 +38,247 @@ func (a *app) nodeCenterView(c *ui.Context) {
 }
 
 func (a *app) nodeCenterContent(c *ui.Context, standalone bool) {
-	p := a.pal
 	ui.Column(c.Key("node-center-content")).Gap(14).Children(func() {
-		tabs := []struct {
-			name string
-			icon *ui.SVG
-		}{
-			{"运行概览", iconServer},
-			{"环境健康", iconCheck},
-			{"共享策略与存储", iconFolder},
-			{"资产与收益 (XFB)", iconCoins},
-			{"云端任务账单", iconNetwork},
-			{"诊断", iconReload},
+		if a.nodeTab == 1 && !standalone {
+			a.nodeStorageAndEarningsPage(c)
+			return
 		}
+		a.nodeServiceView(c)
+	})
+}
 
-		ui.Row(c.Key("nc-tab-bar")).Wrap().Gap(8).Children(func() {
-			for i, t := range tabs {
-				if standalone && i >= 2 && i <= 4 {
-					continue
-				}
-				tabIdx := i
-				active := a.nodeTab == tabIdx
-				btn := pillButton(c.Key(fmt.Sprintf("nc-tab-%d", i)), t.icon, t.name, p.hover, p.text)
-				if active {
-					btn.Background(p.accent).TextColor(p.onAccent).Border(0, ui.Transparent)
-				} else {
-					btn.Background(p.card).TextColor(p.muted).Border(1, p.hairline)
-				}
-				if btn.Clicked() {
-					a.nodeTab = tabIdx
-				}
-			}
+func (a *app) nodeYieldEnabled() bool {
+	if a.settings.NodeYieldOnPlay == nil {
+		return true
+	}
+	return *a.settings.NodeYieldOnPlay
+}
+
+func (a *app) effectiveNodeCacheDir() string {
+	if d := strings.TrimSpace(a.settings.NodeCacheDir); d != "" {
+		return d
+	}
+	if a.nodeService != nil && strings.TrimSpace(a.nodeService.root) != "" {
+		return filepath.Join(a.nodeService.root, "edge-cache")
+	}
+	if dir, err := os.UserConfigDir(); err == nil && dir != "" {
+		return filepath.Join(dir, "FlashMusic", "edge-cache")
+	}
+	return filepath.Join(os.TempDir(), "flashmusic-edge-cache")
+}
+
+func (a *app) effectiveNodeQuotaBytes() int64 {
+	if a.settings.NodeQuotaGB >= 20 {
+		return a.settings.NodeQuotaGB * 1024 * 1024 * 1024
+	}
+	if a.nodeTotalQuotaBytes > 0 {
+		return a.nodeTotalQuotaBytes
+	}
+	return 50 * 1024 * 1024 * 1024
+}
+
+// nodeStorageAndEarningsPage renders the unified "空间与收益" page with real state only (zero fake metrics).
+func (a *app) nodeStorageAndEarningsPage(c *ui.Context) {
+	pal := a.pal
+	p := a.getNodeService()
+
+	ui.Column(c.Key("tab-storage-earnings")).Gap(16).Children(func() {
+		// 1. 共享偏好与硬盘空间
+		ui.Box(c.Key("storage-pref-card")).Radius(14).Background(pal.card).
+			Border(1, pal.hairline).Padding(18, 20, 18, 20).Children(func() {
+			ui.Column(c).Gap(12).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "共享偏好与硬盘空间").FontSize(15).FontWeight(700).TextColor(pal.text)
+					ui.Spacer(c)
+					ui.Text(c, "沙盒隔离 · 仅缓存公开加密分片").FontSize(12).TextColor(pal.faint)
+				})
+
+				// 开机自启与观影优先开关
+				yieldOn := a.nodeYieldEnabled()
+				rtcOn := !a.settings.NodeDisableRTC
+				storageOn := !a.settings.NodeDisableStorage
+				ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+					autoBtn := pillButton(c.Key("toggle-autostart"), nil,
+						map[bool]string{true: "✓ 开机自动开启共享", false: "○ 开机自动开启共享"}[a.settings.AutoStartNode],
+						pal.hover, map[bool]ui.Color{true: pal.accent, false: pal.muted}[a.settings.AutoStartNode]).
+						Border(1, pal.hairline)
+					if autoBtn.Clicked() {
+						a.settings.AutoStartNode = !a.settings.AutoStartNode
+						_ = a.settings.save()
+					}
+
+					yieldBtn := pillButton(c.Key("toggle-yield"), nil,
+						map[bool]string{true: "✓ 观影优先自动让路", false: "○ 观影优先自动让路"}[yieldOn],
+						pal.hover, map[bool]ui.Color{true: pal.accent, false: pal.muted}[yieldOn]).
+						Border(1, pal.hairline)
+					if yieldBtn.Clicked() {
+						next := !yieldOn
+						a.settings.NodeYieldOnPlay = &next
+						_ = a.settings.save()
+					}
+
+					rtcBtn := pillButton(c.Key("toggle-rtc-cap"), nil,
+						map[bool]string{true: "✓ 开启「带宽加速」", false: "○ 开启「带宽加速」"}[rtcOn],
+						pal.hover, map[bool]ui.Color{true: pal.accent, false: pal.muted}[rtcOn]).
+						Border(1, pal.hairline)
+					if rtcBtn.Clicked() {
+						a.settings.NodeDisableRTC = !a.settings.NodeDisableRTC
+						_ = a.settings.save()
+					}
+
+					storageBtn := pillButton(c.Key("toggle-storage-cap"), nil,
+						map[bool]string{true: "✓ 开启「硬盘缓存」", false: "○ 开启「硬盘缓存」"}[storageOn],
+						pal.hover, map[bool]ui.Color{true: pal.accent, false: pal.muted}[storageOn]).
+						Border(1, pal.hairline)
+					if storageBtn.Clicked() {
+						a.settings.NodeDisableStorage = !a.settings.NodeDisableStorage
+						_ = a.settings.save()
+					}
+				})
+
+				// 缓存目录显示、更改目录按钮与系统盘提示
+				cacheDir := a.effectiveNodeCacheDir()
+				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, "缓存目录："+cacheDir).FontSize(12).TextColor(pal.muted).Selectable()
+					changeDirBtn := pillButton(c.Key("btn-change-cache-dir"), iconFolder, "更改目录", pal.hover, pal.text).
+						Border(1, pal.hairline)
+					if changeDirBtn.Clicked() {
+						go func() {
+							paths, dErr := mygo.Dialog.Open(mygo.OpenDialogOptions{
+								Parent:      a.win,
+								Title:       "选择共享缓存目录",
+								DefaultPath: cacheDir,
+								Directory:   true,
+							})
+							if dErr == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+								a.settings.NodeCacheDir = strings.TrimSpace(paths[0])
+								_ = a.settings.save()
+								a.toast = "已更新共享缓存目录：" + a.settings.NodeCacheDir
+							}
+						}()
+					}
+					ui.Spacer(c)
+					if runtime.GOOS == "windows" && strings.HasPrefix(strings.ToUpper(cacheDir), "C:") {
+						ui.Text(c, "💡 建议选择非系统盘（如 D 盘）").FontSize(11.5).TextColor(ui.RGBA(217, 119, 6, 255))
+					}
+				})
+
+				// 最大共享空间配额档位
+				currentQuotaBytes := a.effectiveNodeQuotaBytes()
+				ui.Text(c, "最大共享空间配额（至少需 20 GB 可用空间）").FontSize(12.5).TextColor(pal.muted)
+				ui.Row(c).Wrap().Gap(8).Children(func() {
+					for _, gb := range []int64{20, 50, 100, 200} {
+						quotaBytes := gb * 1024 * 1024 * 1024
+						active := currentQuotaBytes == quotaBytes
+						btn := pillButton(c.Key(fmt.Sprintf("quota-%d", gb)), nil, fmt.Sprintf("%d GB", gb),
+							map[bool]ui.Color{true: pal.accent, false: pal.hover}[active],
+							map[bool]ui.Color{true: pal.onAccent, false: pal.text}[active])
+						if !active {
+							btn.Border(1, pal.hairline)
+						}
+						if btn.Clicked() {
+							a.settings.NodeQuotaGB = gb
+							a.nodeTotalQuotaBytes = quotaBytes
+							_ = a.settings.save()
+						}
+					}
+					clearBtn := pillButton(c.Key("btn-clear-cache"), iconTrash, "一键清理缓存", pal.hover, pal.text).
+						Border(1, pal.hairline)
+					if clearBtn.Clicked() {
+						_ = os.RemoveAll(cacheDir)
+						_ = os.MkdirAll(cacheDir, 0o700)
+						a.nodeCachedBytes = 0
+						a.toast = "已清空本地共享缓存，空间已全部释放"
+					}
+				})
+
+				freeGB := float64(availableDiskBytes(cacheDir)) / (1024 * 1024 * 1024)
+				ui.Text(c, fmt.Sprintf("安全预留保护：当前磁盘可用 %.1f GB · 始终为您的磁盘保留至少 15%%（或 10 GB）空余空间，绝不塞满硬盘。", freeGB)).
+					FontSize(12).TextColor(pal.faint)
+			})
 		})
 
-		if a.nodeTab >= 2 && a.nodeTab <= 4 {
-			ui.Text(c, "演示数据 · 与当前节点会话无关").FontSize(12).TextColor(p.muted)
+		// 2. 收益与结算（仅展示真实数据）
+		balStr := "0.0000 XFB"
+		earnedStr := "0.0000 XFB"
+		claimedStr := "0.0000 XFB"
+		if p.entitlementBalance != nil {
+			balStr = p.entitlementBalance.FormattedBalance
+			earnedStr = fmt.Sprintf("%.4f XFB", float64(p.entitlementBalance.TotalEarnedUnits)/10000.0)
+			claimedStr = fmt.Sprintf("%.4f XFB", float64(p.entitlementBalance.ClaimedUnits)/10000.0)
 		}
-		switch a.nodeTab {
-		case 1:
-			a.nodeEnvironmentTab(c)
-		case 2:
-			a.nodeSharingTab(c)
-		case 3:
-			a.nodeAssetsTab(c)
-		case 4:
-			a.nodeTaskHistoryTab(c)
-		case 5:
-			a.nodeDiagnosticsTab(c)
-		default:
-			a.nodeServiceView(c)
-		}
+
+		ui.Box(c.Key("real-earnings-card")).Radius(14).Background(pal.card).
+			Border(1, pal.hairline).Padding(18, 20, 18, 20).Children(func() {
+			ui.Column(c).Gap(12).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "收益与结算").FontSize(15).FontWeight(700).TextColor(pal.text)
+					ui.Spacer(c)
+					ui.Text(c, "按真实有效直连贡献结算 · 无保底补贴").FontSize(12).TextColor(pal.faint)
+				})
+
+				ui.Row(c).Gap(10).Children(func() {
+					a.nodeMetricCard(c, "待领取收益", balStr, "可转入账户金库", iconCoins, pal.accent)
+					a.nodeMetricCard(c, "累计已获得", earnedStr, "真实直连服务累计", iconBolt, ui.Hex("#10b981"))
+					a.nodeMetricCard(c, "已转入金库", claimedStr, "已上链核销总额", iconWallet, ui.Hex("#3b82f6"))
+				})
+
+				ui.Row(c).Wrap().Gap(8).Children(func() {
+					ui.PrimaryButton(c.Key("se-claim-btn"), "领取到账户金库").OnClick(func() { a.claimXFBToChain(p) })
+					ui.Button(c.Key("se-settle-btn"), "立即结算当前贡献").OnClick(func() { a.settleCurrentContribution(p) })
+					ui.Button(c.Key("se-refresh-btn"), "刷新明细").OnClick(func() { a.refreshGoodPayBalance(p) })
+				})
+
+				ui.Box(c).Padding(12, 14, 12, 14).Radius(10).Background(pal.hover).Border(1, pal.hairline).Children(func() {
+					ui.Text(c, "暂无贡献记录。开启节点并成功为附近观众提供直连服务后，将在此实时显示。").
+						FontSize(12.5).TextColor(pal.muted)
+				})
+			})
+		})
+
+		// 3. 主权账号凭证
+		ui.Box(c.Key("sovereign-card-box")).Radius(14).Background(pal.card).
+			Border(1, pal.hairline).Padding(18, 20, 18, 20).Children(func() {
+			ui.Column(c).Gap(10).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "主权账号凭证").FontSize(15).FontWeight(700).TextColor(pal.text)
+					ui.Spacer(c)
+					if p.activeIdentity != nil {
+						addr := p.activeIdentity.Address
+						short := addr
+						if len(addr) > 14 {
+							short = addr[:6] + "..." + addr[len(addr)-4:]
+						}
+						ui.Text(c, "当前凭证："+short).FontSize(12.5).FontWeight(600).TextColor(pal.accent)
+					} else {
+						ui.Text(c, "尚未创建主权凭证").FontSize(12.5).TextColor(pal.muted)
+					}
+				})
+				ui.Text(c, "您的凭证私钥仅加密保存在本机，不绑定手机号或邮箱，用于确认收益归属。").FontSize(12).TextColor(pal.faint)
+				ui.Row(c).Wrap().Gap(8).Children(func() {
+					if p.activeIdentity != nil {
+						ui.Button(c.Key("se-backup-btn"), "备份助记词").OnClick(func() {
+							p.backupModalOpen = true
+							p.backupVerified = false
+							p.backupError = ""
+						})
+						ui.Button(c.Key("se-import-btn"), "导入或切换凭证").OnClick(func() {
+							p.importModalOpen = true
+							p.importError = ""
+						})
+					} else {
+						ui.PrimaryButton(c.Key("se-create-id-btn"), "生成本地凭证").OnClick(func() {
+							p.showIdentityModal = "create"
+							p.identityModalOpen = true
+						})
+						ui.Button(c.Key("se-import-id-btn"), "导入已有凭证").OnClick(func() {
+							p.importModalOpen = true
+							p.importError = ""
+						})
+					}
+				})
+			})
+		})
 	})
 }
 

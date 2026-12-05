@@ -50,6 +50,10 @@ func TestNodeServiceUnavailableBuild(t *testing.T) {
 	t.Setenv("FLASHMUSIC_NODE_STATE_ROOT", root)
 	defer a.closeNodeService()
 	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
+	if err := view.Click("高级诊断 ▾"); err != nil {
+		t.Fatalf("failed to open advanced diagnostics: %v", err)
+	}
+	view.Frame()
 	if err := view.Click("检查审核并启动"); err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +73,10 @@ func TestNodeServiceCanResubmitVerifiedIdentity(t *testing.T) {
 	defer a.closeNodeService()
 	s := nodesession.Status{ApplicationID: "selected-application", Stage: "IDENTITY_VERIFIED"}
 	view := ui.NewTester(func(c *ui.Context) { a.drawNodeService(c, p, s) }, 760, 620)
+	if err := view.Click("高级诊断 ▾"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
 	if err := view.Click("预检并提交"); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +103,10 @@ func TestNodeServiceSidebarStartRequiresAgent(t *testing.T) {
 	t.Setenv("FLASHMUSIC_NODE_AGENT_EXE", "")
 	a.route = route{page: pageNodeBoard}
 	view := ui.NewTester(a.view, 1280, 760)
+	if err := view.Click("高级诊断 ▾"); err != nil {
+		t.Fatalf("failed to open advanced diagnostics: %v", err)
+	}
+	view.Frame()
 	if err := view.Click("检查审核并启动"); err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +154,10 @@ func TestNodeServiceColdStartReportsAgentFailure(t *testing.T) {
 	a.postUI = func(f func()) { result <- f }
 	defer a.closeNodeService()
 	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
+	if err := view.Click("高级诊断 ▾"); err != nil {
+		t.Fatalf("failed to open advanced diagnostics: %v", err)
+	}
+	view.Frame()
 	if err := view.Click("检查审核并启动"); err != nil {
 		t.Fatal(err)
 	}
@@ -388,14 +404,24 @@ func TestNodeServiceWeb3NodeStartStopFlow(t *testing.T) {
 	p := a.getNodeService()
 	defer a.closeNodeService()
 
-	// 1. Create Identity
+	// 1. Create Identity & inject admitted NAT probe
 	p.password = "StrongPass2026!"
+	p.natProbeFn = func(string) STUNProbeResult {
+		return STUNProbeResult{
+			NATType:             "CONE",
+			Admitted:            true,
+			RealtimeCapable:     true,
+			SegmentCacheCapable: true,
+			AvailableDiskBytes:  50 * 1024 * 1024 * 1024,
+			Capabilities:        []string{"rtc_bandwidth", "edge_storage"},
+		}
+	}
 	a.createIdentityQuick(p)
 
 	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
 
 	// 2. Start Node directly with Web3 identity
-	if err := view.Click("▶ 启动节点"); err != nil {
+	if err := view.Click("一键开启共享"); err != nil {
 		t.Fatalf("failed to click start: %v", err)
 	}
 	view.Frame()
@@ -403,7 +429,7 @@ func TestNodeServiceWeb3NodeStartStopFlow(t *testing.T) {
 	if !p.web3NodeSharing || p.web3NodeSessionID == "" {
 		t.Fatal("node should be in web3 sharing mode")
 	}
-	if !view.HasText("🟢 正在共享分片中 · 流量贡献中") {
+	if !view.HasText("🟢 已接入加速网络 · 待命中（穿透端口已就绪）") {
 		t.Fatal("sharing status badge not shown")
 	}
 
@@ -414,12 +440,43 @@ func TestNodeServiceWeb3NodeStartStopFlow(t *testing.T) {
 	}
 
 	// 4. Stop Node
-	if err := view.Click("停止节点"); err != nil {
+	if err := view.Click("停止共享"); err != nil {
 		t.Fatalf("failed to click stop: %v", err)
 	}
 	view.Frame()
 	if p.web3NodeSharing {
 		t.Fatal("node should no longer be sharing after stop")
+	}
+}
+
+func TestNodeServiceWeb3NodeBlockedBySymmetricNAT(t *testing.T) {
+	a := newTestApp()
+	root := t.TempDir()
+	t.Setenv("FLASHMUSIC_NODE_STATE_ROOT", root)
+	p := a.getNodeService()
+	defer a.closeNodeService()
+
+	p.password = "StrongPass2026!"
+	p.natProbeFn = func(string) STUNProbeResult {
+		return STUNProbeResult{
+			NATType:         "SYMMETRIC",
+			Admitted:        false,
+			RejectionReason: "SYMMETRIC_NAT_BLOCKED",
+		}
+	}
+	a.createIdentityQuick(p)
+
+	view := ui.NewTester(a.nodeCenterWindowView, 760, 620)
+	if err := view.Click("一键开启共享"); err != nil {
+		t.Fatalf("failed to click start: %v", err)
+	}
+	view.Frame()
+
+	if p.web3NodeSharing {
+		t.Fatal("symmetric NAT node without IPv6 must be blocked from starting")
+	}
+	if !view.HasText("🔴 路由器限制了直连，暂不可开启") {
+		t.Fatalf("expected user-friendly router guidance text, got message %q", p.message)
 	}
 }
 

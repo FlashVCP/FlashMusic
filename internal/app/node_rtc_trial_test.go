@@ -62,13 +62,14 @@ func TestNodeRTCTrialDiagnosticNavigation(t *testing.T) {
 			destination = a.nodeCenterWindowView
 			width = 760
 		}
-		view := ui.NewTester(destination, width, 760)
+		view := ui.NewTester(destination, width, 1400)
 		if err := view.Click("确认热点能上网"); err == nil {
 			t.Fatal("overview exposed the trial control")
 		}
-		if err := view.Click("诊断"); err != nil {
+		if err := view.Click("高级诊断 ▾"); err != nil {
 			t.Fatal(err)
 		}
+		view.Frame()
 		if err := view.Click("确认热点能上网"); err != nil {
 			t.Fatal(err)
 		}
