@@ -82,9 +82,12 @@ type dramaMPVPlayer struct {
 	loading      bool
 	loadingMsg   string
 	stalled      bool
-	stallTimer   *time.Timer
-	loadWatchdog *time.Timer
-	stallHits    []time.Time
+	stallTimer     *time.Timer
+	stallFailTimer *time.Timer
+	loadWatchdog   *time.Timer
+	loadFailTimer  *time.Timer
+	stallHits      []time.Time
+	prefetchCancel context.CancelFunc
 	errorMsg     string
 	drama        *vcp.DramaItem
 	episodeIndex int
@@ -489,11 +492,15 @@ func (p *dramaMPVPlayer) cancelWatchdogLocked() {
 		p.loadWatchdog.Stop()
 		p.loadWatchdog = nil
 	}
+	if p.loadFailTimer != nil {
+		p.loadFailTimer.Stop()
+		p.loadFailTimer = nil
+	}
 }
 
 func (p *dramaMPVPlayer) armLoadWatchdogLocked(gen uint64, tok string, resumeSec float64) {
 	p.cancelWatchdogLocked()
-	p.loadWatchdog = time.AfterFunc(4500*time.Millisecond, func() {
+	p.loadWatchdog = time.AfterFunc(15*time.Second, func() {
 		p.mu.Lock()
 		if p.closed || p.generation != gen || !p.loading || !p.directMode || p.onDirectEvent == nil {
 			p.mu.Unlock()
@@ -501,7 +508,17 @@ func (p *dramaMPVPlayer) armLoadWatchdogLocked(gen uint64, tok string, resumeSec
 		}
 		cb := p.onDirectEvent
 		p.mu.Unlock()
-		cb("slow", tok, resumeSec, false, false)
+		cb("slow_prompt", tok, resumeSec, false, false)
+	})
+	p.loadFailTimer = time.AfterFunc(60*time.Second, func() {
+		p.mu.Lock()
+		if p.closed || p.generation != gen || !p.loading || !p.directMode || p.onDirectEvent == nil {
+			p.mu.Unlock()
+			return
+		}
+		cb := p.onDirectEvent
+		p.mu.Unlock()
+		cb("slow_failover", tok, resumeSec, false, false)
 	})
 }
 
@@ -510,7 +527,7 @@ func (p *dramaMPVPlayer) handleBufferingLocked(buffering bool) {
 		if p.stallTimer != nil {
 			return
 		}
-		p.stallTimer = time.AfterFunc(mpvStallDebounce, func() {
+		p.stallTimer = time.AfterFunc(15*time.Second, func() {
 			p.mu.Lock()
 			if p.closed {
 				p.mu.Unlock()
@@ -523,35 +540,43 @@ func (p *dramaMPVPlayer) handleBufferingLocked(buffering bool) {
 			pos := active.position
 			tok := active.token
 			active.mu.Unlock()
+			var cb func(string, string, float64, bool, bool)
 			if stillCaching && !p.loading {
 				p.stalled = true
-				var triggerSlow bool
-				var cb func(string, string, float64, bool, bool)
 				if p.directMode && !isLocal && p.onDirectEvent != nil && tok != "" {
-					now := time.Now()
-					kept := p.stallHits[:0]
-					for _, t := range p.stallHits {
-						if now.Sub(t) <= 15*time.Second {
-							kept = append(kept, t)
-						}
-					}
-					kept = append(kept, now)
-					p.stallHits = kept
-					if len(p.stallHits) >= 2 {
-						p.stallHits = nil
-						triggerSlow = true
-						cb = p.onDirectEvent
-					}
+					cb = p.onDirectEvent
 				}
-				p.mu.Unlock()
-				p.requestRedraw()
-				if triggerSlow && cb != nil {
-					cb("slow", tok, pos, false, false)
-				}
-				return
 			}
 			p.mu.Unlock()
+			p.requestRedraw()
+			if cb != nil {
+				cb("slow_prompt", tok, pos, false, false)
+			}
 		})
+		if p.stallFailTimer == nil {
+			p.stallFailTimer = time.AfterFunc(60*time.Second, func() {
+				p.mu.Lock()
+				if p.closed {
+					p.mu.Unlock()
+					return
+				}
+				active := p.slots[p.activeIdx]
+				active.mu.Lock()
+				stillCaching := active.caching
+				isLocal := active.isLocal
+				pos := active.position
+				tok := active.token
+				active.mu.Unlock()
+				var cb func(string, string, float64, bool, bool)
+				if stillCaching && !p.loading && p.directMode && !isLocal && p.onDirectEvent != nil && tok != "" {
+					cb = p.onDirectEvent
+				}
+				p.mu.Unlock()
+				if cb != nil {
+					cb("slow_failover", tok, pos, false, false)
+				}
+			})
+		}
 		return
 	}
 	p.cancelStallLocked()
@@ -561,6 +586,10 @@ func (p *dramaMPVPlayer) cancelStallLocked() {
 	if p.stallTimer != nil {
 		p.stallTimer.Stop()
 		p.stallTimer = nil
+	}
+	if p.stallFailTimer != nil {
+		p.stallFailTimer.Stop()
+		p.stallFailTimer = nil
 	}
 	if p.stalled {
 		p.stalled = false
@@ -742,6 +771,10 @@ func (p *dramaMPVPlayer) PlayDirectStream(
 		p.standbyCancel()
 		p.standbyCancel = nil
 	}
+	if p.prefetchCancel != nil {
+		p.prefetchCancel()
+		p.prefetchCancel = nil
+	}
 	p.standbyLoading = false
 	p.dropStandbyLocked()
 
@@ -791,10 +824,25 @@ func (p *dramaMPVPlayer) PlayDirectStream(
 		isLiveStream := strings.HasPrefix(vodID, "live-") || strings.HasPrefix(vodID, "live:") || strings.HasPrefix(vodID, "radio-")
 		if !isLocal && !isLiveStream && hlsProxy != nil && strings.Contains(strings.ToLower(playTarget), ".m3u8") {
 			pctx, pcancel := context.WithTimeout(context.Background(), 12*time.Second)
-			if proxied, pErr := hlsProxy.Prepare(pctx, playTarget); pErr == nil && proxied != "" {
-				finalTarget = proxied
-			}
+			proxied, pErr := hlsProxy.Prepare(pctx, playTarget)
 			pcancel()
+			if pErr == nil && proxied != "" {
+				finalTarget = proxied
+			} else if pErr != nil && (strings.Contains(pErr.Error(), "HTTP 404") || strings.Contains(pErr.Error(), "HTTP 410")) {
+				p.mu.Lock()
+				if p.generation == gen {
+					p.cancelWatchdogLocked()
+					p.loading = false
+					p.loadingMsg = ""
+					p.errorMsg = "当前线路片源已失效 (" + pErr.Error() + ")"
+				}
+				p.mu.Unlock()
+				if onEvent != nil {
+					onEvent("failed", token, resumeSec, false, true)
+				}
+				p.requestRedraw()
+				return
+			}
 		}
 		p.mu.Lock()
 		stillValid = !p.closed && p.generation == gen && p.slots[p.activeIdx] == active
@@ -864,6 +912,10 @@ func (p *dramaMPVPlayer) PlayEpisode(drama *vcp.DramaItem, epIndex int, resumeSe
 	if p.standbyCancel != nil {
 		p.standbyCancel()
 		p.standbyCancel = nil
+	}
+	if p.prefetchCancel != nil {
+		p.prefetchCancel()
+		p.prefetchCancel = nil
 	}
 	p.standbyLoading = false
 	p.dropStandbyLocked()
@@ -1063,6 +1115,10 @@ func (p *dramaMPVPlayer) Stop() {
 	if p.standbyCancel != nil {
 		p.standbyCancel()
 		p.standbyCancel = nil
+	}
+	if p.prefetchCancel != nil {
+		p.prefetchCancel()
+		p.prefetchCancel = nil
 	}
 	p.standbyLoading = false
 	p.loading = false
@@ -1369,8 +1425,15 @@ func (p *dramaMPVPlayer) Close() {
 	if p.standbyCancel != nil {
 		p.standbyCancel()
 	}
+	if p.prefetchCancel != nil {
+		p.prefetchCancel()
+		p.prefetchCancel = nil
+	}
 	if p.stallTimer != nil {
 		p.stallTimer.Stop()
+	}
+	if p.stallFailTimer != nil {
+		p.stallFailTimer.Stop()
 	}
 	p.cancelWatchdogLocked()
 	if p.sleepTimer != nil {
@@ -1397,4 +1460,47 @@ func (p *dramaMPVPlayer) Close() {
 			s.client.Close()
 		}
 	}
+}
+
+// PrefetchDirectStreams warms up the playlist and first 2 segments of N+1..N+10 episodes
+// in the background after the current episode starts playing smoothly.
+func (p *dramaMPVPlayer) PrefetchDirectStreams(urls []string) {
+	p.mu.Lock()
+	if p.closed || p.hlsProxy == nil {
+		p.mu.Unlock()
+		return
+	}
+	if p.prefetchCancel != nil {
+		p.prefetchCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p.prefetchCancel = cancel
+	proxy := p.hlsProxy
+	p.mu.Unlock()
+
+	var list []string
+	for _, u := range urls {
+		u = strings.TrimSpace(u)
+		if u != "" && len(list) < 10 {
+			list = append(list, u)
+		}
+	}
+	if len(list) == 0 {
+		return
+	}
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(1500 * time.Millisecond):
+		}
+		for _, u := range list {
+			if ctx.Err() != nil {
+				return
+			}
+			tctx, tcancel := context.WithTimeout(ctx, 8*time.Second)
+			_ = proxy.Prefetch(tctx, u)
+			tcancel()
+		}
+	}()
 }

@@ -516,6 +516,16 @@ func (a *app) cinemaPlayerPage(c *ui.Context) {
 						ui.WebView(c, s.web).Fill()
 					}
 				})
+				if s.slowPrompt && len(s.detail.Sources) > 1 {
+					if next := s.nextLine(); next >= 0 {
+						a.cinemaMessage(c.Key("cinema-slow-prompt"), "当前线路缓冲较慢，可切换更快线路", "一键换线", func() {
+							s.slowPrompt = false
+							s.lineLocked = true
+							s.failed = make(map[int]bool)
+							a.playCinemaLine(next)
+						})
+					}
+				}
 				if s.status != "" {
 					var retry func()
 					if s.line >= 0 {
@@ -538,6 +548,8 @@ func (a *app) cinemaPlayerPage(c *ui.Context) {
 						Disabled(s.stream(i, s.episode) == "").Margin(0, 0, 5, 0).OnClick(func() {
 						if s.stream(i, s.episode) != "" && i != s.line {
 							s.failed = make(map[int]bool)
+							s.lineLocked = true
+							s.slowPrompt = false
 							a.playCinemaLine(i)
 						}
 					})

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -20,6 +21,7 @@ type hlsStreamProxy struct {
 	baseURL  string
 	srv      *http.Server
 	sessions map[string]*hlsProxySession
+	byRawURL map[string]string
 }
 
 type hlsProxySession struct {
@@ -45,6 +47,7 @@ func newHLSStreamProxy() (*hlsStreamProxy, error) {
 	p := &hlsStreamProxy{
 		baseURL:  "http://" + ln.Addr().String(),
 		sessions: make(map[string]*hlsProxySession),
+		byRawURL: make(map[string]string),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/hls/playlist.m3u8", p.handlePlaylist)
@@ -65,12 +68,56 @@ func (p *hlsStreamProxy) Close() {
 		s.cancel()
 	}
 	p.sessions = nil
+	p.byRawURL = nil
 	p.mu.Unlock()
 }
 
 // Prepare fetches the m3u8 playlist, pre-downloads the first 2 segments so playback starts smoothly,
 // and returns the local loopback playlist URL while continuing 4-worker prefetching in the background.
 func (p *hlsStreamProxy) Prepare(ctx context.Context, rawURL string) (string, error) {
+	p.mu.Lock()
+	if cached, ok := p.byRawURL[rawURL]; ok && cached != "" {
+		p.mu.Unlock()
+		return cached, nil
+	}
+	p.mu.Unlock()
+	return p.prepareInternal(ctx, rawURL, 4)
+}
+
+// Prefetch warms up the playlist and first 2 segments of an adjacent episode in the background
+// without spawning full 4-worker downloads, so switching episodes starts instantaneously.
+func (p *hlsStreamProxy) Prefetch(ctx context.Context, rawURL string) error {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return nil
+	}
+	p.mu.Lock()
+	if _, ok := p.byRawURL[rawURL]; ok {
+		p.mu.Unlock()
+		return nil
+	}
+	p.mu.Unlock()
+	if !strings.Contains(strings.ToLower(rawURL), ".m3u8") {
+		client := newDownloadHTTPClient()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Range", "bytes=0-1048575")
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		_, _ = io.CopyN(io.Discard, resp.Body, 1024*1024)
+		_ = resp.Body.Close()
+		return nil
+	}
+	_, err := p.prepareInternal(ctx, rawURL, 0)
+	return err
+}
+
+func (p *hlsStreamProxy) prepareInternal(ctx context.Context, rawURL string, bgWorkers int) (string, error) {
 	client := newDownloadHTTPClient()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -217,9 +264,27 @@ func (p *hlsStreamProxy) Prepare(ctx context.Context, rawURL string) (string, er
 	}
 	wg.Wait()
 
-	// Start 4-worker background prefetcher ahead of playback cursor
-	sess.startPrefetchWorkers(4)
-	return fmt.Sprintf("%s/hls/playlist.m3u8?sid=%s", p.baseURL, sid), nil
+	localURL := fmt.Sprintf("%s/hls/playlist.m3u8?sid=%s", p.baseURL, sid)
+	p.mu.Lock()
+	if p.byRawURL == nil {
+		p.byRawURL = make(map[string]string)
+	}
+	p.byRawURL[rawURL] = localURL
+	if len(p.byRawURL) > 24 {
+		for k := range p.byRawURL {
+			if k != rawURL {
+				delete(p.byRawURL, k)
+				break
+			}
+		}
+	}
+	p.mu.Unlock()
+
+	// Start background prefetcher only when actively playing (bgWorkers > 0)
+	if bgWorkers > 0 {
+		sess.startPrefetchWorkers(bgWorkers)
+	}
+	return localURL, nil
 }
 
 func (s *hlsProxySession) startPrefetchWorkers(workers int) {

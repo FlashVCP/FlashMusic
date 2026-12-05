@@ -41,7 +41,7 @@ func (a *app) selectCinemaEpisode(number int, seconds float64) {
 	if !validCinemaPosition(seconds) {
 		seconds = 0
 	}
-	s.episode, s.position, s.failed = number, seconds, make(map[int]bool)
+	s.episode, s.position, s.failed, s.lineLocked, s.slowPrompt = number, seconds, make(map[int]bool), false, false
 	s.playback = cinemaPlaybackBinding{}
 	a.playCinemaLine(line)
 }
@@ -81,7 +81,7 @@ func (a *app) playCinemaLine(line int) {
 		}
 		s.flushProgress()
 		s.token = token
-		s.line, s.status = line, "正在连接线路…"
+		s.line, s.status, s.slowPrompt = line, "正在连接线路…", false
 		if paused {
 			s.status = "已暂停，点击视频内的播放键继续"
 		}
@@ -131,7 +131,19 @@ func (a *app) playCinemaLine(line int) {
 						cs.endpoint != vcp.GetStationEndpoint() || cs.line != line {
 						return
 					}
-					if ev == "slow" {
+					if ev == "slow_prompt" {
+						if !cs.slowPrompt {
+							cs.slowPrompt = true
+							a.redraw()
+						}
+						return
+					}
+					if ev == "slow_failover" || ev == "slow" {
+						if cs.lineLocked {
+							cs.slowPrompt = true
+							a.redraw()
+							return
+						}
 						if cs.failed == nil {
 							cs.failed = make(map[int]bool)
 						}
@@ -144,8 +156,11 @@ func (a *app) playCinemaLine(line int) {
 							if name == "" {
 								name = fmt.Sprintf("线路 %d", next+1)
 							}
-							a.toast = "当前线路较慢，已无缝切换至 " + name
+							a.toast = "当前线路长时间无响应，已切换至 " + name
 							a.playCinemaLine(next)
+						} else {
+							cs.slowPrompt = true
+							a.redraw()
 						}
 						return
 					}
@@ -335,14 +350,20 @@ func (a *app) handleCinemaReport(report cinemaReport) {
 		return
 	case "ready":
 		s.status = ""
+		s.slowPrompt = false
+		a.prefetchCinemaAdjacentEpisodes()
 	case "play":
 		s.status = ""
+		s.slowPrompt = false
 		if !report.Ready {
 			s.status = "正在连接线路…"
+		} else {
+			a.prefetchCinemaAdjacentEpisodes()
 		}
 	case "progress":
-		if report.Playing && s.status != "" {
+		if report.Playing && (s.status != "" || s.slowPrompt) {
 			s.status = ""
+			s.slowPrompt = false
 			a.redraw()
 		}
 		if time.Since(s.lastSave) >= 5*time.Second {
@@ -390,4 +411,29 @@ func (a *app) handleCinemaReport(report cinemaReport) {
 		s.status = "播放完毕"
 	}
 	a.redraw()
+}
+
+func (a *app) prefetchCinemaAdjacentEpisodes() {
+	s := &a.cinema
+	if a.cinemaMPV == nil || s.detail == nil || s.line < 0 || s.line >= len(s.detail.Sources) {
+		return
+	}
+	eps := s.episodes()
+	if len(eps) <= 1 {
+		return
+	}
+	var urls []string
+	for _, ep := range eps {
+		if ep.Number > s.episode {
+			if u := s.stream(s.line, ep.Number); u != "" {
+				urls = append(urls, u)
+				if len(urls) >= 10 {
+					break
+				}
+			}
+		}
+	}
+	if len(urls) > 0 {
+		a.cinemaMPV.PrefetchDirectStreams(urls)
+	}
 }

@@ -65,6 +65,9 @@ type cinemaState struct {
 	line         int
 	position     float64
 	failed       map[int]bool
+	latencies    map[int]int
+	lineLocked   bool
+	slowPrompt   bool
 	status       string
 
 	progressPath    string
@@ -517,9 +520,6 @@ func (a *app) selectCinema(item vcp.VodItem) {
 	}
 	go func() {
 		detail, err := vcp.FetchVodDetail(ctx, endpoint, item.ID)
-		if err == nil && detail != nil {
-			probeCinemaSources(ctx, detail)
-		}
 		win.Update(func() {
 			if ctx.Err() != nil || a.route.page != pageCinema || endpoint != vcp.GetStationEndpoint() {
 				return
@@ -531,6 +531,9 @@ func (a *app) selectCinema(item vcp.VodItem) {
 				return
 			}
 			s.detail = detail
+			s.latencies = make(map[int]int)
+			s.lineLocked = false
+			s.slowPrompt = false
 			episodes := s.episodes()
 			resumeKey := s.resumeKey()
 			resume := s.records[resumeKey]
@@ -553,6 +556,9 @@ func (a *app) selectCinema(item vcp.VodItem) {
 			s.dirty = true
 			a.selectCinemaEpisode(resume.Episode, resume.Seconds)
 			a.redraw()
+			if len(detail.Sources) > 1 {
+				go a.probeCinemaSourcesInBackground(ctx, detail, win, endpoint)
+			}
 		})
 	}()
 }
@@ -619,14 +625,26 @@ func (s *cinemaState) lineWithEpisode(ep, preferred int) int {
 }
 
 func (s *cinemaState) nextLine() int {
-	if s.detail != nil {
-		for i := range s.detail.Sources {
-			if i != s.line && !s.failed[i] && s.stream(i, s.episode) != "" {
-				return i
+	if s.detail == nil {
+		return -1
+	}
+	bestIdx := -1
+	bestLatency := 1_000_000
+	for i := range s.detail.Sources {
+		if i != s.line && !s.failed[i] && s.stream(i, s.episode) != "" {
+			lat := 500_000 + i
+			if s.latencies != nil {
+				if l, ok := s.latencies[i]; ok && l > 0 {
+					lat = l
+				}
+			}
+			if bestIdx < 0 || lat < bestLatency {
+				bestIdx = i
+				bestLatency = lat
 			}
 		}
 	}
-	return -1
+	return bestIdx
 }
 
 func (s *cinemaState) resumeKey() string {
@@ -752,6 +770,74 @@ func (a *app) leaveCinema() {
 		s.cancelCatalog = nil
 	}
 	s.catalogBusy = false
+}
+
+// probeCinemaSourcesInBackground probes candidate lines without blocking initial playback,
+// recording measured latencies into cinemaState.latencies for smart failover / manual switch.
+func (a *app) probeCinemaSourcesInBackground(ctx context.Context, detail *vcp.VodItem, win *mygo.Window, endpoint string) {
+	if detail == nil || len(detail.Sources) <= 1 || win == nil {
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
+	defer cancel()
+
+	latencies := make(map[int]int)
+	var mu sync.Mutex
+	client := &http.Client{Timeout: 1800 * time.Millisecond}
+	var wg sync.WaitGroup
+	for i, src := range detail.Sources {
+		var u string
+		if len(src.Episodes) > 0 {
+			u = strings.TrimSpace(src.Episodes[0].URL)
+		}
+		if u == "" || (!strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://")) {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, targetURL string) {
+			defer wg.Done()
+			start := time.Now()
+			req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, targetURL, nil)
+			if err != nil {
+				return
+			}
+			req.Header.Set("User-Agent", "Mozilla/5.0")
+			req.Header.Set("Range", "bytes=0-1023")
+			resp, err := client.Do(req)
+			if err != nil {
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+				return
+			}
+			buf := make([]byte, 512)
+			n, _ := io.ReadAtLeast(resp.Body, buf, 8)
+			ms := int(time.Since(start).Milliseconds())
+			if n >= 7 {
+				mu.Lock()
+				latencies[idx] = max(1, ms)
+				mu.Unlock()
+			}
+		}(i, u)
+	}
+	wg.Wait()
+	if ctx.Err() != nil || win.IsDestroyed() || len(latencies) == 0 {
+		return
+	}
+	win.Update(func() {
+		cs := &a.cinema
+		if a.route.page != pageCinema || cs.detail != detail || cs.endpoint != endpoint {
+			return
+		}
+		if cs.latencies == nil {
+			cs.latencies = make(map[int]int)
+		}
+		for idx, ms := range latencies {
+			cs.latencies[idx] = ms
+		}
+		a.redraw()
+	})
 }
 
 // probeCinemaSources probes all candidate lines concurrently from the user's own network
