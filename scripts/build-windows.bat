@@ -56,6 +56,10 @@ if exist "build\windows-amd64\FlashMusic.exe" (
     echo   - Executable: build\windows-amd64\FlashMusic.exe
     for %%f in ("build\windows-amd64\flashmusic-setup-*-amd64.exe") do (
         echo   - Installer:  %%f
+        powershell -NoProfile -Command "Compress-Archive -LiteralPath '%%~ff' -DestinationPath '%%~dpnf.zip' -Force"
+        if exist "%%~dpnf.zip" (
+            echo   - Zip Bundle: %%~dpnf.zip
+        )
     )
     if exist "build\windows-amd64\update-windows-amd64.json" (
         echo   - Update Feed: build\windows-amd64\update-windows-amd64.json
