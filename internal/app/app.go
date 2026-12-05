@@ -480,6 +480,8 @@ type app struct {
 	desktopLyricPaletteOpen bool
 	desktopLyricLockHover   bool
 	desktopLyricLockStop    chan struct{}
+	taskbarPlayerWin        *mygo.Window
+	taskbarAnchorStop       chan struct{}
 	playlistDrawerOpen      bool
 	playlistDrawerScroll    ui.ScrollState
 	cacheUsed       int64 // the bytes the song cache takes, -1 until measured
@@ -518,6 +520,9 @@ func (a *app) redraw() {
 	}
 	if a.desktopLyricWin != nil {
 		a.desktopLyricWin.Invalidate()
+	}
+	if a.taskbarPlayerWin != nil {
+		a.taskbarPlayerWin.Invalidate()
 	}
 }
 
@@ -693,6 +698,9 @@ func Run() error {
 		a.win.OnFocus(a.freshenHome)
 		a.applyTray()
 		go a.refreshAppIconsAfterUpgrade()
+		if a.settings.TaskbarPlayerOpen {
+			a.openTaskbarPlayer()
+		}
 		if shotHook != nil {
 			shotHook(a)
 		}
@@ -715,6 +723,10 @@ func Run() error {
 					}
 				case "close":
 					a.quitting = true
+		a.stopTaskbarAnchorWatch()
+		if a.taskbarPlayerWin != nil {
+			a.taskbarPlayerWin.Close()
+		}
 					mygo.App.Quit()
 				default: // "ask"
 					a.closeConfirm.open = true
@@ -730,6 +742,10 @@ func Run() error {
 		a.closeNodeService()
 		a.cancelStationPlayback()
 		a.quitting = true
+		a.stopTaskbarAnchorWatch()
+		if a.taskbarPlayerWin != nil {
+			a.taskbarPlayerWin.Close()
+		}
 		a.settings.Volume = a.volume
 		a.settings.save()
 		a.saveSession()

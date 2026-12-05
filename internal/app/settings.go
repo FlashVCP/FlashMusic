@@ -75,6 +75,8 @@ type settings struct {
 		EdgeNodeCustomPath string `json:"edgeNodeCustomPath,omitempty"`
 		// DesktopLyricOpen remembers whether the floating desktop lyric window is open.
 		DesktopLyricOpen bool `json:"desktopLyricOpen,omitempty"`
+		// TaskbarPlayerOpen remembers whether the taskbar mini-player bar is open.
+		TaskbarPlayerOpen bool `json:"taskbarPlayerOpen,omitempty"`
 		// DesktopLyricLock makes the floating desktop lyric window click-through.
 		DesktopLyricLock bool `json:"desktopLyricLock,omitempty"`
 		// DesktopLyricFontSize is the font size of the floating desktop lyric window.
@@ -87,6 +89,16 @@ type settings struct {
 		DesktopLyricLines int `json:"desktopLyricLines,omitempty"`
 		// CustomAvatarPath stores a user-selected local image path for the sidebar avatar.
 		CustomAvatarPath string `json:"customAvatarPath,omitempty"`
+		// NodeCacheDir stores the shared edge cache directory path.
+		NodeCacheDir string `json:"nodeCacheDir,omitempty"`
+		// NodeQuotaGB stores the maximum shared disk space in GiB (default 50).
+		NodeQuotaGB int64 `json:"nodeQuotaGB,omitempty"`
+		// NodeDisableRTC disables rtc_bandwidth when true.
+		NodeDisableRTC bool `json:"nodeDisableRTC,omitempty"`
+		// NodeDisableStorage disables edge_storage when true.
+		NodeDisableStorage bool `json:"nodeDisableStorage,omitempty"`
+		// NodeYieldOnPlay throttles background node traffic while foreground media is playing (nil => true).
+		NodeYieldOnPlay *bool `json:"nodeYieldOnPlay,omitempty"`
 
 	path string // where they were loaded from, and are saved to
 }

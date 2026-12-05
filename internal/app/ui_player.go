@@ -512,6 +512,13 @@ func (a *app) playerBar(c *ui.Context) {
 					a.toggleDesktopLyric()
 				}
 			}
+			tbColor := p.muted
+			if a.taskbarPlayerWin != nil {
+				tbColor = p.accent
+			}
+			if iconButton(c.Key("taskbar-player"), iconTaskbarPlayer, 16, tbColor, "任务栏播放器").Clicked() {
+				a.toggleTaskbarPlayer()
+			}
 
 			queueColor := p.muted
 			if a.playlistDrawerOpen {
