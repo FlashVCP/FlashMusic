@@ -109,6 +109,16 @@ func parseLRC(lrc string) []Line {
 			out = append(out, Line{At: at, Text: text})
 		}
 	}
+	if len(out) == 0 {
+		metaTag := regexp.MustCompile(`^\[[a-zA-Z]+:.*\]$`)
+		for _, raw := range strings.Split(lrc, "\n") {
+			trimmed := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+			if trimmed != "" && !metaTag.MatchString(trimmed) {
+				out = append(out, Line{At: 0, Text: trimmed})
+			}
+		}
+		return out
+	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At < out[j].At })
 	return out
 }
