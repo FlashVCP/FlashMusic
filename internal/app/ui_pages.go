@@ -286,7 +286,6 @@ func (a *app) homePage(c *ui.Context) {
 		a.centered(c, a.homeErr, a.loadHome)
 		return
 	}
-	now := c.Now()
 	top, bottom := a.insets(c)
 	p := a.pal
 
@@ -305,7 +304,53 @@ func (a *app) homePage(c *ui.Context) {
 			})
 		})
 
-		// 2. 板块一：16 大官方权威榜单横向滚动条
+		// 2. 板块一：个性推荐 · 随心听 (DID 画像活跃推荐流 + 31 首冷启动种子)
+		a.homeRecommendCard(c)
+
+		// 3. 板块二：听歌频道 (32 大场景模式卡片墙)
+		if len(a.listeningModes) > 0 {
+			modePills := []string{"全部", "精选场景", "探索发现"}
+			a.sectionHeader(c, fmt.Sprintf("听歌频道 (%d大场景)", len(a.listeningModes)), modePills, a.listeningModeCategory, func(cat string) {
+				a.listeningModeCategory = cat
+			}, func() {
+				if len(a.listeningModes) > 0 {
+					a.playListeningMode(a.listeningModes[0])
+				}
+			})
+
+			var filteredModes []vcp.ListeningMode
+			for _, m := range a.listeningModes {
+				switch a.listeningModeCategory {
+				case "精选场景":
+					if m.Kind == "regular" {
+						filteredModes = append(filteredModes, m)
+					}
+				case "探索发现":
+					if m.Kind != "regular" {
+						filteredModes = append(filteredModes, m)
+					}
+				default:
+					filteredModes = append(filteredModes, m)
+				}
+			}
+			modeCols := a.columns(c, 210)
+			ui.Grid(c.Key("modes-grid")).Columns(modeCols).GapX(20).GapY(26).Margin(0, 0, 28, 0).Children(func() {
+				for i := range filteredModes {
+					mode := filteredModes[i]
+					sub := mode.Subtitle
+					if sub == "" {
+						sub = mode.Category
+					}
+					if a.coverCard(c.Key("mode-"+mode.ID), mode.Title, mode.CoverURL, float64(mode.TrackCount), sub, func() {
+						a.playListeningMode(mode)
+					}) {
+						a.playListeningMode(mode)
+					}
+				}
+			})
+		}
+
+		// 4. 板块三：16 大官方权威榜单横向滚动条
 		if len(a.serverCharts) > 0 {
 			ui.Column(c.Key("charts-section")).Margin(0, 0, 20, 0).Gap(10).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -416,51 +461,103 @@ func (a *app) homePage(c *ui.Context) {
 				})
 			})
 		}
+	})
+}
 
-		recCols := a.columns(c, 210)
+func (a *app) homeRecommendCard(c *ui.Context) {
+	if len(a.recommendTracks) == 0 {
+		return
+	}
+	p := a.pal
+	slotLabel := "个性推荐 · 随心听"
+	switch a.recommendTimeSlot {
+	case "late_night":
+		slotLabel = "深夜个性推荐 · 随心听"
+	case "morning":
+		slotLabel = "早安活力推荐 · 随心听"
+	case "evening":
+		slotLabel = "晚间陪伴推荐 · 随心听"
+	}
+	didHint := "冷启动精选 31 首 · 即点即播"
+	if addr := a.activeNodeAddress(); addr != "" {
+		if len(addr) > 10 {
+			didHint = fmt.Sprintf("DID 身份卡已同步 (%s…%s) · 越听越懂你", addr[:6], addr[len(addr)-4:])
+		} else {
+			didHint = "DID 身份卡已同步 · 越听越懂你"
+		}
+	}
 
-		// 3. 板块二：今日为你推荐 (歌单网格)
-		if len(a.recPlaylists) > 0 {
-			recPills := []string{"为你推荐", "官方精选", "流行", "轻音乐", "经典华语", "摇滚电音"}
-			a.sectionHeader(c, "今日为你推荐", recPills, a.recCategory, func(cat string) {
-				a.recCategory = cat
-			}, func() {
-				a.open(route{page: pagePlaylist, id: a.recPlaylists[0].ID})
+	ui.Box(c.Key("home-recommend-card")).Padding(20, 22, 20, 22).Radius(16).Background(p.card).Border(1, p.hairline).Margin(0, 0, 26, 0).Children(func() {
+		ui.Column(c).Gap(14).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Gap(4).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Text(c, slotLabel).FontSize(18).FontWeight(700).TextColor(p.text)
+						ui.Box(c).Padding(2, 8, 2, 8).Radius(999).Background(p.accent.Alpha(0.14)).Children(func() {
+							ui.Text(c, "活跃推荐库").FontSize(11).FontWeight(600).TextColor(p.accent)
+						})
+					})
+					ui.Text(c, didHint).FontSize(12).TextColor(p.muted)
+				})
+				ui.Spacer(c)
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					playRec := ui.ButtonBase(c.Key("btn-play-recommend")).Height(34).PaddingX(16).Gap(6).Radius(17).
+						Background(p.accent).AlignItems(ui.Center).FocusRing(false)
+					playRec.Children(func() {
+						ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.onAccent)
+						ui.Text(c, "立即连播").FontSize(12.5).FontWeight(600).TextColor(p.onAccent)
+					})
+					if playRec.Clicked() {
+						a.pl.PlayQueue(a.recommendTracks, 0)
+					}
+
+					refreshLabel := "换一批"
+					if a.recommendLoading {
+						refreshLabel = "推荐中..."
+					}
+					refBtn := ui.ButtonBase(c.Key("btn-refresh-recommend")).Height(34).PaddingX(14).Gap(6).Radius(17).
+						Background(p.bg).Border(1, p.hairline).AlignItems(ui.Center).FocusRing(false)
+					if refBtn.Hovered() {
+						refBtn.Background(p.hover)
+					}
+					refBtn.Children(func() {
+						ui.Icon(c, iconShuffle).Size(12, 12).TextColor(p.text)
+						ui.Text(c, refreshLabel).FontSize(12.5).FontWeight(500).TextColor(p.text)
+					})
+					if refBtn.Clicked() {
+						a.refreshRecommendFeed(true)
+					}
+				})
 			})
 
-			displayRec := filterPlaylists(a.recPlaylists, a.recCategory)
-			maxCount := min(len(displayRec), recCols*2)
-			ui.Grid(c).Columns(recCols).GapX(20).GapY(28).Children(func() {
-				for i := range displayRec[:maxCount] {
-					a.playlistCard(c.Key(displayRec[i].ID), &displayRec[i])
+			preview := a.recommendTracks
+			if len(preview) > 6 {
+				preview = preview[:6]
+			}
+			ui.Grid(c).Columns(min(2, a.columns(c, 360))).GapX(14).GapY(8).Children(func() {
+				for idx, tr := range preview {
+					songIdx := idx
+					track := tr
+					row := ui.ButtonBase(c.Key(fmt.Sprintf("rec-tr-%d-%d", songIdx, track.ID))).
+						Height(46).Padding(0, 14, 0, 14).Radius(8).Background(p.bg).Border(1, p.hairline.Alpha(0.7)).
+						AlignItems(ui.Center).Gap(10).FocusRing(false)
+					if row.Hovered() {
+						row.Background(p.hover)
+					}
+					row.Children(func() {
+						ui.Textf(c, "%02d", songIdx+1).FontSize(12).TextColor(p.faint).Width(22)
+						ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, track.Name).FontSize(13).FontWeight(500).TextColor(p.text).MaxLines(1)
+							ui.Text(c, track.ArtistNames()).FontSize(11.5).TextColor(p.muted).MaxLines(1)
+						})
+						ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.accent)
+					})
+					if row.Clicked() {
+						a.pl.PlayQueue(a.recommendTracks, songIdx)
+					}
 				}
 			})
-		}
-
-		// 4. 板块三：每日推荐
-		if len(a.daily) > 0 {
-			a.dailyCard(c, now)
-		}
-
-		// 5. 板块四：推荐歌单 (多元分类)
-		if len(a.featured) > 0 {
-			featPills := []string{"全部", "华语", "流行", "欧美", "二次元", "民谣", "电子"}
-			a.sectionHeader(c, "精选推荐歌单", featPills, a.featCategory, func(cat string) {
-				a.featCategory = cat
-			}, func() {
-				if len(a.featured) > 0 {
-					a.open(route{page: pagePlaylist, id: a.featured[0].ID})
-				}
-			})
-
-			displayFeat := filterPlaylists(a.featured, a.featCategory)
-			maxFeat := min(len(displayFeat), recCols*3)
-			ui.Grid(c).Columns(recCols).GapX(20).GapY(28).Children(func() {
-				for i := range displayFeat[:maxFeat] {
-					a.playlistCard(c.Key(displayFeat[i].ID), &displayFeat[i])
-				}
-			})
-		}
+		})
 	})
 }
 

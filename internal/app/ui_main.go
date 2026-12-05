@@ -1,6 +1,8 @@
 package app
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log"
 	"runtime"
@@ -321,10 +323,8 @@ func (a *app) load(r route) {
 		}
 	case pageNodeBoard:
 		a.nodeTab = 0
-	case pageNodeStorage:
-		a.nodeTab = 2
-	case pageNodeEarnings:
-		a.nodeTab = 3
+	case pageNodeStorage, pageNodeEarnings:
+		a.nodeTab = 1
 	}
 }
 
@@ -411,11 +411,10 @@ func (a *app) sidebar(c *ui.Context) {
 			a.navItem(c, iconMic, "全球电台", route{page: pageVoiceRoom}, navColorVod)
 			a.navItem(c, iconTv, "影视大厅", route{page: pageCinema}, navColorVod)
 
-			// 专区 4: 边缘节点 (Cloud Node)
-			a.navSectionHeader(c, "边缘节点", "NODE", navColorNode)
-			a.navItem(c, iconServer, "节点看板", route{page: pageNodeBoard}, navColorNode)
-			a.navItem(c, iconFolder, "缓存空间", route{page: pageNodeStorage}, navColorNode)
-			a.navItem(c, iconCoins, "收益中心", route{page: pageNodeEarnings}, navColorNode)
+			// 专区 4: 共享加速 (EDGE)
+			a.navSectionHeader(c, "共享加速", "EDGE", navColorNode)
+			a.navItem(c, iconServer, "节点工作台", route{page: pageNodeBoard}, navColorNode)
+			a.navItem(c, iconFolder, "空间与收益", route{page: pageNodeStorage}, navColorNode)
 		})
 
 		// What plays, as a card at the foot of the sidebar, over who listens.
@@ -1072,10 +1071,60 @@ func musicTrackToTrack(mt vcp.MusicTrack) netease.Track {
 	}
 }
 
+//go:embed recommend_seed.json
+var embeddedRecommendSeedJSON []byte
+
+func loadEmbeddedRecommendSeed() []netease.Track {
+	var raw []vcp.MusicTrack
+	if err := json.Unmarshal(embeddedRecommendSeedJSON, &raw); err != nil || len(raw) == 0 {
+		return nil
+	}
+	out := make([]netease.Track, 0, len(raw))
+	for _, mt := range raw {
+		out = append(out, musicTrackToTrack(mt))
+	}
+	return out
+}
+
+func (a *app) activeNodeAddress() string {
+	if a.nodeService != nil {
+		return strings.TrimSpace(a.nodeService.activeIdentity.Address)
+	}
+	return ""
+}
+
 func (a *app) loadHome() {
 	a.homeLoading, a.homeErr = true, ""
+	if len(a.recommendTracks) == 0 {
+		if seed := loadEmbeddedRecommendSeed(); len(seed) > 0 {
+			a.recommendTracks = seed
+		}
+	}
+	if a.listeningModeCategory == "" {
+		a.listeningModeCategory = "全部"
+	}
 	at := time.Now()
 	signedIn := a.profile != nil
+	didAddr := a.activeNodeAddress()
+
+	// 并发拉取网关 DID 个性推荐流与 32 场景听歌频道
+	go func() {
+		slot, recTracks, errRec := vcp.FetchRecommendFeed(didAddr, 30)
+		modes, errModes := vcp.FetchListeningModes()
+		a.post(func() {
+			if errRec == nil && len(recTracks) > 0 {
+				converted := make([]netease.Track, 0, len(recTracks))
+				for _, rt := range recTracks {
+					converted = append(converted, musicTrackToTrack(rt))
+				}
+				a.recommendTracks = converted
+				a.recommendTimeSlot = slot
+			}
+			if errModes == nil && len(modes) > 0 {
+				a.listeningModes = modes
+			}
+		})
+	}()
 
 	// 并发异步拉取精选歌单、每日歌曲与推荐歌单，保证音乐馆内容丰富完整
 	go func() {
@@ -1139,6 +1188,57 @@ func (a *app) loadHome() {
 			a.activeServerChartID = activeID
 			a.serverChartTracks = converted
 			a.homeAt = at
+		})
+	}()
+}
+
+func (a *app) refreshRecommendFeed(autoPlay bool) {
+	if a.recommendLoading {
+		return
+	}
+	a.recommendLoading = true
+	didAddr := a.activeNodeAddress()
+	go func() {
+		slot, recTracks, err := vcp.FetchRecommendFeed(didAddr, 30)
+		a.post(func() {
+			a.recommendLoading = false
+			if err != nil || len(recTracks) == 0 {
+				return
+			}
+			converted := make([]netease.Track, 0, len(recTracks))
+			for _, rt := range recTracks {
+				converted = append(converted, musicTrackToTrack(rt))
+			}
+			a.recommendTracks = converted
+			a.recommendTimeSlot = slot
+			if autoPlay && len(converted) > 0 {
+				a.pl.PlayQueue(converted, 0)
+			}
+		})
+	}()
+}
+
+func (a *app) playListeningMode(mode vcp.ListeningMode) {
+	if a.listeningModeLoading {
+		return
+	}
+	a.activeListeningModeID = mode.ID
+	a.listeningModeLoading = true
+	a.toast = "正在打开「" + mode.Title + "」频道..."
+	go func() {
+		tracks, err := vcp.FetchModeTracks(mode.ID, true, 40)
+		a.post(func() {
+			a.listeningModeLoading = false
+			if err != nil || len(tracks) == 0 {
+				a.toast = "加载「" + mode.Title + "」频道失败"
+				return
+			}
+			converted := make([]netease.Track, 0, len(tracks))
+			for _, mt := range tracks {
+				converted = append(converted, musicTrackToTrack(mt))
+			}
+			a.pl.PlayQueue(converted, 0)
+			a.toast = fmt.Sprintf("正在播放「%s」(%d 首)", mode.Title, len(converted))
 		})
 	}()
 }

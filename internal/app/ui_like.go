@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
+	"netease-music-mygo/internal/vcp"
 )
 
 // likes are the songs and episodes the listener likes, which hearts show
@@ -147,6 +149,13 @@ func (a *app) toggleLike(tr *netease.Track) {
 		}
 		a.favoriteTracks = kept
 		a.toast = "已取消喜欢"
+	}
+	if addr := a.activeNodeAddress(); addr != "" {
+		action := "unlike"
+		if liked {
+			action = "like"
+		}
+		go vcp.ReportMusicFeedback(addr, fmt.Sprintf("%d", id), tr.Name, tr.ArtistNames(), a.activeListeningModeID, action)
 	}
 	a.saveFavorites()
 	if id > 0 {

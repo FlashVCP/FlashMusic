@@ -166,11 +166,18 @@ type app struct {
 	homeAt      time.Time // when what the home page shows was asked for
 
 	// 服务端统一曲库体系 (100% 对齐手机端)
-	serverCharts        []vcp.MusicChart
-	activeServerChartID  string
-	serverChartTracks   []netease.Track
-	serverChartLoading  bool
-	serverChartErr      string
+	serverCharts          []vcp.MusicChart
+	activeServerChartID   string
+	serverChartTracks     []netease.Track
+	serverChartLoading    bool
+	serverChartErr        string
+	recommendTracks       []netease.Track
+	recommendTimeSlot     string
+	recommendLoading      bool
+	listeningModes        []vcp.ListeningMode
+	activeListeningModeID string
+	listeningModeCategory string
+	listeningModeLoading  bool
 
 	playlists  map[int64]*netease.Playlist
 	loadingPl  map[int64]bool

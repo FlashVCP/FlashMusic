@@ -1,0 +1,281 @@
+[
+    {
+        "trackId":  "4141241220518773730",
+        "title":  "Scarborough Fair",
+        "artist":  "Sarah Brightman",
+        "album":  "The Very Best of Sarah Brightman 1990-2000",
+        "durationMs":  250961,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "7791227435412647869",
+        "title":  "慌啥子嘛",
+        "artist":  "赵本山",
+        "album":  "慌啥子嘛 (赵本山版)",
+        "durationMs":  189000,
+        "region":  "CN",
+        "coverUrl":  "https://y.gtimg.cn/music/photo_new/T002R300x300M000003CuoS534m1aY.jpg"
+    },
+    {
+        "trackId":  "675510074866988492",
+        "title":  "天国的女儿",
+        "artist":  "段玫梅",
+        "album":  "",
+        "durationMs":  249793,
+        "region":  "OVERSEAS",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "8390375396195460680",
+        "title":  "海阔天空",
+        "artist":  "BEYOND",
+        "album":  "乐与怒",
+        "durationMs":  324000,
+        "region":  "CN",
+        "coverUrl":  "https://y.gtimg.cn/music/photo_new/T002R300x300M000002qcJuX3lO3EZ.jpg"
+    },
+    {
+        "trackId":  "2121742305614456204",
+        "title":  "My Heart Will Go On",
+        "artist":  "Céline Dion",
+        "album":  "Complete Best",
+        "durationMs":  280333,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "2879261541808556829",
+        "title":  "去看拉萨河 (Cover 小钢刀)",
+        "artist":  "kimiF",
+        "album":  "",
+        "durationMs":  293476,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "4721201154471999851",
+        "title":  "千千阕歌",
+        "artist":  "陈慧娴",
+        "album":  "",
+        "durationMs":  301000,
+        "region":  "CN",
+        "coverUrl":  "https://imge.kugou.com/stdmusic/400/20241206/20241206175512631404.jpg"
+    },
+    {
+        "trackId":  "5498845873520275356",
+        "title":  "为你升起经幡 (Cover 小钢刀)",
+        "artist":  "暮色剧场",
+        "album":  "",
+        "durationMs":  246757,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "8983702887350673201",
+        "title":  "大不了 (Cover 花姐)",
+        "artist":  "可乐不加冰",
+        "album":  "",
+        "durationMs":  262560,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "2081078107342356747",
+        "title":  "Hotel California",
+        "artist":  "Eagles",
+        "album":  "Unplugged 1994 - The Second Night",
+        "durationMs":  446560,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "80805127140729716",
+        "title":  "Yesterday Once More",
+        "artist":  "Carpenters",
+        "album":  "Yesterday Once More: Greatest Hits 1969-1983",
+        "durationMs":  238504,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "190543469400380217",
+        "title":  "天堂",
+        "artist":  "腾格尔",
+        "album":  "时光音乐会 第8期",
+        "durationMs":  291526,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "569509642691872166",
+        "title":  "西海情歌",
+        "artist":  "刀郎",
+        "album":  "刀郎Ⅲ",
+        "durationMs":  343160,
+        "region":  "CN",
+        "coverUrl":  "https://imge.kugou.com/stdmusic/240/20240628/20240628181916158308.jpg"
+    },
+    {
+        "trackId":  "4215230129551675690",
+        "title":  "十年",
+        "artist":  "陈奕迅",
+        "album":  "黑白灰",
+        "durationMs":  205000,
+        "region":  "CN",
+        "coverUrl":  "https://y.gtimg.cn/music/photo_new/T002R300x300M000000GDz8k03UOaI.jpg"
+    },
+    {
+        "trackId":  "3792601695645755146",
+        "title":  "后来",
+        "artist":  "刘若英",
+        "album":  "我等你",
+        "durationMs":  341000,
+        "region":  "CN",
+        "coverUrl":  "https://y.gtimg.cn/music/photo_new/T002R300x300M0000017zqT34WuQwa.jpg"
+    },
+    {
+        "trackId":  "5510682283947731253",
+        "title":  "吻别",
+        "artist":  "张学友",
+        "album":  "吻别",
+        "durationMs":  302093,
+        "region":  "CN",
+        "coverUrl":  "https://img3.kuwo.cn/wmvpic/324/99/38/3463497187.jpg"
+    },
+    {
+        "trackId":  "4092164344448727565",
+        "title":  "一生何求",
+        "artist":  "陈百强",
+        "album":  "一生何求",
+        "durationMs":  288229,
+        "region":  "CN",
+        "coverUrl":  "https://p2.music.126.net/IhAp1xZF-5vu82OGPH31zg==/109951168893005573.jpg"
+    },
+    {
+        "trackId":  "6730255951991058442",
+        "title":  "再回首",
+        "artist":  "姜育恒",
+        "album":  "多年以后·再回首",
+        "durationMs":  266666,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "8375637096304875136",
+        "title":  "2002年的第一场雪",
+        "artist":  "刀郎",
+        "album":  "2002年的第一场雪",
+        "durationMs":  254867,
+        "region":  "CN",
+        "coverUrl":  "https://img1.kuwo.cn/wmvpic/324/s3s6/71/702694792.jpg"
+    },
+    {
+        "trackId":  "4114889489638841063",
+        "title":  "青花瓷",
+        "artist":  "周杰伦",
+        "album":  "",
+        "durationMs":  239000,
+        "region":  "CN",
+        "coverUrl":  "https://imge.kugou.com/stdmusic/400/20220705/20220705143006989099.jpg"
+    },
+    {
+        "trackId":  "6995785057345815783",
+        "title":  "Right Here Waiting",
+        "artist":  "Richard Marx",
+        "album":  "Repeat Offender",
+        "durationMs":  264333,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "3748571893494781614",
+        "title":  "Bohemian Rhapsody",
+        "artist":  "Queen",
+        "album":  "Absolute Greatest",
+        "durationMs":  355195,
+        "region":  "CN",
+        "coverUrl":  "https://imge.kugou.com/stdmusic/240/20250417/20250417180103264304.jpg"
+    },
+    {
+        "trackId":  "1301155018132775105",
+        "title":  "沧海一声笑",
+        "artist":  "许冠杰",
+        "album":  "沧海一声笑",
+        "durationMs":  175413,
+        "region":  "CN",
+        "coverUrl":  "https://p1.music.126.net/myqxbSG7NOZOUGMjgpYzZg==/109951164241266763.jpg"
+    },
+    {
+        "trackId":  "4912779342046357723",
+        "title":  "爱如潮水",
+        "artist":  "张信哲",
+        "album":  "永恒金曲 影音典藏精选",
+        "durationMs":  270000,
+        "region":  "CN",
+        "coverUrl":  "https://p2.music.126.net/rNb6PaI6Sj01u5co7cyihQ==/109951169664194825.jpg"
+    },
+    {
+        "trackId":  "6386623522827874487",
+        "title":  "童话",
+        "artist":  "光良",
+        "album":  "",
+        "durationMs":  246000,
+        "region":  "CN",
+        "coverUrl":  "https://imge.kugou.com/stdmusic/400/20160309/20160309183221706206.jpg"
+    },
+    {
+        "trackId":  "385518402755654538",
+        "title":  "一生有你",
+        "artist":  "水木年华",
+        "album":  "一生有你",
+        "durationMs":  258133,
+        "region":  "CN",
+        "coverUrl":  "https://p1.music.126.net/PY3Wq8ALHDLi4_t4CEtTew==/109951172337820046.jpg"
+    },
+    {
+        "trackId":  "4117680493353488159",
+        "title":  "驿动的心",
+        "artist":  "姜育恒",
+        "album":  "驿动的心",
+        "durationMs":  245560,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "675056604514378152",
+        "title":  "把悲伤留给自己",
+        "artist":  "蔡琴",
+        "album":  "遇见",
+        "durationMs":  324666,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "732735295168991928",
+        "title":  "平凡之路",
+        "artist":  "朴树",
+        "album":  "",
+        "durationMs":  302000,
+        "region":  "OVERSEAS",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "4700492633383529123",
+        "title":  "贝加尔湖畔",
+        "artist":  "李健",
+        "album":  "依然",
+        "durationMs":  245600,
+        "region":  "CN",
+        "coverUrl":  ""
+    },
+    {
+        "trackId":  "3207079642845022211",
+        "title":  "红豆",
+        "artist":  "王菲",
+        "album":  "唱游",
+        "durationMs":  256026,
+        "region":  "CN",
+        "coverUrl":  "https://p1.music.126.net/W6MDlem6_FsymbnxKc_BKQ==/109951171530948990.jpg"
+    }
+]

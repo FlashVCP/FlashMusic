@@ -535,3 +535,136 @@ func FetchLyrics(trackID string) (string, error) {
 	}
 	return res.Data.LrcText, nil
 }
+
+// ListeningMode describes a curated music channel served by /api/music/modes.
+type ListeningMode struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Subtitle   string `json:"subtitle"`
+	Kind       string `json:"kind"`
+	Category   string `json:"category"`
+	CoverURL   string `json:"coverUrl"`
+	TrackCount int    `json:"trackCount"`
+}
+
+// FetchRecommendFeed retrieves personalized active tracks keyed by DID nodeAddress.
+func FetchRecommendFeed(nodeAddress string, limit int) (string, []MusicTrack, error) {
+	if limit <= 0 {
+		limit = 30
+	}
+	apiURL := fmt.Sprintf("%s/recommend/feed?limit=%d", ServerMusicBaseURL, limit)
+	req, err := http.NewRequest("GET", apiURL, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	req.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
+	if addr := strings.TrimSpace(nodeAddress); addr != "" {
+		req.Header.Set("X-Node-Address", addr)
+	}
+	resp, err := musicHttpClient.Do(req)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+
+	var res struct {
+		Code int `json:"code"`
+		Data struct {
+			TimeSlot string       `json:"timeSlot"`
+			Tracks   []MusicTrack `json:"tracks"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return "", nil, err
+	}
+	return res.Data.TimeSlot, res.Data.Tracks, nil
+}
+
+// FetchListeningModes retrieves all 32 listening channels from the gateway.
+func FetchListeningModes() ([]ListeningMode, error) {
+	req, err := http.NewRequest("GET", ServerMusicBaseURL+"/modes", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
+	resp, err := musicHttpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	var res struct {
+		Code int `json:"code"`
+		Data struct {
+			Modes []ListeningMode `json:"modes"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return nil, err
+	}
+	return res.Data.Modes, nil
+}
+
+// FetchModeTracks retrieves tracks belonging to a listening mode channel.
+func FetchModeTracks(modeID string, shuffle bool, limit int) ([]MusicTrack, error) {
+	if limit <= 0 {
+		limit = 40
+	}
+	shuf := "0"
+	if shuffle {
+		shuf = "1"
+	}
+	apiURL := fmt.Sprintf("%s/mode/%s/tracks?shuffle=%s&limit=%d", ServerMusicBaseURL, url.PathEscape(modeID), shuf, limit)
+	req, err := http.NewRequest("GET", apiURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
+	resp, err := musicHttpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	var res struct {
+		Code int `json:"code"`
+		Data struct {
+			Tracks []MusicTrack `json:"tracks"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return nil, err
+	}
+	return res.Data.Tracks, nil
+}
+
+// ReportMusicFeedback sends DID-scoped playback feedback (like/unlike/complete/skip_early).
+func ReportMusicFeedback(nodeAddress, trackID, title, artist, modeID, action string) {
+	addr := strings.TrimSpace(nodeAddress)
+	if addr == "" || strings.TrimSpace(action) == "" {
+		return
+	}
+	payload := map[string]string{
+		"nodeAddress": addr,
+		"trackId":     trackID,
+		"title":       title,
+		"artist":      artist,
+		"modeId":      modeID,
+		"action":      action,
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequest("POST", ServerMusicBaseURL+"/feedback", bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "FlashVCP-Desktop/1.0")
+	req.Header.Set("X-Node-Address", addr)
+	resp, err := musicHttpClient.Do(req)
+	if err == nil && resp != nil {
+		resp.Body.Close()
+	}
+}
