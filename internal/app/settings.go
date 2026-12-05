@@ -75,8 +75,8 @@ type settings struct {
 		EdgeNodeCustomPath string `json:"edgeNodeCustomPath,omitempty"`
 		// DesktopLyricOpen remembers whether the floating desktop lyric window is open.
 		DesktopLyricOpen bool `json:"desktopLyricOpen,omitempty"`
-		// TaskbarPlayerOpen remembers whether the taskbar mini-player bar is open.
-		TaskbarPlayerOpen bool `json:"taskbarPlayerOpen,omitempty"`
+		// TaskbarPlayerOpen remembers whether the taskbar mini-player bar is open (nil => true on Windows).
+		TaskbarPlayerOpen *bool `json:"taskbarPlayerOpen,omitempty"`
 		// DesktopLyricLock makes the floating desktop lyric window click-through.
 		DesktopLyricLock bool `json:"desktopLyricLock,omitempty"`
 		// DesktopLyricFontSize is the font size of the floating desktop lyric window.

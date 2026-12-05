@@ -88,6 +88,42 @@ func isForegroundFullscreenOnSameMonitor(trayHwnd uintptr) bool {
 		fgRc.Bottom >= mi.RcMonitor.Bottom
 }
 
+func computeTaskbarSlotDipRect(widthDip int) (x, y, w, h int, ok bool) {
+	trayClass, _ := syscall.UTF16PtrFromString("Shell_TrayWnd")
+	trayHwnd, _, _ := tbProcFindWindowW.Call(uintptr(unsafe.Pointer(trayClass)), 0)
+	if trayHwnd == 0 {
+		return 0, 0, 0, 0, false
+	}
+	notifyClass, _ := syscall.UTF16PtrFromString("TrayNotifyWnd")
+	notifyHwnd, _, _ := tbProcFindWindowExW.Call(trayHwnd, 0, uintptr(unsafe.Pointer(notifyClass)), 0)
+	if notifyHwnd == 0 {
+		return 0, 0, 0, 0, false
+	}
+	var trayRc, notifyRc dlRect
+	if r, _, _ := tbProcGetWindowRect.Call(trayHwnd, uintptr(unsafe.Pointer(&trayRc))); r == 0 {
+		return 0, 0, 0, 0, false
+	}
+	if r, _, _ := tbProcGetWindowRect.Call(notifyHwnd, uintptr(unsafe.Pointer(&notifyRc))); r == 0 {
+		return 0, 0, 0, 0, false
+	}
+	dpi := int32(96)
+	if tbProcGetDpiForWindow.Find() == nil {
+		if d, _, _ := tbProcGetDpiForWindow.Call(trayHwnd); d >= 96 {
+			dpi = int32(d)
+		}
+	}
+	desiredW := int32((int64(widthDip) * int64(dpi)) / 96)
+	px, py, pw, ph, ok := computeTaskbarSlotRect(trayRc, notifyRc, desiredW)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	return int((int64(px) * 96) / int64(dpi)),
+		int((int64(py) * 96) / int64(dpi)),
+		int((int64(pw) * 96) / int64(dpi)),
+		int((int64(ph) * 96) / int64(dpi)),
+		true
+}
+
 // syncTaskbarPlayerPosition anchors the frameless taskbar mini-player directly
 // to the left of the system tray without stealing input focus.
 func syncTaskbarPlayerPosition(title string, widthDip int) {

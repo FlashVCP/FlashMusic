@@ -37,12 +37,20 @@ func (a *app) openTaskbarPlayer() {
 		a.redraw()
 		return
 	}
-	a.settings.TaskbarPlayerOpen = true
+	openVal := true
+	a.settings.TaskbarPlayerOpen = &openVal
 	a.settings.save()
+	x, y, w, h, ok := computeTaskbarSlotDipRect(taskbarPlayerWidthDip)
+	if !ok {
+		w = taskbarPlayerWidthDip
+		h = taskbarPlayerHeightDip
+	}
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:         taskbarPlayerWindowTitle,
-		Width:         taskbarPlayerWidthDip,
-		Height:        taskbarPlayerHeightDip,
+		X:             x,
+		Y:             y,
+		Width:         w,
+		Height:        h,
 		Frameless:     true,
 		Transparent:   true,
 		AlwaysOnTop:   true,
@@ -59,7 +67,8 @@ func (a *app) openTaskbarPlayer() {
 		a.stopTaskbarAnchorWatch()
 		a.taskbarPlayerWin = nil
 		if !a.quitting {
-			a.settings.TaskbarPlayerOpen = false
+			closedVal := false
+			a.settings.TaskbarPlayerOpen = &closedVal
 			a.settings.save()
 		}
 		a.redraw()
@@ -71,7 +80,8 @@ func (a *app) closeTaskbarPlayer() {
 	a.stopTaskbarAnchorWatch()
 	w := a.taskbarPlayerWin
 	a.taskbarPlayerWin = nil
-	a.settings.TaskbarPlayerOpen = false
+	closedVal := false
+	a.settings.TaskbarPlayerOpen = &closedVal
 	a.settings.save()
 	if w != nil {
 		w.Close()

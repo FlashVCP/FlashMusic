@@ -698,7 +698,7 @@ func Run() error {
 		a.win.OnFocus(a.freshenHome)
 		a.applyTray()
 		go a.refreshAppIconsAfterUpgrade()
-		if a.settings.TaskbarPlayerOpen {
+		if runtime.GOOS == "windows" && (a.settings.TaskbarPlayerOpen == nil || *a.settings.TaskbarPlayerOpen) {
 			a.openTaskbarPlayer()
 		}
 		if shotHook != nil {
