@@ -1087,7 +1087,7 @@ func loadEmbeddedRecommendSeed() []netease.Track {
 }
 
 func (a *app) activeNodeAddress() string {
-	if a.nodeService != nil {
+	if a.nodeService != nil && a.nodeService.activeIdentity != nil {
 		return strings.TrimSpace(a.nodeService.activeIdentity.Address)
 	}
 	return ""

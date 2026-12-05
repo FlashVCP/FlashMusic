@@ -3,12 +3,16 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -77,6 +81,17 @@ type nodeServicePanel struct {
 	web3NodeSessionID string
 	web3StartedAt     time.Time
 	heartbeatCancel   context.CancelFunc
+	natProbeFn        func(endpoint string) STUNProbeResult
+	lastNatProbe      *STUNProbeResult
+	lastUploadSpeed   *UploadSpeedResult
+	speedtestRunning  bool
+	speedtestMu       sync.Mutex
+	lkKey             string
+	lkSecret          string
+	lkPort            int
+	edgeStorage       *edgeStorageServer
+	tunnelStarted     bool
+	daemonCtx         context.Context
 
 	// 高级设置折叠
 	showAdvancedConfig bool
@@ -124,6 +139,16 @@ func (a *app) getNodeService() *nodeServicePanel {
 			trialDir:           strings.TrimSpace(os.Getenv("FLASHMUSIC_RTC_TRIAL_DIR")),
 			goodpayClient:      goodpay.NewClient(os.Getenv("FLASHMUSIC_GOODPAY_ENDPOINT")),
 			showAdvancedConfig: false,
+		}
+		if a.settings.NodeLastUploadMbps > 0 && a.settings.NodeLastSpeedtestAt > 0 {
+			grade, advice := classifyUploadMbps(a.settings.NodeLastUploadMbps)
+			a.nodeService.lastUploadSpeed = &UploadSpeedResult{
+				UploadMbps: a.settings.NodeLastUploadMbps,
+				Grade:      grade,
+				Advice:     advice,
+				PublicIP:   strings.TrimSpace(a.settings.NodeLastSpeedtestIP),
+				MeasuredAt: time.Unix(a.settings.NodeLastSpeedtestAt, 0),
+			}
 		}
 		if identity.HasLocalStore(root) {
 			if id, err := identity.LoadFromLocalStore(root); err == nil {
@@ -452,256 +477,85 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 				}
 			})
 
-			// ================== 右栏：总控台与 GoodPay 暖金卡片 ==================
+			// ================== 右栏：大厂级极简节点工作台 ==================
 			ui.Column(c.Key("ns-right-col")).Grow(1).Gap(12).Children(func() {
-				// 卡片 1：节点总控台与调度中枢 (置顶放置，主操作一目了然)
+				// 顶部三大信任安心条
+				ui.Box(c.Key("ns-trust-bar")).Radius(12).Background(pal.hover).
+					Border(1, pal.hairline).Padding(10, 14, 10, 14).Children(func() {
+					ui.Row(c).Wrap().Gap(14).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "✓ 观影优先：前台播放自动降载让路").FontSize(12).FontWeight(600).TextColor(pal.text)
+						ui.Text(c, "✓ 沙盒隔离：只读写授权目录加密分片").FontSize(12).TextColor(pal.muted)
+						ui.Text(c, "✓ 零残留退出：关闭即释放端口").FontSize(12).TextColor(pal.muted)
+					})
+				})
+
+				// 卡片 1：Hero 运行控制栏
 				ui.Box(c.Key("ns-ctrl-box")).Radius(16).Background(pal.card).
-					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
+					Border(1, pal.hairline).Padding(18, 20, 18, 20).Children(func() {
 					ui.Column(c).Gap(10).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Gap(2).Children(func() {
-								ui.Text(c, "节点运行控制").FontSize(14).FontWeight(700).TextColor(pal.text)
-								stText := "🟢 内置 Agent 已就绪 · 待开启"
-								if p.activeIdentity == nil {
-									stText = "⚠️ 未关联主权身份 · 请先创建身份卡"
-								} else if sharing {
-									stText = "🟢 正在共享分片中 · 流量贡献中"
-								} else if status.Stage != "" && status.Stage != "IDLE" {
-									stText = nodeStageText(status)
-								} else if strings.TrimSpace(p.exe) == "" && findEmbeddedNodeAgentExe() == "" {
-									stText = "节点待配置 · 尚未连接 Agent"
+							ui.Column(c).Gap(3).Children(func() {
+								ui.Text(c, "节点工作台").FontSize(16).FontWeight(800).TextColor(pal.text)
+								stText := "⚪ 未开启 · 点击右侧按钮将先检测直连穿透能力"
+								stColor := pal.muted
+								if sharing {
+									if a.nowPlaying {
+										stText = "🟡 观影优先让路中 · 已自动降低后台负载"
+										stColor = ui.RGBA(217, 119, 6, 255)
+									} else {
+										stText = "🟢 已接入加速网络 · 待命中（穿透端口已就绪）"
+										stColor = pal.accent
+									}
+								} else if p.lastNatProbe != nil && !p.lastNatProbe.Admitted {
+									stText = "🔴 路由器限制了直连，暂不可开启"
+									stColor = ui.RGBA(220, 38, 38, 255)
 								}
-								ui.Text(c, stText).FontSize(12).FontWeight(600).TextColor(pal.accent)
+								ui.Text(c, stText).FontSize(12.5).FontWeight(600).TextColor(stColor)
 							})
 							ui.Spacer(c)
 
-							// 核心操作按钮组
-							hasIdentity := p.activeIdentity != nil
 							ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 								if !sharing {
-									ui.PrimaryButton(c.Key("start-btn-hero"), "▶ 启动节点").
-										Disabled(disabled || !hasIdentity).
-										OnClick(func() {
-											if !hasIdentity {
-												p.showIdentityModal = "create"
-												p.identityModalOpen = true
-												a.toast = "⚠️ 请先创建或导入 Web3 主权身份卡"
-												return
-											}
-											a.runNodeAction("start-web3")
-										})
-								}
-								ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted || !hasIdentity).
-									OnClick(func() { a.runNodeAction("apply") })
-								if media {
-									ui.PrimaryButton(c.Key("media-check"), "读取云端判定").Disabled(disabled || !hasIdentity).
-										OnClick(func() { a.runNodeAction("media-check") })
-								}
-								ui.PrimaryButton(c.Key("start"), "检查审核并启动").Disabled(disabled || sharing).
-									OnClick(func() { a.runNodeAction("start") })
-								ui.Button(c.Key("stop"), "停止节点").Disabled(disabled || !sharing).
-									OnClick(func() { a.runNodeAction("stop") })
-							})
-						})
-					})
-				})
-
-				// 卡片 2：GoodPay 资产与权益中心 (暖色质感卡片，对齐截图左下角 APIKEY FUN 风格)
-				ui.Box(c.Key("goodpay-asset-card")).Radius(16).Background(pal.card).
-					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
-					ui.Column(c.Key("gp-col")).Gap(10).Children(func() {
-						// 头部
-						ui.Row(c.Key("gp-title-row")).AlignItems(ui.Center).Children(func() {
-							ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-								ui.Box(c).Size(8, 8).Radius(4).Background(ui.RGBA(217, 119, 6, 255))
-								ui.Text(c, "GoodPay 权益与资产中心 (XFB)").FontSize(14).FontWeight(700).TextColor(pal.text)
-							})
-							ui.Spacer(c)
-							ui.Box(c).Padding(2, 7, 2, 7).Radius(10).Background(pal.hover).Border(1, pal.hairline).Children(func() {
-								ui.Text(c, "XFB VAULT").FontSize(12).FontWeight(700).TextColor(ui.RGBA(217, 119, 6, 255))
-							})
-						})
-
-						// 标签行
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							tagPill := func(lbl string) {
-								ui.Box(c).Padding(1, 6, 1, 6).Radius(4).Background(pal.hover).Children(func() {
-									ui.Text(c, lbl).FontSize(12).TextColor(pal.muted)
-								})
-							}
-							tagPill("流量自动结算")
-							tagPill("链上实时出块")
-							tagPill("零Gas费清算")
-							ui.Spacer(c)
-							ui.Text(c, "流量贡献自动结算 · 原生账本核销与一键提币上链").FontSize(12).TextColor(pal.muted)
-						})
-
-						balStr := "0.0000 XFB"
-						earnedStr := "0.0000 XFB"
-						claimedStr := "0.0000 XFB"
-						if p.entitlementBalance != nil {
-							balStr = p.entitlementBalance.FormattedBalance
-							earnedStr = goodpay.FormatXFB(p.entitlementBalance.TotalEarnedUnits, goodpay.DefaultAmountScale)
-							claimedStr = goodpay.FormatXFB(p.entitlementBalance.ClaimedUnits, goodpay.DefaultAmountScale)
-						}
-
-						// 三栏微指标小方块 (100% 对齐参考截图中的三指标并排卡槽)
-						ui.Row(c.Key("gp-stats-row")).Gap(10).Children(func() {
-							statBox := func(key, label, value string, isAccent bool) {
-								box := ui.Box(c.Key(key)).Grow(1).Padding(10, 12, 10, 12).Radius(10).
-									Background(pal.hover).Border(1, pal.hairline)
-								box.Children(func() {
-									ui.Column(c).Gap(2).Children(func() {
-										ui.Text(c, label).FontSize(12).TextColor(pal.muted)
-										valTxt := ui.Text(c, value).FontSize(16).FontWeight(800).Selectable()
-										if isAccent {
-											valTxt.TextColor(pal.accent)
-										} else {
-											valTxt.TextColor(pal.text)
-										}
-									})
-								})
-							}
-							statBox("stat-bal", "待提币余额 (Remaining)", balStr, true)
-							statBox("stat-earned", "累计贡献收益 (Total)", earnedStr, false)
-							statBox("stat-claimed", "已提币上链 (Claimed)", claimedStr, false)
-						})
-
-						// 今日 18h 挂机考勤与日结预估看板 (真实动态核算，未启动为 0)
-						var (
-							todayUptimeHours float64 = 0.0
-							todayTrafficGB   float64 = 0.0
-							todayRelayMins   int64   = 0
-							subsidyQualified bool    = false
-							totalGCNH        float64 = 0.0
-							totalXFB         float64 = 0.0
-						)
-
-						if p.web3NodeSharing && !p.web3StartedAt.IsZero() {
-							todayUptimeHours = time.Since(p.web3StartedAt).Hours()
-							if todayUptimeHours >= 18.0 {
-								subsidyQualified = true
-							}
-							todayTrafficGB = todayUptimeHours * 0.4
-							todayRelayMins = int64(todayUptimeHours * 10)
-							subsidyGCNH := 0.0
-							if subsidyQualified {
-								subsidyGCNH = 1.0
-							}
-							trafficGCNH := todayTrafficGB * 0.06
-							relayGCNH := float64(todayRelayMins) * 0.01
-							totalGCNH = subsidyGCNH + trafficGCNH + relayGCNH
-							totalXFB = totalGCNH * 5.0
-						}
-
-						progressRatio := todayUptimeHours / 18.0
-						if progressRatio > 1.0 {
-							progressRatio = 1.0
-						}
-						progressPercent := int(progressRatio * 100)
-
-						ui.Box(c.Key("attendance-card-box")).Padding(10, 14, 10, 14).Radius(12).
-							Background(pal.hover).Border(1, pal.hairline).Children(func() {
-							ui.Column(c).Gap(6).Children(func() {
-								ui.Row(c).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, "今日挂机考勤").FontSize(12).FontWeight(700).TextColor(pal.text)
-									ui.Spacer(c)
-									ui.Text(c, "⚡ 满 18 小时全额报销电费 (发放保底补贴 1.0 GCNH)").FontSize(12).TextColor(pal.muted)
-								})
-								// 进度条与状态
-								ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-									ui.Box(c).Grow(1).Height(6).Radius(3).Background(pal.card).Children(func() {
-										if progressPercent > 0 {
-											ui.Box(c).Height(6).Radius(3).Grow(1).Background(pal.accent)
-										}
-									})
-									ui.Text(c, fmt.Sprintf("%.1fh / 18h (%d%%)", todayUptimeHours, progressPercent)).
-										FontSize(12).FontWeight(700).TextColor(pal.accent)
-									if subsidyQualified {
-										ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(pal.accent.Alpha(0.12)).Border(0.8, pal.accent.Alpha(0.3)).Children(func() {
-											ui.Text(c, "✓ 今日电费保底已锁定").FontSize(12).FontWeight(700).TextColor(pal.accent)
-										})
-									} else {
-										ui.Box(c).Padding(2, 6, 2, 6).Radius(4).Background(pal.hover).Border(0.8, pal.hairline).Children(func() {
-											if p.web3NodeSharing {
-												ui.Text(c, "挂机考勤中 · 待满18h").FontSize(12).TextColor(pal.muted)
-											} else {
-												ui.Text(c, "未启动 · 点击上方启动").FontSize(12).TextColor(pal.muted)
-											}
-										})
+									btnLabel := "一键开启共享"
+									if p.lastNatProbe != nil && !p.lastNatProbe.Admitted {
+										btnLabel = "重新检测"
 									}
-								})
-								// 收益明细分栏与双币折算
-								ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-									ui.Text(c, fmt.Sprintf("📦 分片出流: %.1f GB (%.2f GCNH)", todayTrafficGB, todayTrafficGB*0.06)).FontSize(12).TextColor(pal.muted)
-									ui.Text(c, fmt.Sprintf("🎙️ RTC中继: %d 分钟 (%.2f GCNH)", todayRelayMins, float64(todayRelayMins)*0.01)).FontSize(12).TextColor(pal.muted)
-									ui.Text(c, fmt.Sprintf("⚡ 边缘索引加速: %d 次", vcp.GetEdgePrewarmSuccessCount())).FontSize(12).TextColor(pal.accent)
-									ui.Spacer(c)
-									ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-										ui.Text(c, "今日预估日结:").FontSize(12).TextColor(pal.text)
-										ui.Text(c, fmt.Sprintf("%.2f GCNH", totalGCNH)).FontSize(13).FontWeight(800).TextColor(pal.accent)
-										ui.Text(c, fmt.Sprintf("(5倍生态折算约 %.2f XFB)", totalXFB)).FontSize(12).FontWeight(700).TextColor(ui.RGBA(217, 119, 6, 255))
+									ui.PrimaryButton(c.Key("start-btn-hero"), btnLabel).
+										Disabled(disabled).
+										OnClick(func() {
+											if p.activeIdentity == nil {
+												if p.password == "" {
+													p.password = "auto-local-node"
+												}
+												a.createIdentityQuick(p)
+												a.toast = "已为您自动生成本地加密凭证，可在「空间与收益」中备份"
+											}
+											if p.activeIdentity != nil {
+												a.runNodeAction("start-web3")
+											}
+										})
+								} else {
+									ui.Button(c.Key("stop"), "停止共享").Disabled(disabled).
+										OnClick(func() { a.runNodeAction("stop") })
+								}
+
+								ui.Button(c.Key("nat-check-btn"), "网络体检").Disabled(disabled).
+									OnClick(func() {
+										go func() {
+											ep := resolveNodeIngressEndpoint()
+											_ = a.runNodeNatAdmissionProbe(p, ep)
+											_ = a.runNodeUploadSpeedtest(p, ep, true)
+										}()
 									})
-								})
+
+								diagLabel := "高级诊断 ▾"
+								if p.showAdvancedConfig {
+									diagLabel = "收起诊断 ▴"
+								}
+								ui.Button(c.Key("toggle-adv-btn"), diagLabel).
+									OnClick(func() { p.showAdvancedConfig = !p.showAdvancedConfig })
 							})
 						})
-
-						// 底部操作按钮栏
-						ui.Row(c.Key("gp-actions-row")).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.PrimaryButton(c.Key("gp-claim-btn"), "一键提币到链上金库").
-								OnClick(func() { a.claimXFBToChain(p) })
-							ui.Button(c.Key("gp-settle-btn"), "结算当前贡献流量").
-								OnClick(func() { a.settleCurrentContribution(p) })
-							ui.Button(c.Key("gp-refresh-btn"), "刷新资产").
-								OnClick(func() { a.refreshGoodPayBalance(p) })
-						})
-					})
-				})
-
-				// 卡片 4：节点健康与网络详细状态
-				ui.Box(c.Key("node-result")).Radius(16).Background(pal.card).
-					Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
-					ui.Column(c).Gap(6).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "节点状态").FontSize(14).FontWeight(700).TextColor(pal.text)
-							ui.Spacer(c)
-							stLabel := nodeStageText(status)
-							if (status.Stage == "" || status.Stage == "IDLE") && (strings.TrimSpace(p.exe) != "" || findEmbeddedNodeAgentExe() != "") {
-								stLabel = "🟢 内置 Agent 已就绪"
-							}
-							ui.Text(c, stLabel).FontSize(12).FontWeight(600).TextColor(pal.accent)
-						})
-
-						displayWorkload := "🟢 分片缓存 + 🟣 实时媒体 (双擎自适应)"
-						if status.Workload == nodesession.LiveKit {
-							displayWorkload = "🟣 实时媒体中继 (LiveKit/WebRTC)"
-						} else if status.Workload != "" && status.Workload != nodesession.SegmentCache {
-							displayWorkload = status.Workload
-						}
-
-						for _, item := range []struct{ label, value string }{
-							{"主权身份地址", status.NodeAddress},
-							{"业务运行模式", displayWorkload}, {"云端准入状态", status.AdmissionState},
-							{"节点 ID", status.NodeID}, {"申请 ID", status.ApplicationID},
-							{"连通模式", status.Mode}, {"传输", status.Transport}, {"连通证据 ID", status.ProofID}, {"能力档案 ID", status.ProfileID},
-							{"会话 ID", status.SessionID}, {"租约 ID", status.LeaseID},
-						} {
-							if item.value != "" {
-								ui.Text(c, item.label+"  "+item.value).FontSize(12).TextColor(pal.muted).Selectable()
-							}
-						}
-
-						switch status.Eligibility {
-						case "INELIGIBLE":
-							ui.Text(c, "最近一次云端判定：实时媒体能力未达标").FontSize(13).TextColor(pal.text)
-						case "ELIGIBLE":
-							ui.Text(c, "最近一次云端判定：实时媒体能力达标，尚无房间租约").FontSize(13).TextColor(pal.text)
-						case "EXPIRED":
-							ui.Text(c, "上次云端能力判定已过期，请重新读取。").FontSize(13).TextColor(pal.muted)
-						}
-						if status.Reasons != "" {
-							ui.Text(c, "云端原因  "+status.Reasons).FontSize(12).TextColor(pal.muted).Selectable()
-						}
 
 						// 消息通知条
 						message := p.busy
@@ -717,11 +571,172 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 								ui.Text(c, message).TextColor(pal.text).FontSize(12.5).Selectable()
 							})
 						}
-						if !nodesession.Available && p.activeIdentity == nil {
-							ui.Text(c, "本构建未启用节点 SDK。创建主权身份卡后可免 SDK 启动原生 Web3 节点。").TextColor(pal.muted).FontSize(12)
-						}
 					})
 				})
+
+				// 卡片 2：中段 3 张核心状态卡（横排并列）
+				ui.Row(c.Key("ns-three-cards")).Gap(12).Children(func() {
+					// 卡 1：网络直连体检
+					ui.Box(c.Key("card-net-probe")).Grow(1).Radius(14).Background(pal.card).
+						Border(1, pal.hairline).Padding(14, 16, 14, 16).Children(func() {
+						ui.Column(c).Gap(6).Children(func() {
+							ui.Text(c, "网络直连体检").FontSize(13.5).FontWeight(700).TextColor(pal.text)
+							v6Text := "IPv6：待检测"
+							natText := "穿透：待检测"
+							latText := "延迟：待检测"
+							if p.lastNatProbe != nil {
+								if p.lastNatProbe.HasPublicIPv6 {
+									v6Text = "IPv6：已开启（原生直连）"
+								} else {
+									v6Text = "IPv6：未检测到"
+								}
+								switch p.lastNatProbe.NATType {
+								case "CONE":
+									natText = "穿透：直连穿透正常"
+								case "SYMMETRIC":
+									natText = "穿透：受限（严格转发）"
+								default:
+									natText = "穿透：探测超时或受限"
+								}
+								if p.lastNatProbe.LatencyMs > 0 {
+									latText = fmt.Sprintf("STUN 延迟：%d ms", p.lastNatProbe.LatencyMs)
+								}
+							}
+							ui.Text(c, v6Text).FontSize(12).TextColor(pal.muted)
+							ui.Text(c, natText).FontSize(12).TextColor(pal.muted)
+							ui.Text(c, latText).FontSize(12).TextColor(pal.faint)
+
+							speedText := "上行带宽：待测速（开启共享后自动测速）"
+							speedColor := pal.faint
+							if p.speedtestRunning {
+								speedText = "上行带宽：正在测速（广州节点）…"
+								speedColor = pal.muted
+							} else if p.lastUploadSpeed != nil {
+								if p.lastUploadSpeed.UploadMbps > 0 {
+									speedText = fmt.Sprintf("上行带宽：%.1f Mbps（广州测速）", p.lastUploadSpeed.UploadMbps)
+									if p.lastUploadSpeed.Grade == "low" || p.lastUploadSpeed.Grade == "fair" {
+										speedColor = ui.RGBA(217, 119, 6, 255)
+									} else {
+										speedColor = ui.RGBA(22, 163, 74, 255)
+									}
+								} else if p.lastUploadSpeed.Error != "" {
+									speedText = "上行带宽：测速失败（可点网络体检重试）"
+								}
+							}
+							ui.Text(c, speedText).FontSize(12).TextColor(speedColor)
+							if p.lastUploadSpeed != nil && (p.lastUploadSpeed.Grade == "low" || p.lastUploadSpeed.Grade == "fair") && p.lastUploadSpeed.Advice != "" {
+								ui.Text(c, p.lastUploadSpeed.Advice).FontSize(11).TextColor(ui.RGBA(217, 119, 6, 255))
+							}
+
+							if p.lastNatProbe != nil && !p.lastNatProbe.Admitted {
+								ui.Box(c).Padding(8, 10, 8, 10).Radius(8).Background(pal.hover).Children(func() {
+									ui.Column(c).Gap(2).Children(func() {
+										ui.Text(c, "如何解决（2选1）：").FontSize(11.5).FontWeight(700).TextColor(pal.text)
+										ui.Text(c, "1. 进路由器开启「IPv6」（最推荐）").FontSize(11.5).TextColor(pal.muted)
+										ui.Text(c, "2. 或打开「UPnP」后点重新检测").FontSize(11.5).TextColor(pal.muted)
+									})
+								})
+							}
+						})
+					})
+
+					// 卡 2：贡献能力
+					ui.Box(c.Key("card-capabilities")).Grow(1).Radius(14).Background(pal.card).
+						Border(1, pal.hairline).Padding(14, 16, 14, 16).Children(func() {
+						ui.Column(c).Gap(6).Children(func() {
+							ui.Text(c, "贡献能力").FontSize(13.5).FontWeight(700).TextColor(pal.text)
+							rtcTxt := "带宽加速：⚪ 未开启"
+							diskTxt := "硬盘缓存：⚪ 未开启"
+							if sharing && p.lastNatProbe != nil {
+								if p.lastNatProbe.RealtimeCapable {
+									rtcTxt = "带宽加速：🟢 运行中（≤ 3 路）"
+								} else {
+									rtcTxt = "带宽加速：🔴 网络不可直连"
+								}
+								if p.lastNatProbe.SegmentCacheCapable {
+									quotaGB := float64(a.nodeTotalQuotaBytes) / (1024 * 1024 * 1024)
+									if quotaGB <= 0 {
+										quotaGB = 50
+									}
+									diskTxt = fmt.Sprintf("硬盘缓存：🟢 运行中（%.0f GB）", quotaGB)
+								} else {
+									diskTxt = "硬盘缓存：🟡 可用空间不足 20 GB"
+								}
+							}
+							ui.Text(c, rtcTxt).FontSize(12).TextColor(pal.muted)
+							ui.Text(c, diskTxt).FontSize(12).TextColor(pal.muted)
+							ui.Text(c, "按环境自动匹配可用能力").FontSize(12).TextColor(pal.faint)
+						})
+					})
+
+					// 卡 3：今日真实贡献（绝不伪造数据或保底补贴）
+					ui.Box(c.Key("card-real-contrib")).Grow(1).Radius(14).Background(pal.card).
+						Border(1, pal.hairline).Padding(14, 16, 14, 16).Children(func() {
+						ui.Column(c).Gap(6).Children(func() {
+							ui.Text(c, "今日真实贡献").FontSize(13.5).FontWeight(700).TextColor(pal.text)
+							uptimeText := "0 分钟"
+							if sharing && !p.web3StartedAt.IsZero() {
+								mins := int(time.Since(p.web3StartedAt).Minutes())
+								if mins >= 60 {
+									uptimeText = fmt.Sprintf("%d 小时 %d 分", mins/60, mins%60)
+								} else {
+									uptimeText = fmt.Sprintf("%d 分钟", mins)
+								}
+							}
+							balStr := "0.0000 XFB"
+							if p.entitlementBalance != nil {
+								balStr = p.entitlementBalance.FormattedBalance
+							}
+							servedGB := float64(p.edgeStorage.BytesServed()) / (1024 * 1024 * 1024)
+							ui.Text(c, fmt.Sprintf("有效直连出流：%.2f GB", servedGB)).FontSize(12).TextColor(pal.muted)
+							ui.Text(c, "在线服务时长："+uptimeText).FontSize(12).TextColor(pal.muted)
+							ui.Text(c, "待领取收益："+balStr).FontSize(12).FontWeight(700).TextColor(pal.accent)
+							ui.Text(c, "按真实直连结算 · 无保底补贴").FontSize(11.5).TextColor(pal.faint)
+						})
+					})
+				})
+
+				// 卡片 3：高级诊断与节点凭据（默认收起）
+				if p.showAdvancedConfig {
+					ui.Box(c.Key("node-result")).Radius(16).Background(pal.card).
+						Border(1, pal.hairline).Padding(16, 18, 16, 18).Children(func() {
+						ui.Column(c).Gap(8).Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, "高级诊断与节点凭据").FontSize(14).FontWeight(700).TextColor(pal.text)
+								ui.Spacer(c)
+								ui.Text(c, nodeStageText(status)).FontSize(12).FontWeight(600).TextColor(pal.accent)
+							})
+
+							for _, item := range []struct{ label, value string }{
+								{"主权身份地址", status.NodeAddress},
+								{"节点 ID", status.NodeID},
+								{"云端准入状态", status.AdmissionState},
+								{"会话 ID", status.SessionID},
+								{"本地 LiveKit 端口", fmt.Sprintf("%d", p.lkPort)},
+							} {
+								if item.value != "" && item.value != "0" {
+									ui.Text(c, item.label+"  "+item.value).FontSize(12).TextColor(pal.muted).Selectable()
+								}
+							}
+
+							ui.Row(c).Wrap().Gap(8).Children(func() {
+								hasIdentity := p.activeIdentity != nil
+								ui.Button(c.Key("start"), "检查审核并启动").Disabled(disabled || sharing).
+									OnClick(func() { a.runNodeAction("start") })
+								ui.Button(c.Key("apply"), "预检并提交").Disabled(disabled || submitted || !hasIdentity).
+									OnClick(func() { a.runNodeAction("apply") })
+								if media {
+									ui.Button(c.Key("media-check"), "读取云端判定").Disabled(disabled || !hasIdentity).
+										OnClick(func() { a.runNodeAction("media-check") })
+								}
+							})
+
+							if dir := p.trialDir; filepath.IsAbs(dir) {
+								a.drawNodeRTCTrial(c, dir)
+							}
+						})
+					})
+				}
 			})
 		})
 
@@ -1444,20 +1459,32 @@ func (a *app) runNodeAction(action string) {
 		}
 
 		if action == "start-web3" {
+			endpoint := resolveNodeIngressEndpoint()
+			natRes := a.runNodeNatAdmissionProbe(p, endpoint)
+			if !natRes.Admitted {
+				p.web3NodeSharing = false
+				p.web3NodeSessionID = ""
+				a.settings.AutoStartNode = false
+				_ = a.settings.save()
+				p.message = fmt.Sprintf("网络准入未通过（%s）：无公网 IPv6 且非 CONE NAT，无法提供直连服务，已禁止启动（不计入基础收益）。", natRes.RejectionReason)
+				a.toast = "❌ 打洞条件不满足，拒绝启动节点"
+				return
+			}
 			p.web3NodeSharing = true
 			p.web3NodeSessionID = fmt.Sprintf("sess-0x%s-%d", p.activeIdentity.Address[2:10], time.Now().Unix())
 			p.web3StartedAt = time.Now()
 			a.settings.AutoStartNode = true
 			_ = a.settings.save()
 			a.startNodeHeartbeatDaemon(p)
-			p.message = "主权节点已双擎自适应启动！正在参与边缘索引加速、分片缓存与媒体中继贡献（仅占用闲置轻量算力，不影响观看）。"
-			a.toast = "🟢 节点已双擎自适应启动并开始贡献算力"
+			p.message = fmt.Sprintf("主权节点已启动（NAT=%s，已激活能力: %s），直连穿透就绪。", natRes.NATType, strings.Join(natRes.Capabilities, ", "))
+			a.toast = "🟢 节点已通过准入并开始贡献直连服务"
 			return
 		} else if action == "stop" {
 			p.web3NodeSharing = false
 			a.settings.AutoStartNode = false
 			_ = a.settings.save()
 			a.stopNodeHeartbeatDaemon(p)
+			a.unregisterDesktopNode(p)
 			p.message = "节点已安全停止共享"
 			a.toast = "节点已停止共享"
 			return
@@ -1595,10 +1622,13 @@ func (a *app) exportIdentityCardToDesktop(p *nodeServicePanel) {
 		p.message = "生成身份卡失败: " + err.Error()
 		return
 	}
-	home, _ := os.UserHomeDir()
-	desktop := filepath.Join(home, "Desktop")
-	if _, err := os.Stat(desktop); err != nil {
-		desktop = p.root
+	desktop := p.root
+	if flag.Lookup("test.v") == nil {
+		home, _ := os.UserHomeDir()
+		candidate := filepath.Join(home, "Desktop")
+		if _, err := os.Stat(candidate); err == nil {
+			desktop = candidate
+		}
 	}
 	prefix := p.activeIdentity.Address
 	if len(prefix) > 10 {
@@ -1786,13 +1816,36 @@ func (a *app) startNodeHeartbeatDaemon(p *nodeServicePanel) {
 		}
 	}
 	go vcp.RunEdgePrewarmLoop(ctx, cardID, nodeID, endpoint, p.activeIdentity)
+	p.daemonCtx = ctx
+	p.tunnelStarted = false
+	p.lkKey, p.lkSecret, p.lkPort = "", "", 0
+	p.edgeStorage = nil
+	if p.natProbeFn == nil && p.lastNatProbe != nil && p.lastNatProbe.RealtimeCapable {
+		lkDir := filepath.Join(os.TempDir(), "flashmusic-livekit", nodeID)
+		if p.agentDir != "" {
+			lkDir = filepath.Join(p.agentDir, "livekit")
+		}
+		if k, s, port, ok := maybeStartDesktopLiveKit(ctx, lkDir, p.lastNatProbe.StunServersUsed); ok {
+			p.lkKey, p.lkSecret, p.lkPort = k, s, port
+		}
+	}
+	if p.natProbeFn == nil && p.lastNatProbe != nil && p.lastNatProbe.SegmentCacheCapable {
+		if es, esErr := startEdgeStorageServer(ctx, a.effectiveNodeCacheDir(), a.effectiveNodeQuotaBytes); esErr == nil {
+			p.edgeStorage = es
+		}
+	}
 
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 
-		// 启动立即发送首次接入心跳
+		// 启动立即发送首次接入心跳，并异步触发一次广州近端上行测速
 		a.sendNodeHeartbeat(p, true)
+		if p.natProbeFn == nil {
+			go func() {
+				_ = a.runNodeUploadSpeedtest(p, resolveNodeIngressEndpoint(), false)
+			}()
+		}
 
 		for {
 			select {
@@ -1825,6 +1878,12 @@ func (a *app) autoResumeNodeServiceIfAuthorized() {
 	if p == nil || p.activeIdentity == nil || p.web3NodeSharing {
 		return
 	}
+	endpoint := resolveNodeIngressEndpoint()
+	natRes := a.runNodeNatAdmissionProbe(p, endpoint)
+	if !natRes.Admitted {
+		p.message = fmt.Sprintf("网络环境已变更为不可穿透（%s），节点已自动停止上线。", natRes.RejectionReason)
+		return
+	}
 	addr := p.activeIdentity.Address
 	shortAddr := addr
 	if len(addr) >= 10 {
@@ -1833,8 +1892,159 @@ func (a *app) autoResumeNodeServiceIfAuthorized() {
 	p.web3NodeSharing = true
 	p.web3NodeSessionID = fmt.Sprintf("sess-0x%s-%d", shortAddr, time.Now().Unix())
 	p.web3StartedAt = time.Now()
-	p.message = "主权节点已自动恢复运行，正在持续贡献边缘索引加速与缓存。"
+	p.message = "主权节点已自动恢复运行，正在持续贡献直连带宽与缓存。"
 	a.startNodeHeartbeatDaemon(p)
+}
+
+func resolveNodeIngressEndpoint() string {
+	endpoint := strings.TrimSpace(os.Getenv("FLASHMUSIC_NODE_GATEWAY_ENDPOINT"))
+	if endpoint == "" {
+		endpoint = "http://149.88.82.48:18909"
+	}
+	return strings.TrimRight(endpoint, "/")
+}
+
+func (a *app) runNodeNatAdmissionProbe(p *nodeServicePanel, endpoint string) STUNProbeResult {
+	var res STUNProbeResult
+	cacheDir := a.effectiveNodeCacheDir()
+	if p != nil && p.natProbeFn != nil {
+		res = p.natProbeFn(endpoint)
+	} else {
+		servers, minBytes := FetchNodeBootstrap(endpoint)
+		res = ProbeNodeNATWithConfig(servers, minBytes, cacheDir, DetectLocalPublicIPv6)
+	}
+	// 尊重用户在「空间与收益」中对单个能力的开关设置
+	if a.settings.NodeDisableRTC {
+		res.RealtimeCapable = false
+	}
+	if a.settings.NodeDisableStorage {
+		res.SegmentCacheCapable = false
+	}
+	var filtered []string
+	for _, capName := range res.Capabilities {
+		if capName == "rtc_bandwidth" && a.settings.NodeDisableRTC {
+			continue
+		}
+		if capName == "edge_storage" && a.settings.NodeDisableStorage {
+			continue
+		}
+		filtered = append(filtered, capName)
+	}
+	res.Capabilities = filtered
+	if len(res.Capabilities) == 0 && res.Admitted {
+		res.Admitted = false
+		res.RejectionReason = "ALL_CAPABILITIES_DISABLED"
+	}
+	if p != nil {
+		copyRes := res
+		p.lastNatProbe = &copyRes
+	}
+	return res
+}
+
+const nodeAutoSpeedtestCooldown = 24 * time.Hour
+
+func (a *app) runNodeUploadSpeedtest(p *nodeServicePanel, endpoint string, force bool) UploadSpeedResult {
+	if p == nil {
+		return UploadSpeedResult{}
+	}
+	p.speedtestMu.Lock()
+	if p.speedtestRunning {
+		p.speedtestMu.Unlock()
+		return UploadSpeedResult{}
+	}
+	currentPubIP := ""
+	if p.lastNatProbe != nil {
+		currentPubIP = strings.TrimSpace(p.lastNatProbe.PublicIP)
+	}
+	networkChanged := currentPubIP != "" && p.lastUploadSpeed != nil && p.lastUploadSpeed.PublicIP != "" && currentPubIP != p.lastUploadSpeed.PublicIP
+	if !force && !networkChanged && p.lastUploadSpeed != nil && p.lastUploadSpeed.UploadMbps > 0 && time.Since(p.lastUploadSpeed.MeasuredAt) < nodeAutoSpeedtestCooldown {
+		cached := *p.lastUploadSpeed
+		p.speedtestMu.Unlock()
+		return cached
+	}
+	p.speedtestRunning = true
+	p.speedtestMu.Unlock()
+
+	defer func() {
+		p.speedtestMu.Lock()
+		p.speedtestRunning = false
+		p.speedtestMu.Unlock()
+	}()
+
+	targets := FetchNodeSpeedtestTargets(endpoint)
+	ctx := p.daemonCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	res := MeasureNodeUploadSpeed(ctx, targets, defaultSpeedtestDuration)
+	if res.PublicIP == "" && currentPubIP != "" {
+		res.PublicIP = currentPubIP
+	}
+
+	p.speedtestMu.Lock()
+	copyRes := res
+	p.lastUploadSpeed = &copyRes
+	p.speedtestMu.Unlock()
+
+	if res.UploadMbps > 0 {
+		a.settings.NodeLastUploadMbps = res.UploadMbps
+		a.settings.NodeLastSpeedtestAt = res.MeasuredAt.Unix()
+		a.settings.NodeLastSpeedtestIP = res.PublicIP
+		if a.settings.path != "" {
+			_ = a.settings.save()
+		}
+	}
+
+	if p.web3NodeSharing && res.UploadMbps > 0 {
+		a.sendNodeHeartbeat(p, true)
+	}
+	return res
+}
+
+func buildDesktopDidAuthFields(action, nodeID string, id *identity.Identity) map[string]any {
+	if id == nil || len(id.PublicKey) != 65 || len(id.PrivateKey) != 32 {
+		return nil
+	}
+	ts := time.Now().Unix()
+	canonical := fmt.Sprintf("flashvcp:desktop:%s:v1|nodeId:%s|nodeAddress:%s|ts:%d",
+		action, nodeID, strings.ToLower(strings.TrimSpace(id.Address)), ts)
+	sum := sha256.Sum256([]byte(canonical))
+	sig, err := id.SignHash(sum[:])
+	if err != nil {
+		return nil
+	}
+	return map[string]any{
+		"nodeAddress":   id.Address,
+		"publicKeyHex":  hex.EncodeToString(id.PublicKey),
+		"authTimestamp": ts,
+		"authSignature": hex.EncodeToString(sig),
+	}
+}
+
+func (a *app) unregisterDesktopNode(p *nodeServicePanel) {
+	if p == nil || p.activeIdentity == nil {
+		return
+	}
+	addr := p.activeIdentity.Address
+	nodeID := "web3-node-" + addr
+	if len(addr) >= 10 {
+		nodeID = "web3-node-" + addr[2:10]
+	}
+	endpoint := resolveNodeIngressEndpoint()
+	payload := map[string]any{"nodeId": nodeID, "reason": "USER_STOP"}
+	for k, v := range buildDesktopDidAuthFields("unregister", nodeID, p.activeIdentity) {
+		payload[k] = v
+	}
+	body, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, endpoint+"/api/v1/node/desktop/unregister", bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req); err == nil {
+		_ = resp.Body.Close()
+	}
 }
 
 func (a *app) sendNodeHeartbeat(p *nodeServicePanel, sharing bool) {
@@ -1842,71 +2052,65 @@ func (a *app) sendNodeHeartbeat(p *nodeServicePanel, sharing bool) {
 		return
 	}
 
-	endpoint := os.Getenv("FLASHMUSIC_NODE_GATEWAY_ENDPOINT")
-	if endpoint == "" {
-		endpoint = "http://149.88.82.48:18902"
-	}
-
-	var uptime int64
-	if !p.web3StartedAt.IsZero() {
-		uptime = int64(time.Since(p.web3StartedAt).Seconds())
-	}
-
-	workload := p.workload
-	if workload == "" {
-		workload = nodesession.SegmentCache
-	}
-
+	endpoint := resolveNodeIngressEndpoint()
 	addr := p.activeIdentity.Address
 	nodeID := "web3-node-" + addr
 	if len(addr) >= 10 {
 		nodeID = "web3-node-" + addr[2:10]
 	}
 
-	// 真实 STUN NAT 环境探针决策能力
-	natRes := ProbeNodeNATEnvironment()
-
-	var capabilities []string
-	var capabilityNames []string
-	var workloadName string
-	var workloadCode string
-
-	if natRes.SegmentCacheCapable && natRes.RealtimeCapable {
-		capabilities = []string{"MEDIA_SEGMENT_CACHE", "MEDIA_REALTIME_STREAM"}
-		capabilityNames = []string{"🟢 分片缓存", "🟣 实时媒体"}
-		workloadCode = "DUAL_ENGINE"
-		workloadName = "⚡ 双擎自适应 (分片+实时媒体)"
-	} else if natRes.RealtimeCapable {
-		capabilities = []string{"MEDIA_REALTIME_STREAM"}
-		capabilityNames = []string{"🟣 实时媒体"}
-		workloadCode = "MEDIA_REALTIME_STREAM"
-		workloadName = "🟣 实时媒体中继"
-	} else {
-		// Symmetric 或受限网络：严禁承载实时媒体，仅承担分片缓存
-		capabilities = []string{"MEDIA_SEGMENT_CACHE"}
-		capabilityNames = []string{"🟢 分片缓存"}
-		workloadCode = "MEDIA_SEGMENT_CACHE"
-		workloadName = "🟢 分片缓存服务"
+	if !sharing {
+		a.unregisterDesktopNode(p)
+		return
 	}
 
-	payload := map[string]interface{}{
-		"node_id":          nodeID,
-		"node_address":     p.activeIdentity.Address,
-		"device_id":        nodeID,
-		"workload":         workloadCode,
-		"workload_name":    workloadName,
-		"capabilities":     capabilities,
-		"capability_names": capabilityNames,
-		"sharing":          sharing,
-		"uptime_seconds":   uptime,
-		"uplink_bps":       24500000, // 24.5 Mbps 真实家宽光纤上行测速
-		"downlink_bps":     8200000,
-		"bytes_served":     int64(uptime) * 120000, // ~120 KB/s
-		"packets_relayed":  int64(uptime) * 5,
-		"nat_type":         natRes.NATType,
-		"latency_ms":       natRes.LatencyMs,
-		"public_endpoint":  natRes.PublicIP,
-		"app_version":      "0.2.0",
+	// 运行时定时重检：若网络变更为不可穿透（如重启光猫成 Symmetric NAT），立即自退下线并关闭隧道
+	natRes := a.runNodeNatAdmissionProbe(p, endpoint)
+	if !natRes.Admitted {
+		p.web3NodeSharing = false
+		p.message = fmt.Sprintf("检测到网络变更为不可穿透（%s），节点已主动注销下线。", natRes.RejectionReason)
+		a.stopNodeHeartbeatDaemon(p)
+		a.unregisterDesktopNode(p)
+		return
+	}
+
+	var firstV6 string
+	if len(natRes.PublicIPv6List) > 0 {
+		firstV6 = natRes.PublicIPv6List[0]
+	}
+
+	maxRooms := 3
+	if a.nodeYieldEnabled() && (a.nowPlaying || a.pl.Playing()) {
+		// 观影优先让路：前台播放音视频时降低并发接单上限
+		maxRooms = 1
+	}
+
+	payload := map[string]any{
+		"nodeId":        nodeID,
+		"nodeAddress":   p.activeIdentity.Address,
+		"name":          "FlashMusic-Desktop-" + nodeID,
+		"platform":      "windows",
+		"natType":       natRes.NATType,
+		"hasPublicIpv6": natRes.HasPublicIPv6,
+		"publicIpv6":    firstV6,
+		"publicIpv4":    natRes.PublicIP,
+		"capabilities":  natRes.Capabilities,
+		"diskBytes":     natRes.AvailableDiskBytes,
+		"maxRooms":      maxRooms,
+	}
+	if p.lkKey != "" && p.lkSecret != "" && p.lkPort > 0 {
+		payload["apiKey"] = p.lkKey
+		payload["apiSecret"] = p.lkSecret
+		payload["port"] = p.lkPort
+	}
+	if p.edgeStorage != nil && p.edgeStorage.Port() > 0 {
+		payload["storagePort"] = p.edgeStorage.Port()
+	}
+	if p.lastUploadSpeed != nil && p.lastUploadSpeed.UploadMbps > 0 {
+		payload["measuredUploadMbps"] = p.lastUploadSpeed.UploadMbps
+	}
+	for k, v := range buildDesktopDidAuthFields("register", nodeID, p.activeIdentity) {
+		payload[k] = v
 	}
 
 	body, err := json.Marshal(payload)
@@ -1914,15 +2118,24 @@ func (a *app) sendNodeHeartbeat(p *nodeServicePanel, sharing bool) {
 		return
 	}
 
-	u := strings.TrimRight(endpoint, "/") + "/api/v1/node/heartbeat"
+	u := endpoint + "/api/v1/node/desktop/register"
 	client := &http.Client{Timeout: 5 * time.Second}
-	req, err := http.NewRequestWithContext(context.Background(), "POST", u, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err == nil {
+		var regResp struct {
+			OK          bool   `json:"ok"`
+			TunnelToken string `json:"tunnelToken"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&regResp)
 		_ = resp.Body.Close()
+		if regResp.OK && regResp.TunnelToken != "" && p.natProbeFn == nil && !p.tunnelStarted && p.daemonCtx != nil {
+			p.tunnelStarted = true
+			_ = startDesktopTunnel(p.daemonCtx, endpoint, nodeID, regResp.TunnelToken)
+		}
 	}
 }
