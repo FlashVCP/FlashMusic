@@ -205,7 +205,50 @@ func (a *app) shortIdentityAddress() string {
 	return id.Address[:6] + "..." + id.Address[len(id.Address)-4:]
 }
 
+func (a *app) hasLocalIdentityCard() bool {
+	if a.cloudIdentity != nil {
+		return true
+	}
+	if a.nodeService != nil && a.nodeService.activeIdentity != nil {
+		return true
+	}
+	return identity.HasLocalStore(identityStateRoot())
+}
+
+func (a *app) finishFirstRunWithDefaultCard() {
+	a.firstRunIdentityOpen = false
+	a.firstRunIdentityScan = false
+	a.cloudShowSyncQR = false
+	a.cloudQrTicket = ""
+	a.cloudQrPolling = false
+	if id := a.ensureLocalIdentityCard(); id != nil {
+		a.toast = "已为您创建专属去中心化身份卡，随时可在左上角备份"
+		a.syncCloudProgressAsync()
+		go a.registerCurrentDevice()
+	}
+	a.redraw()
+}
+
 func (a *app) bootstrapIdentityAndCloudSync() {
+	isTest := strings.HasSuffix(os.Args[0], ".test") || strings.HasSuffix(os.Args[0], ".test.exe")
+	if !isTest && !a.hasLocalIdentityCard() {
+		a.post(func() {
+			a.ensureCinema()
+			if a.dramaLibrary.records == nil && a.dramaLibrary.path == "" {
+				a.dramaLibrary = loadDramaLibrary(dramaLibraryPath())
+			}
+			a.firstRunIdentityOpen = true
+			a.firstRunIdentityPrompted = true
+			a.firstRunIdentityScan = true
+			a.cloudShowSyncQR = true
+			a.startDesktopQRAuthSession()
+			a.redraw()
+		})
+		a.startEngagementTicker()
+		a.startCloudAutoSyncTicker()
+		return
+	}
+
 	id := a.ensureLocalIdentityCard()
 	if id == nil {
 		return
@@ -1843,7 +1886,7 @@ func (a *app) startDesktopQRAuthSession() {
 		for range ticker.C {
 			stateCh := make(chan bool, 1)
 			a.post(func() {
-				stateCh <- (!a.cloudIdentityOpen || !a.cloudShowSyncQR || a.cloudQrTicket != ticket)
+				stateCh <- ((!a.cloudIdentityOpen && !a.firstRunIdentityOpen) || !a.cloudShowSyncQR || a.cloudQrTicket != ticket)
 			})
 			select {
 			case stopPoll := <-stateCh:
@@ -1916,6 +1959,8 @@ func (a *app) startDesktopQRAuthSession() {
 					if a.cloudQrTicket == ticket {
 						a.cloudQrPolling = false
 						a.cloudShowSyncQR = false
+						a.firstRunIdentityOpen = false
+						a.firstRunIdentityScan = false
 						a.cloudSyncQRCode = nil
 						a.cloudQrTicket = ""
 						a.applyImportedIdentity(imported, "已通过手机扫码同步主卡，正在合并云端记录...")
@@ -1926,4 +1971,86 @@ func (a *app) startDesktopQRAuthSession() {
 			}
 		}
 	}()
+}
+
+// firstRunIdentityModal 在首次安装且本地尚无身份卡时展示非强制引导弹窗：
+// 默认直接呈现手机扫码同步二维码（避免双端数据割裂），同时允许一键默认创建新卡进入。
+func (a *app) firstRunIdentityModal(c *ui.Context) {
+	if !a.firstRunIdentityOpen {
+		if a.firstRunIdentityPrompted && !a.hasLocalIdentityCard() {
+			a.firstRunIdentityPrompted = false
+			a.finishFirstRunWithDefaultCard()
+		}
+		return
+	}
+	p := a.pal
+
+	ui.DialogBase(c.Key("first-run-identity-modal"), &a.firstRunIdentityOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.52))
+		panel.Width(480).Padding(22, 24, 22, 24).Radius(18).Gap(14).
+			Background(p.card).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.35))
+
+		// 标题栏 + 非强制关闭按钮
+		ui.Row(c.Key("fr-id-header")).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Gap(3).Children(func() {
+				ui.Text(c, "同步手机端身份卡，多端进度不割裂").FontSize(17.5).FontWeight(700).TextColor(p.text)
+				ui.Text(c, "检测到本机首次使用，用手机「闪播」扫码即可直接互通歌单与追剧进度").FontSize(12).TextColor(p.muted)
+			})
+			ui.Spacer(c)
+			closeBtn := ui.ButtonBase(c.Key("fr-id-close")).Size(28, 28).Radius(14).Center().FocusRing(false)
+			if closeBtn.Hovered() {
+				closeBtn.Background(p.hover)
+			}
+			closeBtn.Children(func() {
+				ui.Icon(c, iconX).Size(14, 14).TextColor(p.muted)
+			})
+			if closeBtn.Clicked() {
+				a.firstRunIdentityPrompted = false
+				a.finishFirstRunWithDefaultCard()
+			}
+		})
+
+		// 手机扫码区（默认直接显示）
+		ui.Column(c.Key("fr-id-qr-box")).FillWidth().Padding(16).Radius(14).Background(p.bg).Border(1, p.hairline).
+			AlignItems(ui.Center).Gap(10).Children(func() {
+			if a.cloudQrBusy && a.cloudSyncQRCode == nil {
+				ui.Text(c, "正在生成手机扫码授权码...").FontSize(12.5).TextColor(p.muted)
+			} else if a.cloudQrErr != "" {
+				ui.Text(c, a.cloudQrErr).FontSize(12).TextColor(ui.Hex("#ef4444"))
+				if a.cinemaButton(c.Key("fr-qr-retry"), "重新生成二维码", false).Clicked() {
+					a.cloudShowSyncQR = true
+					a.startDesktopQRAuthSession()
+				}
+			} else if code := a.cloudSyncQRCode; code != nil {
+				ui.Box(c).Size(164, 164).Radius(10).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Center().Children(func() {
+					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+						Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 10) })
+				})
+				ui.Text(c, "打开手机「闪播」→ 点右上角「扫一扫」").FontSize(13).FontWeight(600).TextColor(p.text)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "等待手机确认授权...").FontSize(11.5).TextColor(ui.Hex("#10b981"))
+					if a.cinemaButton(c.Key("fr-qr-refresh"), "刷新二维码", false).Clicked() {
+						a.cloudShowSyncQR = true
+						a.startDesktopQRAuthSession()
+					}
+				})
+			} else {
+				if a.cinemaButton(c.Key("fr-qr-gen"), "生成手机同步二维码", true).Clicked() {
+					a.cloudShowSyncQR = true
+					a.startDesktopQRAuthSession()
+				}
+			}
+		})
+
+		// 底部非强制操作区：随时可默认创建新卡直接进入
+		ui.Column(c.Key("fr-id-actions")).FillWidth().Gap(8).Children(func() {
+			ui.PrimaryButton(c.Key("fr-id-default-create"), "还没有手机端？直接新建身份卡进入").FillWidth().
+				OnClick(func() {
+					a.firstRunIdentityPrompted = false
+					a.finishFirstRunWithDefaultCard()
+				})
+			ui.Text(c, "免手机号 · 私钥仅存于本机 · 后续仍可随时在左上角「身份卡」中扫码合并").
+				FontSize(11).TextColor(p.faint)
+		})
+	})
 }

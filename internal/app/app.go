@@ -371,9 +371,12 @@ type app struct {
 		syncingHistory         bool
 
 		// 去中心化统一身份卡 & 跨端云同步状态
-		cloudIdentity       *identity.Identity
-		cloudIdentityMu     sync.Mutex
-		cloudDeviceID       string
+		cloudIdentity            *identity.Identity
+		cloudIdentityMu          sync.Mutex
+		firstRunIdentityOpen     bool
+		firstRunIdentityPrompted bool
+		firstRunIdentityScan     bool
+		cloudDeviceID            string
 		cloudEngagement     cloudEngagementSummary
 		cloudIdentityOpen   bool
 		cloudModalTab       int

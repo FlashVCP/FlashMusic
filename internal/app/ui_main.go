@@ -153,6 +153,7 @@ func (a *app) view(c *ui.Context) {
 	})
 	a.unifiedLoginModal(c)
 	a.unifiedIdentityModal(c)
+	a.firstRunIdentityModal(c)
 	a.closeAppConfirmModal(c)
 	a.playlistNameDialog(c)
 	a.deletePlaylistDialog(c)
