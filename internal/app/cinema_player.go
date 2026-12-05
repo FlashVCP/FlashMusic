@@ -41,7 +41,12 @@ func (a *app) selectCinemaEpisode(number int, seconds float64) {
 	if !validCinemaPosition(seconds) {
 		seconds = 0
 	}
-	s.episode, s.position, s.failed, s.lineLocked, s.slowPrompt = number, seconds, make(map[int]bool), false, false
+	introSec, _ := s.skipConfig()
+	if seconds <= 1 && introSec > 0 && s.detail != nil && s.detail.Category != "电视直播" {
+		seconds = float64(introSec)
+		a.toast = fmt.Sprintf("已自动跳过片头 %ds", introSec)
+	}
+	s.episode, s.position, s.failed, s.lineLocked, s.slowPrompt, s.outroSkipped = number, seconds, make(map[int]bool), false, false, false
 	s.playback = cinemaPlaybackBinding{}
 	a.playCinemaLine(line)
 }
@@ -365,6 +370,22 @@ func (a *app) handleCinemaReport(report cinemaReport) {
 			s.status = ""
 			s.slowPrompt = false
 			a.redraw()
+		}
+		if report.Playing && !s.outroSkipped && s.detail != nil && s.detail.Category != "电视直播" && len(s.episodes()) > 1 && a.cinemaMPV != nil {
+			if _, outroSec := s.skipConfig(); outroSec > 0 {
+				snap := a.cinemaMPV.snapshot()
+				if snap.duration > float64(outroSec+60) && report.Seconds >= snap.duration-float64(outroSec) {
+					for _, ep := range s.episodes() {
+						if ep.Number > s.episode {
+							s.outroSkipped = true
+							a.toast = fmt.Sprintf("已跳过片尾，自动播放第 %d 集", ep.Number)
+							a.selectCinemaEpisode(ep.Number, 0)
+							a.redraw()
+							return
+						}
+					}
+				}
+			}
 		}
 		if time.Since(s.lastSave) >= 5*time.Second {
 			s.flushProgress()

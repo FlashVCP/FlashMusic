@@ -33,9 +33,11 @@ type cinemaResume struct {
 	Title     string    `json:"title,omitempty"`
 	Cover     string    `json:"cover,omitempty"`
 	Category  string    `json:"category,omitempty"`
-	Year      string    `json:"year,omitempty"`
-	Remarks   string    `json:"remarks,omitempty"`
-	WatchedAt time.Time `json:"watchedAt,omitempty"`
+	Year         string    `json:"year,omitempty"`
+	Remarks      string    `json:"remarks,omitempty"`
+	SkipIntroSec int       `json:"skipIntroSec,omitempty"`
+	SkipOutroSec int       `json:"skipOutroSec,omitempty"`
+	WatchedAt    time.Time `json:"watchedAt,omitempty"`
 }
 
 type cinemaState struct {
@@ -68,6 +70,7 @@ type cinemaState struct {
 	latencies    map[int]int
 	lineLocked   bool
 	slowPrompt   bool
+	outroSkipped bool
 	status       string
 
 	progressPath    string
@@ -649,6 +652,32 @@ func (s *cinemaState) nextLine() int {
 
 func (s *cinemaState) resumeKey() string {
 	return cinemaScope(s.endpoint) + "/" + s.detail.ID
+}
+
+func (s *cinemaState) skipConfig() (int, int) {
+	if s.detail == nil || s.records == nil {
+		return 0, 0
+	}
+	rec := s.records[s.resumeKey()]
+	return max(0, rec.SkipIntroSec), max(0, rec.SkipOutroSec)
+}
+
+func (s *cinemaState) setSkipConfig(introSec, outroSec int) {
+	if s.detail == nil {
+		return
+	}
+	if s.records == nil {
+		s.records = make(map[string]cinemaResume)
+	}
+	key := s.resumeKey()
+	rec := s.records[key]
+	rec.VodID = s.detail.ID
+	rec.Title = s.detail.Title
+	rec.SkipIntroSec = max(0, introSec)
+	rec.SkipOutroSec = max(0, outroSec)
+	s.records[key] = rec
+	s.dirty = true
+	s.flushProgress()
 }
 
 func (s *cinemaState) updatePosition(seconds float64) {

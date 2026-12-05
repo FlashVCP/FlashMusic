@@ -554,6 +554,54 @@ func (a *app) cinemaPlayerPage(c *ui.Context) {
 						}
 					})
 				}
+				if s.detail.Category != "电视直播" {
+					introSec, outroSec := s.skipConfig()
+					ui.Text(c, "跳过片头 / 片尾").FontWeight(700).TextColor(p.text).Margin(10, 0, 6, 0)
+					ui.Row(c.Key("cinema-skip-intro-row")).Gap(4).Wrap().Children(func() {
+						for _, sec := range []int{0, 60, 90, 120} {
+							sec := sec
+							lbl := "片头关"
+							if sec > 0 {
+								lbl = fmt.Sprintf("%ds", sec)
+							}
+							a.cinemaButton(c.Key(fmt.Sprintf("cinema-intro-%d", sec)), lbl, introSec == sec).OnClick(func() {
+								s.setSkipConfig(sec, outroSec)
+								if sec > 0 {
+									a.toast = fmt.Sprintf("已设置跳过片头 %ds", sec)
+								} else {
+									a.toast = "已关闭跳过片头"
+								}
+								a.redraw()
+							})
+						}
+						a.cinemaButton(c.Key("cinema-intro-cur"), "设为当前", false).OnClick(func() {
+							cur := int(s.position)
+							s.setSkipConfig(cur, outroSec)
+							a.toast = fmt.Sprintf("已将 %ds 设为本剧片头", cur)
+							a.redraw()
+						})
+					})
+					if len(s.episodes()) > 1 {
+						ui.Row(c.Key("cinema-skip-outro-row")).Gap(4).Wrap().Margin(5, 0, 0, 0).Children(func() {
+							for _, sec := range []int{0, 60, 90, 120} {
+								sec := sec
+								lbl := "片尾关"
+								if sec > 0 {
+									lbl = fmt.Sprintf("剩%ds", sec)
+								}
+								a.cinemaButton(c.Key(fmt.Sprintf("cinema-outro-%d", sec)), lbl, outroSec == sec).OnClick(func() {
+									s.setSkipConfig(introSec, sec)
+									if sec > 0 {
+										a.toast = fmt.Sprintf("已设置提前 %ds 跳片尾", sec)
+									} else {
+										a.toast = "已关闭跳过片尾"
+									}
+									a.redraw()
+								})
+							}
+						})
+					}
+				}
 				ui.Text(c, "选集").FontWeight(700).TextColor(p.text).Margin(12, 0, 7, 0)
 				ui.Grid(c.Key("cinema-episodes")).Columns(3).GapX(6).GapY(6).Children(func() {
 					for _, episode := range s.episodes() {
