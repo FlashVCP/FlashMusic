@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,9 +22,27 @@ import (
 
 var edgePrewarmSuccessCount atomic.Int64
 
+var (
+	lastEdgePrewarmActivityMu sync.RWMutex
+	lastEdgePrewarmActivity   string
+)
+
 // GetEdgePrewarmSuccessCount 返回桌面端本轮已成功贡献给云端的边缘索引加速次数。
 func GetEdgePrewarmSuccessCount() int64 {
 	return edgePrewarmSuccessCount.Load()
+}
+
+// GetLastEdgePrewarmActivity 返回最近一次边缘预热任务的动态摘要，供桌面端节点工作台展示。
+func GetLastEdgePrewarmActivity() string {
+	lastEdgePrewarmActivityMu.RLock()
+	defer lastEdgePrewarmActivityMu.RUnlock()
+	return lastEdgePrewarmActivity
+}
+
+func setEdgePrewarmActivity(msg string) {
+	lastEdgePrewarmActivityMu.Lock()
+	lastEdgePrewarmActivity = msg
+	lastEdgePrewarmActivityMu.Unlock()
 }
 
 // ReportBadGatewayStream 在客户端检测到网关下发的缓存链接不可播时，异步通知网关双删 L1/L2 缓存并重入 P0。
@@ -264,6 +283,7 @@ func RunEdgePrewarmLoop(ctx context.Context, cardID string, nodeID string, gatew
 					} else if ack.Data.Accepted > 0 {
 						edgePrewarmSuccessCount.Add(ack.Data.Accepted)
 					}
+					setEdgePrewarmActivity(fmt.Sprintf("%s · 完成 %d 集短剧解析并入库", time.Now().Format("15:04"), len(items)))
 					log.Printf("[Tier3-Prewarm] ✅ 已向网关交卷 %d 条预热结果 (今日入库=%d)", len(items), edgePrewarmSuccessCount.Load())
 				}
 			}

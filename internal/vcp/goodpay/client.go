@@ -290,8 +290,9 @@ func (c *Client) QueryEntitlementBalance(ctx context.Context, nodeAddress string
 }
 
 func (c *Client) queryRemote(ctx context.Context, nodeAddress string) (*EntitlementBalance, error) {
-	url := fmt.Sprintf("%s/v1/partner/personal-entitlements/balance?address=%s", c.endpoint, url.QueryEscape(nodeAddress))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	u := fmt.Sprintf("%s/v1/partner/personal-entitlements/balance?address=%s&node_address=%s",
+		c.endpoint, url.QueryEscape(nodeAddress), url.QueryEscape(nodeAddress))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -335,18 +336,11 @@ func (c *Client) CreateClaimRequest(ctx context.Context, id *identity.Identity, 
 	}
 
 	nodeKey := strings.ToLower(id.Address)
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	rec, ok := c.localLedger[nodeKey]
-	if !ok || rec.remainingUnits < amountUnits {
-		return nil, errors.New("insufficient remaining XFB entitlement balance for withdrawal")
-	}
+	ts := time.Now().Unix()
 
 	// 1. Sign withdrawal authorization digest with identity
 	claimPayload := fmt.Sprintf("goodpay:xfb:claim:v1|holder:%s|vault:%s|amount:%d|ts:%d",
-		sanitizeField(nodeKey), sanitizeField(strings.ToLower(vaultAddress)), amountUnits, time.Now().Unix())
+		sanitizeField(nodeKey), sanitizeField(strings.ToLower(vaultAddress)), amountUnits, ts)
 	claimDigest := identity.Keccak256([]byte(claimPayload))
 	prefix := fmt.Sprintf("\x19Ethereum Signed Message:\n%d", len(claimDigest))
 	signedDigest := identity.Keccak256(append([]byte(prefix), claimDigest...))
@@ -354,6 +348,18 @@ func (c *Client) CreateClaimRequest(ctx context.Context, id *identity.Identity, 
 	sigBytes, err := id.SignHash(signedDigest)
 	if err != nil {
 		return nil, fmt.Errorf("sign withdrawal authorization failed: %w", err)
+	}
+
+	if c.endpoint != "" {
+		return c.claimRemote(ctx, id, vaultAddress, amountUnits, ts, sigBytes)
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	rec, ok := c.localLedger[nodeKey]
+	if !ok || rec.remainingUnits < amountUnits {
+		return nil, errors.New("insufficient remaining XFB entitlement balance for withdrawal")
 	}
 
 	// 2. Safe deduct ledger with overflow protection
@@ -381,4 +387,41 @@ func (c *Client) CreateClaimRequest(ctx context.Context, id *identity.Identity, 
 		TxHash:       txHash,
 		ClaimedAt:    time.Now(),
 	}, nil
+}
+
+func (c *Client) claimRemote(ctx context.Context, id *identity.Identity, vaultAddress string, amountUnits, ts int64, sigBytes []byte) (*ClaimReceipt, error) {
+	reqBody := map[string]any{
+		"node_address":   id.Address,
+		"vault_address":  vaultAddress,
+		"amount_units":   amountUnits,
+		"timestamp":      ts,
+		"public_key_hex": "0x" + hex.EncodeToString(id.PublicKey),
+		"signature":      "0x" + hex.EncodeToString(sigBytes),
+	}
+	raw, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, err
+	}
+	u := fmt.Sprintf("%s/v1/partner/personal-entitlements/claim", c.endpoint)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("goodpay claim http error: %w", err)
+	}
+	defer resp.Body.Close()
+
+	limited := io.LimitReader(resp.Body, 1<<20)
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(limited)
+		return nil, fmt.Errorf("goodpay claim rejected (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	var receipt ClaimReceipt
+	if err := json.NewDecoder(limited).Decode(&receipt); err != nil {
+		return nil, fmt.Errorf("decode claim receipt failed: %w", err)
+	}
+	return &receipt, nil
 }

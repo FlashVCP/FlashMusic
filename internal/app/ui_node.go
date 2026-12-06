@@ -202,10 +202,12 @@ func (a *app) nodeStorageAndEarningsPage(c *ui.Context) {
 		balStr := "0.0000 XFB"
 		earnedStr := "0.0000 XFB"
 		claimedStr := "0.0000 XFB"
-		if p.entitlementBalance != nil {
+		if p.entitlementBalance != nil && p.entitlementBalance.FormattedBalance != "" && p.entitlementBalance.FormattedBalance != "0.0000 XFB" {
 			balStr = p.entitlementBalance.FormattedBalance
 			earnedStr = fmt.Sprintf("%.4f XFB", float64(p.entitlementBalance.TotalEarnedUnits)/10000.0)
 			claimedStr = fmt.Sprintf("%.4f XFB", float64(p.entitlementBalance.ClaimedUnits)/10000.0)
+		} else if p.todayBilling != nil && p.todayBilling.EstimatedXfb > 0 {
+			balStr = fmt.Sprintf("%.2f XFB（%.2f GCNH）", p.todayBilling.EstimatedXfb, p.todayBilling.TotalGcnh)
 		}
 
 		ui.Box(c.Key("real-earnings-card")).Radius(14).Background(pal.card).
@@ -214,7 +216,7 @@ func (a *app) nodeStorageAndEarningsPage(c *ui.Context) {
 				ui.Row(c).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "收益与结算").FontSize(15).FontWeight(700).TextColor(pal.text)
 					ui.Spacer(c)
-					ui.Text(c, "按真实有效直连贡献结算 · 无保底补贴").FontSize(12).TextColor(pal.faint)
+					ui.Text(c, "在线满 18h 享电费保底（同 IP 排他 1 份）+ 真实直连分润").FontSize(12).TextColor(pal.faint)
 				})
 
 				ui.Row(c).Gap(10).Children(func() {
