@@ -700,7 +700,7 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							ui.Text(c, prewarmTxt).FontSize(12).TextColor(pal.muted)
 							ui.Text(c, rtcTxt).FontSize(12).TextColor(pal.muted)
 							ui.Text(c, diskTxt).FontSize(12).TextColor(pal.muted)
-							ui.Text(c, "按环境自动匹配可用能力").FontSize(12).TextColor(pal.faint)
+							ui.Text(c, "仅读写沙盒缓存，绝不读取个人文件").FontSize(11.5).TextColor(pal.faint)
 						})
 					})
 
@@ -743,23 +743,34 @@ func (a *app) drawNodeService(c *ui.Context, p *nodeServicePanel, status nodeses
 							}
 							ui.Text(c, "在线服务时长："+uptimeText).FontSize(12).TextColor(pal.muted)
 
-							subsidyTxt := "基础电费保底：⏳ 满 18 小时享 1.00 GCNH（约 5 XFB）"
+							subsidyTxt := "基础电费保底：⏳ 满 8h/18h 享阶梯补贴（新节点 1h 领 0.5 XFB）"
 							subsidyCol := pal.muted
 							if tb := p.todayBilling; tb != nil {
 								if tb.SubsidyQualified {
-									subsidyTxt = fmt.Sprintf("基础电费保底：🟢 已达标 +%.2f GCNH", tb.SubsidyGcnh)
+									tierLabel := "半日档"
+									if tb.SubsidyTier == "full" {
+										tierLabel = "全天档"
+									}
+									subsidyTxt = fmt.Sprintf("基础电费保底：🟢 %s达标 +%.2f GCNH", tierLabel, tb.SubsidyGcnh)
+									if tb.PoolScaleFactor > 0 && tb.PoolScaleFactor < 0.999 {
+										subsidyTxt += fmt.Sprintf("（池化 %.0f%%）", tb.PoolScaleFactor*100)
+									}
 									subsidyCol = ui.RGBA(22, 163, 74, 255)
 								} else if tb.SubsidyExclusiveBlocked {
-									subsidyTxt = "基础电费保底：⚪ 同宽带已有设备领满（防刷排他）"
+									winner := tb.ExclusiveWinnerName
+									if winner == "" {
+										winner = "同宽带主设备"
+									}
+									subsidyTxt = fmt.Sprintf("基础电费保底：⚪ 已由 %s 领取（同宽带排他）", winner)
 									subsidyCol = pal.faint
 								} else if tb.RemainingSec > 0 {
 									remMins := (tb.RemainingSec + 59) / 60
-									subsidyTxt = fmt.Sprintf("基础电费保底：⏳ 还差 %d 小时 %d 分达标", remMins/60, remMins%60)
+									subsidyTxt = fmt.Sprintf("基础电费保底：⏳ 距下一档还差 %d 小时 %d 分", remMins/60, remMins%60)
 								}
 							}
 							ui.Text(c, subsidyTxt).FontSize(12).TextColor(subsidyCol)
 							ui.Text(c, "今日预估收益："+balStr).FontSize(12).FontWeight(700).TextColor(pal.accent)
-							ui.Text(c, "在线满 18h 享电费保底（同 IP 排他 1 份）+ 流量分润").FontSize(11).TextColor(pal.faint)
+							ui.Text(c, "8h/18h 两档保底（同 IP 排他）+ 真实出流分润").FontSize(11).TextColor(pal.faint)
 						})
 					})
 				})
@@ -1901,6 +1912,7 @@ func (a *app) startNodeHeartbeatDaemon(p *nodeServicePanel) {
 		}
 	}
 	go vcp.RunEdgePrewarmLoop(ctx, cardID, nodeID, endpoint, p.activeIdentity)
+	go vcp.RunEdgePatrolLoop(ctx, cardID, nodeID, endpoint, p.activeIdentity)
 	p.daemonCtx = ctx
 	p.tunnelStarted = false
 	p.lkKey, p.lkSecret, p.lkPort = "", "", 0
@@ -2242,7 +2254,8 @@ func (a *app) sendNodeHeartbeat(p *nodeServicePanel, sharing bool) {
 		_ = resp.Body.Close()
 		if regResp.Earnings != nil {
 			p.todayBilling = regResp.Earnings
-			if regResp.Earnings.SubsidyQualified && (p.entitlementBalance == nil || p.entitlementBalance.RemainingUnits == 0) {
+			if (regResp.Earnings.SubsidyQualified || regResp.Earnings.WelcomeBonusSettled) &&
+				(p.entitlementBalance == nil || p.entitlementBalance.RemainingUnits == 0) {
 				go a.refreshGoodPayBalance(p)
 			}
 		}
@@ -2258,11 +2271,16 @@ type nodeTodayBilling struct {
 	UptimeSec               int     `json:"uptimeSec"`
 	UptimeHours             float64 `json:"uptimeHours"`
 	ThresholdHours          float64 `json:"thresholdHours"`
+	LightUptimeHours        float64 `json:"lightUptimeHours"`
 	RemainingSec            int     `json:"remainingSec"`
 	TrafficGb               float64 `json:"trafficGb"`
 	RelayMinutes            float64 `json:"relayMinutes"`
+	SubsidyTier             string  `json:"subsidyTier"`
 	SubsidyQualified        bool    `json:"subsidyQualified"`
 	SubsidyExclusiveBlocked bool    `json:"subsidyExclusiveBlocked"`
+	ExclusiveWinnerName     string  `json:"subsidyExclusiveWinnerName"`
+	PoolScaleFactor         float64 `json:"poolScaleFactor"`
+	WelcomeBonusSettled     bool    `json:"welcomeBonusSettled"`
 	SubsidyGcnh             float64 `json:"subsidyGcnh"`
 	TrafficGcnh             float64 `json:"trafficGcnh"`
 	RelayGcnh               float64 `json:"relayGcnh"`
